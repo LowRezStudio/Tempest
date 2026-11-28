@@ -101,7 +101,27 @@
 	const formatTime = (timestamp: number) =>
 		new Date(timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-	const args = $derived(launchArgs(instance).join(" "));
+	function maskCredentialValue(value: string): string {
+		const quote = value.length >= 2 &&
+			((value.startsWith('"') && value.endsWith('"')) ||
+				(value.startsWith("'") && value.endsWith("'")))
+			? value[0]
+			: "";
+		const content = quote ? value.slice(1, -1) : value;
+		return `${quote}${"*".repeat(content.length)}${quote}`;
+	}
+
+	function maskCredentialArgs(args: string[]): string {
+		return args
+			.map((arg) => {
+				const inline = arg.match(/^(-user|-pass)=(.*)$/);
+				if (inline) return `${inline[1]}=${maskCredentialValue(inline[2])}`;
+				return arg;
+			})
+			.join(" ");
+	}
+
+	const args = $derived(maskCredentialArgs(launchArgs(instance)));
 	// The website's secondary hero button, solid enough to read over the art
 	const secondary = "btn border-base-content/10 bg-base-100/60 hover:bg-base-100";
 </script>
