@@ -33,7 +33,7 @@
 		isRunning: boolean;
 		installedMod?: ModRecord;
 		/** Set by whoever opens it, e.g. straight to the versions from a mod's version */
-		tab?: "readme" | "versions" | "files";
+		tab?: "readme" | "versions" | "files" | "delta-edits" | "lua-scripts";
 	}
 
 	let {
@@ -70,6 +70,22 @@
 	// The newest version for this patch: what the Overview offers to install.
 	const primaryVersion = $derived(versions.find((v) => isCompatible(v.compat, patch)) ?? null);
 	const screenshots = $derived(modQuery.data?.latest?.assets?.screenshots ?? []);
+	const deltaPaths = $derived(
+		(installedMod?.DeltaFiles ?? []).map((file) => {
+			const normalized = file.replaceAll("\\", "/");
+			const base = gamePath.replaceAll("\\", "/").replace(/\/$/, "");
+			if (!base || !normalized.toLowerCase().startsWith(`${base.toLowerCase()}/`)) {
+				return normalized;
+			}
+			return normalized.slice(base.length + 1);
+		}),
+	);
+	const luaRoot = $derived(installedMod ? `.tempest/v2/mods/${installedMod.Id}` : "");
+	const luaPaths = $derived(
+		installedMod
+			? (installedMod.LuaFiles ?? []).map((file) => `${luaRoot}/${file.replaceAll("\\", "/")}`)
+			: [],
+	);
 	// What the offered version needs: other mods (installed alongside) and a launcher version.
 	const about = createAboutInfoQuery();
 	const requires = $derived(modDependencies(primaryVersion?.dependencies ?? []));
@@ -237,7 +253,7 @@
 				>
 					{m.repo_tab_versions({ count: versions.length })}
 				</button>
-				{#if installedMod}
+				{#if installedMod && (installedMod.InstalledFiles?.length ?? 0) > 0}
 					<button
 						role="tab"
 						class="tab"
@@ -249,9 +265,48 @@
 						})}
 					</button>
 				{/if}
+				{#if deltaPaths.length > 0}
+					<button
+						role="tab"
+						class="tab"
+						class:tab-active={tab === "delta-edits"}
+						onclick={() => (tab = "delta-edits")}
+					>
+						{m.mod_details_tab_delta_edits({ count: deltaPaths.length })}
+					</button>
+				{/if}
+				{#if luaPaths.length > 0}
+					<button
+						role="tab"
+						class="tab"
+						class:tab-active={tab === "lua-scripts"}
+						onclick={() => (tab = "lua-scripts")}
+					>
+						{m.mod_details_tab_lua_scripts({ count: luaPaths.length })}
+					</button>
+				{/if}
 			</div>
 
-			{#if tab === "files" && installedMod}
+			{#if tab === "delta-edits" && deltaPaths.length > 0}
+				<div class="min-h-0 flex-1 overflow-hidden">
+					<ModFileTree
+						files={deltaPaths}
+						basePath={gamePath}
+						modId={installedMod?.Id}
+						ownedFiles={deltaPaths}
+					/>
+				</div>
+			{:else if tab === "lua-scripts" && installedMod}
+				<div class="min-h-0 flex-1 overflow-hidden">
+						<ModFileTree
+							files={luaPaths}
+							basePath={gamePath}
+							displayBasePath={luaRoot}
+							modId={installedMod.Id}
+							ownedFiles={luaPaths}
+						/>
+				</div>
+			{:else if tab === "files" && installedMod}
 				<ModFileTree
 					files={installedMod.InstalledFiles}
 					basePath={gamePath}

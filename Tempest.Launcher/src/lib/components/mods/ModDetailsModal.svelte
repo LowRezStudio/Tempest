@@ -14,7 +14,7 @@
 
 	let { mod, open = $bindable(false), instancePath }: Props = $props();
 
-	let tab = $state<"details" | "readme" | "files">("details");
+	let tab = $state<"details" | "readme" | "files" | "delta-edits" | "lua-scripts">("details");
 
 	$effect(() => {
 		if (open) tab = "details";
@@ -24,6 +24,21 @@
 
 	let readmeContent = $derived(
 		mod?.ReadmeContent && isReadmeMarkdown ? renderUntrustedMarkdown(mod.ReadmeContent) : "",
+	);
+
+	let deltaPaths = $derived(
+		(mod?.DeltaFiles ?? []).map((file) => {
+			const normalized = file.replaceAll("\\", "/");
+			const base = instancePath?.replaceAll("\\", "/").replace(/\/$/, "");
+			if (!base || !normalized.toLowerCase().startsWith(`${base.toLowerCase()}/`)) {
+				return normalized;
+			}
+			return normalized.slice(base.length + 1);
+		}),
+	);
+	let luaRoot = $derived(mod ? `.tempest/v2/mods/${mod.Id}` : "");
+	let luaPaths = $derived(
+		mod ? (mod.LuaFiles ?? []).map((file) => `${luaRoot}/${file.replaceAll("\\", "/")}`) : [],
 	);
 </script>
 
@@ -44,12 +59,30 @@
 					>
 						{m.mod_details_tab_readme()}
 					</Tabs.Trigger>
-					<Tabs.Trigger
-						value="files"
-						class="tab data-[state=active]:tab-active rounded-lg transition-all"
-					>
-						{m.mod_details_tab_files({ count: mod.InstalledFiles?.length ?? 0 })}
-					</Tabs.Trigger>
+					{#if (mod.InstalledFiles?.length ?? 0) > 0}
+						<Tabs.Trigger
+							value="files"
+							class="tab data-[state=active]:tab-active rounded-lg transition-all"
+						>
+							{m.mod_details_tab_files({ count: mod.InstalledFiles.length })}
+						</Tabs.Trigger>
+					{/if}
+					{#if deltaPaths.length > 0}
+						<Tabs.Trigger
+							value="delta-edits"
+							class="tab data-[state=active]:tab-active rounded-lg transition-all"
+						>
+							{m.mod_details_tab_delta_edits({ count: deltaPaths.length })}
+						</Tabs.Trigger>
+					{/if}
+					{#if luaPaths.length > 0}
+						<Tabs.Trigger
+							value="lua-scripts"
+							class="tab data-[state=active]:tab-active rounded-lg transition-all"
+						>
+							{m.mod_details_tab_lua_scripts({ count: luaPaths.length })}
+						</Tabs.Trigger>
+					{/if}
 				</Tabs.List>
 			</Tabs.Root>
 
@@ -146,6 +179,25 @@
 								{m.mod_details_no_readme()}
 							</p>
 						{/if}
+					</div>
+				{:else if tab === "delta-edits"}
+					<div class="h-full overflow-hidden">
+						<ModFileTree
+							files={deltaPaths}
+							basePath={instancePath}
+							modId={mod.Id}
+							ownedFiles={deltaPaths}
+						/>
+					</div>
+				{:else if tab === "lua-scripts"}
+					<div class="h-full overflow-hidden">
+							<ModFileTree
+								files={luaPaths}
+								basePath={instancePath}
+								displayBasePath={luaRoot}
+								modId={mod.Id}
+								ownedFiles={luaPaths}
+							/>
 					</div>
 				{:else if tab === "files"}
 					<div class="flex h-full flex-col justify-start overflow-hidden">

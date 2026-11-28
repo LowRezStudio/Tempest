@@ -6,11 +6,12 @@
 	interface Props {
 		files: string[];
 		basePath?: string;
+		displayBasePath?: string;
 		modId?: string;
 		ownedFiles?: string[];
 	}
 
-	let { files, basePath, modId, ownedFiles = [] }: Props = $props();
+	let { files, basePath, displayBasePath, modId, ownedFiles = [] }: Props = $props();
 
 	function normalizePath(path: string): string {
 		return path.replaceAll("\\", "/");
@@ -24,15 +25,15 @@
 		transferred?: boolean;
 	}
 
-	function buildFileTree(files: string[], instancePath: string | undefined): TreeNode[] {
+	function buildFileTree(files: string[], rootPath: string | undefined): TreeNode[] {
 		const root: TreeNode = { name: "root", children: [], isFile: false };
 
 		// Normalize ownedFiles for comparison
 		const ownedSet = new Set(ownedFiles.map((f) => normalizePath(f).toLowerCase()));
 
 		let normalizedBase = "";
-		if (instancePath) {
-			normalizedBase = normalizePath(instancePath);
+		if (rootPath) {
+			normalizedBase = normalizePath(rootPath);
 			if (!normalizedBase.endsWith("/")) {
 				normalizedBase += "/";
 			}
@@ -98,7 +99,7 @@
 		return sortTree(root.children || []);
 	}
 
-	let tree = $derived(buildFileTree(files, basePath));
+	let tree = $derived(buildFileTree(files, displayBasePath ?? basePath));
 
 	const TEXT_PREVIEW_EXTS = new Set([
 		".txt",

@@ -64,6 +64,21 @@ internal class ModCommands
                 
                 var modDir = TempestPathUtility.GetLocalV2ModDirectory(resolvedGame, mod.Id);
                 if (!Directory.Exists(modDir)) continue;
+
+                mod.LuaFiles = Directory.EnumerateFiles(
+                        modDir,
+                        "*",
+                        new EnumerationOptions
+                        {
+                            RecurseSubdirectories = true,
+                            IgnoreInaccessible = true,
+                            AttributesToSkip = FileAttributes.ReparsePoint,
+                        })
+                    .Where(file => Path.GetExtension(file).Equals(".lua", StringComparison.OrdinalIgnoreCase))
+                    .Where(file => !file.EndsWith(".d.lua", StringComparison.OrdinalIgnoreCase))
+                    .Select(file => Path.GetRelativePath(modDir, file).Replace('\\', '/'))
+                    .Order(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
                     
                 string? foundReadmeFile = null;
                 if (!string.IsNullOrEmpty(mod.Readme) && File.Exists(Path.Combine(modDir, mod.Readme)))

@@ -451,6 +451,8 @@
 	"mod_details_tab_details": "Details",
 	"mod_details_tab_readme": "Readme",
 	"mod_details_tab_files": "Asset Files ({count})",
+	"mod_details_tab_delta_edits": "Delta Edits ({count})",
+	"mod_details_tab_lua_scripts": "Lua Scripts ({count})",
 	"mod_details_format_kind": "Format / Kind",
 	"mod_details_authors": "Mod Authors",
 	"mod_details_no_readme": "No readme provided for this mod.",

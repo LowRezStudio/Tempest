@@ -107,6 +107,10 @@ export type ModRecord = {
 	OriginalPath: string;
 	InstalledFiles: string[];
 	OwnedFiles: string[];
+	/** Game files this mod changes through package deltas. */
+	DeltaFiles?: string[];
+	/** Lua source files bundled with this installed mod, relative to its mod directory. */
+	LuaFiles?: string[];
 	Readme?: string;
 	ReadmeContent?: string;
 	/** From the manifest at install time; absent on records older than dependencies. */
