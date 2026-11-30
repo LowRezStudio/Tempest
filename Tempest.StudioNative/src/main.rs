@@ -7,8 +7,8 @@ mod backend;
 mod driver;
 mod game_material;
 mod gpu_trace;
-mod mcp;
 mod map_render;
+mod mcp;
 mod mesh_view;
 mod model;
 mod particle_view;
@@ -19,6 +19,7 @@ mod studio;
 mod swf_player;
 mod update;
 
+use clap::{Parser, Subcommand};
 use gpui::App;
 
 // The backend's many small parse allocations, and freed memory given back to
@@ -26,7 +27,34 @@ use gpui::App;
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// The command line: `tempest-studio [PATH]` opens the Studio (a .twrk file, a
+/// package, or a game folder); `tempest-studio mcp …` runs the MCP server
+/// without a window.
+#[derive(Parser)]
+#[command(
+    name = "tempest-studio",
+    version,
+    about = "Tempest Studio, the native modding studio",
+    disable_help_subcommand = true
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+    /// A .twrk changes file, a package, or a game folder to open
+    path: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the MCP server without a window
+    Mcp(mcp::McpArgs),
+}
+
 fn main() {
+    let cli = Cli::parse();
+    if let Some(Command::Mcp(args)) = cli.command {
+        std::process::exit(mcp::run_headless(args));
+    }
     // What a finished or abandoned update left, and the file associations of a bundled build.
     std::thread::spawn(|| {
         update::clean_leftovers();
@@ -41,7 +69,7 @@ fn main() {
     app.run(|cx: &mut App| {
         gpui_component::init(cx);
         studio::init(cx);
-        let studio = studio::open_window(Some(String::new()), cx);
+        let studio = studio::open_window(cli.path, cx);
         if let Some(studio) = studio {
             if let Some(w) = cx.windows().first().copied() {
                 driver::start(w, studio, cx);

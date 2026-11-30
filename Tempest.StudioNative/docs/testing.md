@@ -7,16 +7,34 @@ current sources.
 
 ## MCP server
 
-**MCP server** (`src/mcp.rs`, `studio/mcp_tools.rs`): Streamable HTTP with JSON responses on
-`127.0.0.1:1423/mcp` (`TEMPEST_STUDIO_MCP_PORT`, first window only), bearer token per run written
-with the URL to `<config>/tempest-studio-native/mcp.json` and shown in Settings with the `claude mcp
-add` command; tools `studio_state`, `studio_screenshot` (`src/screenshot.rs`: the OS takes the
-window, `screencapture -l` on macOS, `PrintWindow` on Windows, none on Linux yet; PNG scaled to
-`maxWidth`, optional `out`), `upk_call` (straight to the backend, binary payloads as base64),
-`studio_open_workspace`, `studio_open_package`, `studio_select`, `studio_set_mode`,
-`studio_commands`, `studio_run_command`, `studio_open_table`, `studio_close_dialog`,
-`studio_project`, `studio_mod` (status/refresh/build), `studio_map` ([map reference](maps.md)); UI
-tools run on the UI thread through a channel and answer once no work is in flight.
+**MCP server** (`src/mcp/` on rmcp, UI dispatch in `studio/mcp_tools.rs`): `tools.rs` is the tool
+table both servers list, so an agent meets one API whatever serves it — `studio_state`,
+`game_list`/`game_open`/`game_close` (list, link, unlink game installations; a headless server
+answers from nothing until a folder is linked, the window keeps its folder on close),
+`upk_call` (straight to the backend, binary payloads as base64; its description is the backend's
+whole method catalog — read it before calling), `studio_open_workspace`, `studio_open_package`,
+`studio_select`, `studio_set_mode`, `studio_commands`, `studio_run_command`, `studio_open_table`,
+`studio_screenshot`, `studio_close_dialog`, `studio_project`, `studio_swf`, `studio_map` ([map
+reference](maps.md)), `studio_mod` (status/refresh/build). The window's server (`windowed.rs`) serves
+Streamable HTTP on `127.0.0.1:1423/mcp` (`TEMPEST_STUDIO_MCP_PORT`, first window
+only) — a client must accept both `application/json` and `text/event-stream` (replies arrive as
+SSE data frames, error statuses as plain JSON) — bearer token per run written with the URL to
+`<config>/tempest-studio-native/mcp.json` and shown
+in Settings with the `claude mcp add` command; other paths answer 404 with a hint, a wrong or missing
+token 401. `upk_call` and `game_list` answer straight from the backend, `studio_screenshot`
+(`src/screenshot.rs`: the OS takes the window, `screencapture -l` on macOS, `PrintWindow` on Windows,
+none on Linux yet; PNG scaled to `maxWidth`, optional `out`) is answered as an image content block,
+`studio_swf`/`studio_map` run in phases (an action on the UI thread, then once no work is in flight
+the answer read, a backend call made or a picture rendered), everything else runs on the UI thread
+through a channel and answers once no work is in flight; calls run one at a time.
+
+The headless server (`headless.rs`) is `tempest-studio mcp [game folder]` — no window, its own
+backend, the folder linked at start: stdio by default (an MCP client launches it as its child, it
+speaks until its input ends, anything logged goes to stderr), `--transport http://host:port[/path]`,
+or `--host`/`--port` with `--path` (default `127.0.0.1:8744/mcp`, serves until killed, no token: it
+binds where it is pointed). It answers every tool against the linked game directly — window-only ones
+(screenshot, commands, dialogs, the project) with an error naming the alternative; light bakes trace
+on the CPU.
 
 ## Test driver
 

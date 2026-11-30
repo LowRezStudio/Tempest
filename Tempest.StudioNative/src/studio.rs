@@ -26,7 +26,7 @@ mod audio_view;
 mod commands;
 pub mod cooker;
 mod dialogs;
-mod games;
+pub(crate) mod games;
 mod home;
 mod champions;
 mod menus;
@@ -267,7 +267,7 @@ pub struct Studio {
 
 impl Studio {
     /// `start`: what to open (a folder, a `.upk`, a `.twrk`); `None` for a new
-    /// window (the welcome screen); `Some("")` at launch: the argument, else the last folder.
+    /// window (the welcome screen), without an argument the last folder.
     pub fn new(backend: Backend, events: futures::channel::mpsc::UnboundedReceiver<serde_json::Value>, start: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Studio {
         let package_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter packages"));
         let export_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter objects by name or class"));
@@ -414,7 +414,7 @@ impl Studio {
         Self::watch_project(cx);
         // One server, for the first window (the port is the agents' address).
         let first = WINDOWS.lock().map(|w| w.is_empty()).unwrap_or(true);
-        match if first { crate::mcp::start(studio.backend.clone()) } else { Err(String::new()) } {
+        match if first { crate::mcp::start_windowed(studio.backend.clone()) } else { Err(String::new()) } {
             Ok((m, calls)) => {
                 studio.mcp = Some((m.url, m.token));
                 cx.spawn_in(window, async move |this, cx| {
@@ -435,9 +435,9 @@ impl Studio {
         if first {
             updates::check_at_start(studio.prefs.check_updates, cx);
         }
-        let launch = start.as_deref() == Some("");
-        let arg = if launch { std::env::args().nth(1) } else { start };
-        let arg = if launch { arg.or_else(|| std::env::var("TEMPEST_STUDIO_DIR").ok()).or_else(|| studio.recent.first().cloned().filter(|d| std::path::Path::new(d).is_dir())) } else { arg };
+        // What the command line opened (`main.rs` parsed it); without an
+        // argument the environment's folder, else the most recent one.
+        let arg = start.or_else(|| std::env::var("TEMPEST_STUDIO_DIR").ok()).or_else(|| studio.recent.first().cloned().filter(|d| std::path::Path::new(d).is_dir()));
         if let Some(a) = arg {
             studio.open_path(a, cx);
         }

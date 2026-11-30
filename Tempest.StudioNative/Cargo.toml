@@ -32,6 +32,16 @@ rodio = { version = "0.20", default-features = false, features = ["vorbis"] }
 lewton = "0.10"
 base64 = "0.22"
 ureq = { version = "3", features = ["json"] }
+# The MCP servers (`src/mcp`): the studio window's and the headless one.
+rmcp = { version = "3", default-features = false, features = ["server", "base64", "transport-io", "transport-streamable-http-server"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-std", "io-util", "time", "sync", "signal"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "server", "server-auto", "service"] }
+http-body-util = "0.1"
+tower-service = "0.3"
+bytes = "1"
+# The command line (`mcp` subcommand, the launch path).
+clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 sha2 = "0.10"
 semver = "1"
 zip = { version = "2", default-features = false, features = ["deflate"] }

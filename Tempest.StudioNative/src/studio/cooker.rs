@@ -213,12 +213,12 @@ pub(super) fn app_data() -> PathBuf {
     }
 }
 
-pub(super) fn signing_key() -> PathBuf {
+pub(crate) fn signing_key() -> PathBuf {
     std::env::var_os("TEMPEST_SIGNING_KEY").map(PathBuf::from).unwrap_or_else(|| app_data().join("com.lowrezstudio.tempest").join("signing").join("tempest.key"))
 }
 
 /// `tempest mod <args>`: exit code, stdout and stderr.
-pub(super) fn run_cli_split(args: &[String]) -> Result<(i32, String, String), String> {
+pub(crate) fn run_cli_split(args: &[String]) -> Result<(i32, String, String), String> {
     let cli = cli_path().ok_or("tempest was not found (build Tempest.CLI, or set TEMPEST_CLI)")?;
     let out = std::process::Command::new(cli).arg("mod").args(args).output().map_err(|e| e.to_string())?;
     Ok((out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string()))

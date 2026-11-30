@@ -16,7 +16,7 @@ mod bake;
 mod collision;
 mod curve;
 mod kismet;
-mod matinee;
+pub(crate) mod matinee;
 mod navmesh;
 mod palette;
 mod panel;

@@ -213,7 +213,7 @@ impl Studio {
                         v_flex()
                             .gap_1()
                             .child(div().text_sm().child(format!("Listening on {url}")))
-                            .child(hint("Agents can read what the Studio shows, open packages and tables, run commands and call the backend. The token changes every run (also in mcp.json next to the settings)."))
+                            .child(hint("Agents can read what the Studio shows, open packages and tables, run commands and call the backend. The token changes every run (also in mcp.json next to the settings). Without a window, `tempest-studio mcp --stdio` serves the same tools headlessly."))
                             .child(div().p_2().rounded_md().bg(theme.secondary).text_xs().font_family(crate::studio::ui::mono()).child(cmd))
                             .child(h_flex().child(Button::new("mcp-copy").xsmall().label("Copy the claude command").on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(c2.clone())))))
                             .into_any_element()
