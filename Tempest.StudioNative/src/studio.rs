@@ -1208,7 +1208,7 @@ impl Studio {
 
     // ----- shell -----------------------------------------------------------------
 
-    fn render_header(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = cx.theme().clone();
         let panes = self.panes.get();
         let compact = panes.compact;
@@ -1335,8 +1335,11 @@ impl Studio {
         let fwd_key = commands::key_hint("⌥→");
         let fwd_tip = if self.history_at + 1 >= self.history.len() { format!("Nothing to go forward to ({fwd_key})") } else { format!("Forward ({fwd_key})") };
         let custom = self.custom_title;
-        // Windows and Linux: gpui-component's title bar makes the empty parts drag the window and adds its buttons.
+        // Windows and Linux: the empty parts drag the window, the window's buttons at the right
+        // (Windows: ours, sized and drawn like the system's; Linux: gpui-component's title bar).
         let wrap = !cfg!(target_os = "macos") && custom;
+        // A definite height, so the buttons fill it (the zoom grows it with the text).
+        let bar_h = px((f32::from(theme.font_size) * 2.5).max(40.0).round());
         let row = h_flex()
             .min_h(px(40.0))
             .py_1()
@@ -1443,10 +1446,19 @@ impl Studio {
                         )
                     }),
             );
-        if wrap {
+        if wrap && cfg!(target_os = "windows") {
+            h_flex()
+                .flex_shrink_0()
+                .h(bar_h)
+                .bg(theme.title_bar)
+                .border_b_1()
+                .border_color(theme.title_bar_border)
+                .child(div().flex_1().min_w_0().h_full().window_control_area(gpui::WindowControlArea::Drag).child(row.h_full()))
+                .child(windows_caption(window.is_maximized(), cx))
+                .into_any_element()
+        } else if wrap {
             gpui_component::TitleBar::new()
-                .h_auto()
-                .min_h(px(40.0))
+                .h(bar_h)
                 .pl_0()
                 .bg(theme.title_bar)
                 .border_color(theme.title_bar_border)
@@ -1675,7 +1687,7 @@ impl Render for Studio {
         self.sync_palette(cx);
         let palette = self.render_palette(cx);
         let tab_bar = self.render_tabs(cx);
-        let header = self.render_header(cx);
+        let header = self.render_header(window, cx);
         let activity = self.render_activity(cx);
         let status = self.render_status(cx);
         let recovery = self.render_recovery(cx);
@@ -1837,6 +1849,40 @@ fn remember_workspace(dir: &str) {
 static WINDOWS: std::sync::Mutex<Vec<gpui::AnyWindowHandle>> = std::sync::Mutex::new(Vec::new());
 
 /// A Studio window with its own backend (a backend holds one game folder).
+/// Windows' caption buttons as the system draws them: 46 px wide, the bar's
+/// full height, its own glyphs (Segoe MDL2 Assets, on Windows 10 and 11),
+/// a light tint on hover and red on close. Each is the window's minimize,
+/// maximize or close area, so Windows handles the click (and shows Snap
+/// layouts over maximize).
+fn windows_caption(maximized: bool, cx: &App) -> impl IntoElement {
+    let fg = cx.theme().foreground;
+    let (hover, press) = (fg.opacity(0.08), fg.opacity(0.14));
+    let red = gpui::rgb(0xC42B1C);
+    let button = move |id: &'static str, glyph: &'static str, area: gpui::WindowControlArea, close: bool| {
+        div()
+            .id(id)
+            .w(px(46.0))
+            .h_full()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .text_color(fg)
+            .font_family("Segoe MDL2 Assets")
+            .text_size(px(10.0))
+            .window_control_area(area)
+            .when(close, |d| d.hover(move |s| s.bg(red).text_color(gpui::white())).active(move |s| s.bg(red).opacity(0.9).text_color(gpui::white())))
+            .when(!close, |d| d.hover(move |s| s.bg(hover)).active(move |s| s.bg(press)))
+            .child(glyph)
+    };
+    h_flex()
+        .h_full()
+        .flex_shrink_0()
+        .child(button("win-minimize", "\u{E921}", gpui::WindowControlArea::Min, false))
+        .child(button("win-maximize", if maximized { "\u{E923}" } else { "\u{E922}" }, gpui::WindowControlArea::Max, false))
+        .child(button("win-close", "\u{E8BB}", gpui::WindowControlArea::Close, true))
+}
+
 pub fn open_window(start: Option<String>, cx: &mut App) -> Option<Entity<Studio>> {
     use gpui::{point, size, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions};
     let (backend, events) = crate::backend::Backend::start();
