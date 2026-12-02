@@ -164,9 +164,12 @@ EOF
 	mkdir -p "$dmg_root"
 	cp -R "$app" "$dmg_root/"
 	ln -s /Applications "$dmg_root/Applications"
+	# The image's size is given: hdiutil's own estimate from the folder came out too small for the
+	# app ("No space left on device" while copying into the volume). A quarter more than the files.
+	dmg_mb=$(($(du -sm "$dmg_root" | cut -f1) * 5 / 4 + 32))
 	# hdiutil fails now and then on CI runners ("Resource busy"): try again before giving up.
 	for try in 1 2 3; do
-		hdiutil create -volname "Tempest Studio Native" -srcfolder "$dmg_root" -ov -format UDZO "$out/$name.dmg" && break
+		hdiutil create -volname "Tempest Studio Native" -srcfolder "$dmg_root" -size "${dmg_mb}m" -ov -format UDZO "$out/$name.dmg" && break
 		[[ $try == 3 ]] && exit 1
 		sleep 10
 	done
