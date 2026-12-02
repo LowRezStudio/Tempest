@@ -58,6 +58,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # The macOS image comes nearly full: the Studio, upk, the CLI and the
+      # DMG's scratch image do not fit without the SDKs it carries for others.
+      - name: Free disk space
+        if: runner.os == 'macOS'
+        run: |
+          df -h /
+          sudo rm -rf ~/Library/Android /usr/local/lib/android /Library/Developer/CoreSimulator/Profiles/Runtimes || true
+          df -h /
+
       # Tempest.UnrealScript builds with stable; Tempest.StudioNative's
       # rust-toolchain.toml pins its own, which rustup installs on first use.
       - name: Setup Rust
