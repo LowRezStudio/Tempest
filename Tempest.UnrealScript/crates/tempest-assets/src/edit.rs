@@ -846,7 +846,69 @@ impl<'a> Editor<'a> {
             self.objects.insert(d, out);
         }
         self.inline_moved_textures(src, &map, &mut warnings);
+        self.copy_shader_maps(src, &map, &mut warnings);
         Ok((root, warnings))
+    }
+
+    /// Copied materials bring their compiled shaders: a cooked material is
+    /// drawn with the shader map its package's shader cache holds for it, so
+    /// without one here the game falls back to the default material. A
+    /// material brings every map compiled from it (its own and the static
+    /// permutations of its instances in `src`), an instance with static
+    /// parameters its own.
+    fn copy_shader_maps(&mut self, src: &mut Editor, map: &HashMap<usize, PackageIndex>, warnings: &mut Vec<String>) {
+        let mut copied: Vec<usize> = map.keys().copied().collect();
+        copied.sort_unstable();
+        let wants = ShaderWants::of(src, copied);
+        self.pull_shader_maps(&src.pkg, &src.name, &wants, warnings);
+    }
+
+    /// Bring from `src` the compiled shaders of every material of this
+    /// package that has none here (materials copied before copies brought
+    /// them, or by other means). Returns the maps and shaders added, summed
+    /// over the platforms, and warnings.
+    pub fn adopt_shader_maps(&mut self, src: &Editor) -> (crate::shadercache::Copied, Vec<String>) {
+        let all: Vec<usize> = (0..self.pkg.exports.len()).filter(|&i| self.pkg.class_name_of(PackageIndex::export(i)).to_ascii_lowercase().contains("material")).collect();
+        let mut wants = ShaderWants::of(self, all);
+        // Only what has no map here: a master material both packages use has other static permutations in `src`.
+        let here: Vec<_> = crate::shadercache::package_caches(&self.pkg).into_iter().filter_map(|c| c.ok()).flat_map(|c| c.material_maps).map(|m| (m.key.base_material_id, m.material_id)).collect();
+        wants.materials.retain(|(_, res)| !here.iter().any(|h| res.contains(&h.0) || res.contains(&h.1)));
+        wants.bases = wants.materials.iter().flat_map(|m| m.1.iter().copied()).collect();
+        let mut warnings = Vec::new();
+        let total = self.pull_shader_maps(&src.pkg, &src.name, &wants, &mut warnings);
+        (total, warnings)
+    }
+
+    fn pull_shader_maps(&mut self, sp: &Package, src_name: &str, wants: &ShaderWants, warnings: &mut Vec<String>) -> crate::shadercache::Copied {
+        use crate::shadercache::{cache_exports, copy_maps, map_key};
+        let mut total = crate::shadercache::Copied::default();
+        if wants.bases.is_empty() && wants.keys.is_empty() {
+            return total;
+        }
+        let want = |m: &crate::shadercache::MaterialShaderMap| wants.bases.iter().any(|b| *b == m.key.base_material_id || *b == m.material_id) || wants.ids.contains(&m.material_id) || wants.keys.contains(&map_key(&m.key, sp));
+        for (ci, platform) in cache_exports(sp) {
+            if let Some((di, _)) = cache_exports(&self.pkg).into_iter().find(|c| c.1 == platform) {
+                self.snapshot(di);
+            }
+            match copy_maps(&mut self.pkg, sp, ci, &want) {
+                Ok(Some((di, n))) => {
+                    self.objects.remove(&di);
+                    self.dirty.insert(di);
+                    total.maps += n.maps;
+                    total.shaders += n.shaders;
+                }
+                Ok(None) => {}
+                Err(e) => warnings.push(format!("the materials' compiled shaders were not copied ({e}): the game may draw them with its default material")),
+            }
+        }
+        // A material whose shaders are in neither package (compiled into another one's cache).
+        let here: Vec<_> = crate::shadercache::package_caches(&self.pkg).into_iter().filter_map(|c| c.ok()).flat_map(|c| c.material_maps).map(|m| (m.key.base_material_id, m.material_id)).collect();
+        for (name, res) in &wants.materials {
+            if !res.is_empty() && !here.iter().any(|h| res.contains(&h.0) || res.contains(&h.1)) {
+                warnings.push(format!("{name}: {src_name} holds no compiled shaders for it, so none were copied; the game finds them only while the package that has them is loaded"));
+            }
+        }
+        total
     }
 
     /// Copied textures whose engine path changed (top-level objects, light
@@ -1616,6 +1678,42 @@ pub fn referrers(ed: &mut Editor, i: usize) -> Vec<usize> {
         }
     }
     out
+}
+
+/// The shader maps a set of materials is drawn with: by base material
+/// (every map compiled from it), by resource id and by static parameter set.
+struct ShaderWants {
+    bases: Vec<tempest_upk::io::Guid>,
+    /// Each material's resources (one per quality level it has).
+    materials: Vec<(String, Vec<tempest_upk::io::Guid>)>,
+    ids: Vec<tempest_upk::io::Guid>,
+    keys: Vec<crate::shadercache::MapKey>,
+}
+
+impl ShaderWants {
+    fn of(ed: &mut Editor, exports: Vec<usize>) -> ShaderWants {
+        let mut w = ShaderWants { bases: Vec::new(), materials: Vec::new(), ids: Vec::new(), keys: Vec::new() };
+        let mut sets = Vec::new();
+        for j in exports {
+            let name = ed.pkg.object_name(PackageIndex::export(j));
+            let Ok(Parsed::Object(o)) = ed.parsed(j) else { continue };
+            match &o.native {
+                crate::object::Native::Material(m) => {
+                    w.bases.extend(m.resources.iter().map(|r| r.1.id));
+                    w.materials.push((name, m.resources.iter().map(|r| r.1.id).collect()));
+                }
+                crate::object::Native::MaterialInstance(m) => {
+                    for (_, r, set) in &m.permutations {
+                        w.ids.push(r.id);
+                        sets.push(set.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        w.keys = sets.iter().map(|k| crate::shadercache::map_key(k, &ed.pkg)).collect();
+        w
+    }
 }
 
 #[cfg(test)]

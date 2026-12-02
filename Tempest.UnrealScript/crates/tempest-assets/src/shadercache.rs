@@ -13,13 +13,16 @@
 //! vertex factory, and the uniform expressions the engine evaluates on the
 //! CPU into the shaders' `Uniform*` constants.
 //!
-//! Read only (the cache is kept as raw bytes when a package is edited).
+//! The cache is kept as raw bytes when a package is edited; [`copy_maps`]
+//! moves material shader maps and their shaders between packages as bytes,
+//! rewriting the names in them.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use tempest_upk::io::{Error, FName, Guid, Reader, Result};
+use tempest_upk::io::{Error, FName, Guid, PackageIndex, Reader, Result};
+use tempest_upk::Package;
 use tempest_upk::package::read_compressed_chunk;
 
 use crate::material::StaticParameterSet;
@@ -430,11 +433,238 @@ fn skip_target(r: &mut Reader) -> Result<usize> {
     Ok(if skip <= 0 { (r.pos() as i64 - skip as i64) as usize } else { skip as usize })
 }
 
+/// One entry of a cache (a shader or a material shader map) in the export's payload.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+    /// Where its names are (positions in the payload).
+    pub names: Vec<usize>,
+    /// Its skip offset is relative, so its bytes can sit anywhere.
+    pub relative: bool,
+    /// For a shader: where its type's parameters start.
+    pub parameters: usize,
+}
+
+/// Where the parts of a cache are in its export's payload (one span per
+/// shader and per material shader map, in the cache's order).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Layout {
+    /// The position of the shader count, and of the material shader map count.
+    pub shader_count: usize,
+    pub map_count: usize,
+    pub shaders: Vec<Span>,
+    pub maps: Vec<Span>,
+}
+
+/// Where a mesh shader's parameters name a vertex factory type
+/// (`FVertexFactoryParameterRef`: the type's name, the hash of its source,
+/// a skip offset, the factory's own parameters). Where it sits depends on
+/// the shader type, so it is recognised: a name of a vertex factory, a
+/// hash and an offset that ends inside the parameters. In every
+/// package of the game these and the names `FShader` stores are all that
+/// differs between two copies of a shader.
+fn vertex_factory_refs(parameters: &[u8], pkg: &Package) -> Vec<usize> {
+    const REF: usize = 8 + 20 + 4;
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at + REF <= parameters.len() {
+        let u = |k: usize| u32::from_le_bytes(parameters[k..k + 4].try_into().unwrap());
+        // The landscape decal factory keeps a 1 before the offset.
+        let ends = |k: usize| parameters.get(k..k + 4).map(|b| i32::from_le_bytes(b.try_into().unwrap())).is_some_and(|skip| skip <= 0 && k + 4 + (-(skip as i64)) as usize <= parameters.len());
+        // (Zeros pass for an offset, and parameters are small numbers: what
+        // tells a reference is its SHA-1, 20 bytes with hardly a zero.)
+        let hashed = parameters[at + 8..at + 28].iter().filter(|&&b| b != 0).count() >= 16;
+        let found = u(at + 4) == 0 && hashed && (ends(at + 28) || u(at + 28) == 1 && ends(at + 32)) && pkg.names.get(u(at) as usize).is_some_and(|n| n.name.to_ascii_lowercase().contains("vertexfactory"));
+        if found {
+            out.push(at);
+            at += REF;
+        } else {
+            at += 1;
+        }
+    }
+    out
+}
+
+/// A static parameter set as compared across packages: the base material
+/// and every switch, mask and normal setting by name (lower case).
+pub type MapKey = (Guid, Vec<(String, i32)>);
+
+pub fn map_key(set: &StaticParameterSet, pkg: &Package) -> MapKey {
+    let name = |n| pkg.fname_to_string(n).to_ascii_lowercase();
+    let mut params: Vec<(String, i32)> = set.static_switch_parameters.iter().map(|p| (name(p.name), p.value)).collect();
+    params.extend(set.static_component_mask_parameters.iter().map(|p| (format!("{}#mask", name(p.name)), p.r | p.g << 1 | p.b << 2 | p.a << 3)));
+    params.extend(set.normal_parameters.iter().map(|p| (format!("{}#normal", name(p.name)), p.compression_settings as i32)));
+    params.sort();
+    (set.base_material_id, params)
+}
+
+/// The cache exports of a package: `(export, platform)`.
+pub fn cache_exports(pkg: &Package) -> Vec<(usize, u8)> {
+    (0..pkg.exports.len()).filter(|&i| pkg.class_name_is(PackageIndex::export(i), "ShaderCache")).filter_map(|i| Some((i, *pkg.export_data.get(i)?.get(PAYLOAD + 4)?))).collect()
+}
+
+/// What precedes the cache in its export: the NetIndex and the `None` that ends its (empty) property list.
+const PAYLOAD: usize = 12;
+
+fn read_export(pkg: &Package, i: usize) -> Result<(ShaderCache, Layout)> {
+    let data = pkg.export_data.get(i).map(|d| d.as_slice()).unwrap_or_default();
+    let mut r = Reader::new(data);
+    r.seek(PAYLOAD.min(data.len()));
+    ShaderCache::read_laid(&mut r, &|n| pkg.fname_to_string(n))
+}
+
+/// `bytes` of `src` with the names at `names` (positions in `bytes`) made names of `dst`.
+fn renamed(bytes: &[u8], names: impl Iterator<Item = usize>, src: &Package, dst: &mut Package) -> Result<Vec<u8>> {
+    let mut out = bytes.to_vec();
+    for at in names {
+        let index = u32::from_le_bytes(out.get(at..at + 4).ok_or_else(|| Error::Format("shader cache: a name is out of its entry".into()))?.try_into().unwrap());
+        let text = src.names.get(index as usize).ok_or_else(|| Error::Format(format!("shader cache: no name {index}")))?.name.clone();
+        out[at..at + 4].copy_from_slice(&dst.intern_name(&text).to_le_bytes());
+    }
+    Ok(out)
+}
+
+/// What [`copy_maps`] brought over.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Copied {
+    pub maps: usize,
+    pub shaders: usize,
+}
+
+/// Copy the material shader maps `want` picks from cache export `src_i` of
+/// `src` into the cache of the same platform of `dst` (made when `dst` has
+/// none), with the shaders they list. Maps and shaders `dst` already has
+/// (same key, same shader id) are left alone. Returns the cache export of
+/// `dst` that changed and what was added, or `None` when nothing was.
+///
+/// Entries are moved as bytes: their offsets are relative, and the names in
+/// them (shader and vertex factory types, parameter names, expression types)
+/// are rewritten for `dst`'s name table. The bytecode itself is in the
+/// game's code storage, by shader id.
+pub fn copy_maps(dst: &mut Package, src: &Package, src_i: usize, want: &dyn Fn(&MaterialShaderMap) -> bool) -> Result<Option<(usize, Copied)>> {
+    let (cache, layout) = read_export(src, src_i)?;
+    let sdata = &src.export_data[src_i];
+    let existing = cache_exports(dst).into_iter().find(|&(_, p)| p == cache.platform).map(|(i, _)| i);
+    let (have_maps, have_shaders): (Vec<MapKey>, std::collections::HashSet<Guid>) = match existing {
+        Some(i) => {
+            let (c, l) = read_export(dst, i)?;
+            if l.shaders.iter().chain(&l.maps).any(|s| !s.relative) {
+                return Err(Error::Format("this package's shader cache has absolute offsets (not handled)".into()));
+            }
+            (c.material_maps.iter().map(|m| map_key(&m.key, dst)).collect(), c.shaders.iter().map(|s| s.id).collect())
+        }
+        None => Default::default(),
+    };
+    let mut picked: Vec<usize> = Vec::new();
+    let mut picked_keys: Vec<MapKey> = Vec::new();
+    for (k, m) in cache.material_maps.iter().enumerate() {
+        let key = map_key(&m.key, src);
+        if want(m) && !have_maps.contains(&key) && !picked_keys.contains(&key) {
+            picked.push(k);
+            picked_keys.push(key);
+        }
+    }
+    if picked.is_empty() {
+        return Ok(None);
+    }
+    // The shaders of those maps, each with the vertex factory it was compiled for.
+    let mut needed: Vec<(Guid, Option<&str>)> = Vec::new();
+    for &k in &picked {
+        let m = &cache.material_maps[k];
+        let all = m.shaders.iter().map(|(_, id)| (*id, None)).chain(m.mesh_maps.iter().flat_map(|mm| mm.shaders.iter().map(|(_, id)| (*id, Some(mm.vertex_factory.as_str())))));
+        for (id, vf) in all {
+            if !have_shaders.contains(&id) && !needed.iter().any(|n| n.0 == id) {
+                needed.push((id, vf));
+            }
+        }
+    }
+    let by_id: HashMap<Guid, usize> = cache.shaders.iter().enumerate().map(|(k, s)| (s.id, k)).collect();
+    let mut new_shaders: Vec<u8> = Vec::new();
+    let mut added_shaders = 0usize;
+    for (id, vf) in &needed {
+        // A map may list a shader its cache does not hold (it is in another loaded package's, then): nothing to bring.
+        let Some(&k) = by_id.get(id) else { continue };
+        let sp = &layout.shaders[k];
+        if !sp.relative {
+            return Err(Error::Format(format!("shader {id}: its offset is absolute (not handled)")));
+        }
+        let mut names: Vec<usize> = sp.names.iter().map(|n| n - sp.start).collect();
+        if vf.is_some() {
+            names.extend(vertex_factory_refs(&sdata[sp.parameters..sp.end], src).into_iter().map(|at| sp.parameters - sp.start + at));
+        }
+        new_shaders.extend(renamed(&sdata[sp.start..sp.end], names.into_iter(), src, dst)?);
+        added_shaders += 1;
+    }
+    let mut new_maps: Vec<u8> = Vec::new();
+    for &k in &picked {
+        let sp = &layout.maps[k];
+        if !sp.relative {
+            return Err(Error::Format(format!("material shader map {}: its offset is absolute (not handled)", cache.material_maps[k].friendly_name)));
+        }
+        new_maps.extend(renamed(&sdata[sp.start..sp.end], sp.names.iter().map(|n| n - sp.start), src, dst)?);
+    }
+    let di = match existing {
+        Some(i) => i,
+        None => new_cache_export(dst, src, src_i, &cache)?,
+    };
+    let (dcache, dlayout) = read_export(dst, di)?;
+    let old = &dst.export_data[di];
+    let shaders_end = dlayout.map_count;
+    let maps_end = dlayout.maps.last().map(|m| m.end).unwrap_or(dlayout.map_count + 4);
+    let mut out = Vec::with_capacity(old.len() + new_shaders.len() + new_maps.len());
+    out.extend_from_slice(&old[..dlayout.shader_count]);
+    out.extend_from_slice(&((dcache.shaders.len() + added_shaders) as i32).to_le_bytes());
+    out.extend_from_slice(&old[dlayout.shader_count + 4..shaders_end]);
+    out.extend_from_slice(&new_shaders);
+    out.extend_from_slice(&((dcache.material_maps.len() + picked.len()) as i32).to_le_bytes());
+    out.extend_from_slice(&old[dlayout.map_count + 4..maps_end]);
+    out.extend_from_slice(&new_maps);
+    out.extend_from_slice(&old[maps_end..]);
+    dst.set_export_data(di, out);
+    Ok(Some((di, Copied { maps: picked.len(), shaders: added_shaders })))
+}
+
+/// An empty cache in `dst` for the platform of cache export `src_i` of `src`, named and placed like it.
+fn new_cache_export(dst: &mut Package, src: &Package, src_i: usize, cache: &ShaderCache) -> Result<usize> {
+    let e = &src.exports[src_i];
+    // The Direct3D 11 cache sits inside the Direct3D 9 one.
+    let outer = match e.outer.export_index() {
+        Some(o) if src.class_name_is(e.outer, "ShaderCache") => {
+            let platform = *src.export_data.get(o).and_then(|d| d.get(PAYLOAD + 4)).ok_or_else(|| Error::Format("the shader cache's outer is empty".into()))?;
+            let (parent, _) = cache_exports(dst).into_iter().find(|&(_, p)| p == platform).ok_or_else(|| Error::Format("this package has no shader cache to put the other platform's in".into()))?;
+            PackageIndex::export(parent)
+        }
+        _ => PackageIndex::NONE,
+    };
+    let engine = dst.add_import("Core", "Package", PackageIndex::NONE, "Engine");
+    let class = dst.add_import("Core", "Class", engine, "ShaderCache");
+    let object_name = dst.intern_fname(&src.object_name(PackageIndex::export(src_i)));
+    let none = dst.intern_name("None");
+    let mut data = Vec::new();
+    data.extend_from_slice(&(-1i32).to_le_bytes());
+    data.extend_from_slice(&none.to_le_bytes());
+    data.extend_from_slice(&0u32.to_le_bytes());
+    data.extend_from_slice(&cache.priority.to_le_bytes());
+    data.push(cache.platform);
+    // No compressed code caches, no shaders, no maps.
+    data.extend_from_slice(&[0u8; 12]);
+    let export = tempest_upk::package::ObjectExport { class, outer, object_name, object_flags: e.object_flags, export_flags: e.export_flags, generation_net_object_count: e.generation_net_object_count.clone(), package_flags: e.package_flags, ..Default::default() };
+    Ok(dst.add_export(export, data).export_index().unwrap())
+}
+
 impl ShaderCache {
     /// Read the native part of a `ShaderCache` export (what follows its properties); `names` resolves the package's names.
     ///
     /// The offsets stored in a cooked package are relative, so the payload reads from wherever it sits.
     pub fn read(r: &mut Reader, names: &dyn Fn(FName) -> String) -> Result<ShaderCache> {
+        Ok(Self::read_laid(r, names)?.0)
+    }
+
+    /// [`ShaderCache::read`], with where every entry was read from.
+    pub fn read_laid(r: &mut Reader, names: &dyn Fn(FName) -> String) -> Result<(ShaderCache, Layout)> {
+        let mut layout = Layout::default();
+        r.log_names();
         let priority = r.i32()?;
         let platform = r.u8()?;
         // `FCompressedShaderCodeCache`: a map by shader type, empty with the code storage.
@@ -442,12 +672,16 @@ impl ShaderCache {
         if compressed != 0 {
             return Err(Error::Format(format!("the shader cache holds {compressed} compressed code caches (not handled)")));
         }
+        layout.shader_count = r.pos();
         let count = r.i32()?.max(0) as usize;
         let mut shaders = Vec::with_capacity(count);
         for _ in 0..count {
+            r.take_names();
+            let start = r.pos();
             let type_name = names(r.fname()?);
             let id = r.guid()?;
             r.take(20)?; // FSHAHash, zeroed by the cooker
+            let relative = r.data()[r.pos()..].get(..4).is_some_and(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]) <= 0);
             let end = skip_target(r)?;
             // `FShader::Serialize`: what every shader stores; its type's parameters follow and are skipped.
             let _serializations = r.array(|r| r.u16())?;
@@ -464,15 +698,20 @@ impl ShaderCache {
                 return Err(Error::Format(format!("shader {type_name} {id}: its skip offset {end} is out of range")));
             }
             let parameters = r.data()[r.pos()..end].to_vec();
+            layout.shaders.push(Span { start, end, names: r.take_names(), relative, parameters: r.pos() });
             r.seek(end);
             shaders.push(CachedShader { type_name, id, frequency, platform, parameter_map_crc, num_instructions, parameters });
         }
+        layout.map_count = r.pos();
         let count = r.i32()?.max(0) as usize;
         let mut material_maps = Vec::with_capacity(count);
         for _ in 0..count {
+            r.take_names();
+            let start = r.pos();
             let key = StaticParameterSet::read(r)?;
             let _version = r.i32()?;
             let _licensee_version = r.i32()?;
+            let relative = r.data()[r.pos()..].get(..4).is_some_and(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]) <= 0);
             let end = skip_target(r)?;
             let shaders = read_shader_map(r, names)?;
             let mesh_maps = r.array(|r| {
@@ -493,9 +732,10 @@ impl ShaderCache {
             if r.pos() != end {
                 return Err(Error::Format(format!("material shader map {friendly_name}: read to {} of {end}", r.pos())));
             }
+            layout.maps.push(Span { start, end, names: r.take_names(), relative, parameters: 0 });
             material_maps.push(MaterialShaderMap { key, shaders, mesh_maps, material_id, friendly_name, static_parameters, uniforms, platform });
         }
-        Ok(ShaderCache { priority, platform, shaders, material_maps })
+        Ok((ShaderCache { priority, platform, shaders, material_maps }, layout))
     }
 
     /// The shader maps of the material with resource id `id` (one per static parameter set of its instances).
@@ -522,6 +762,115 @@ pub fn package_caches(pkg: &tempest_upk::Package) -> Vec<Result<ShaderCache>> {
             ShaderCache::read(&mut r, &|n| pkg.fname_to_string(n))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod sweep {
+    use super::*;
+
+    /// A shader seen in an earlier package: its record, where its names are, that package's names.
+    type Seen = (Vec<u8>, Vec<usize>, Vec<String>);
+
+    /// What [`copy_maps`] relies on, over a folder of packages: every skip
+    /// offset is relative, and two records of one shader differ only in
+    /// their names.
+    /// `TEMPEST_SWEEP=<cooked dir> [TEMPEST_SWEEP_N=<packages>] cargo test --release sweep -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn shader_records_across_packages() {
+        let dir = std::env::var("TEMPEST_SWEEP").unwrap();
+        let limit: usize = std::env::var("TEMPEST_SWEEP_N").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+        let mut seen: HashMap<Guid, Seen> = HashMap::new();
+        let mut diffs: std::collections::BTreeMap<String, usize> = Default::default();
+        let (mut absolute, mut again, mut lengths, mut factories) = (0, 0, 0, 0);
+        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("upk"))).collect();
+        files.sort();
+        for path in files.iter().step_by((files.len() / limit).max(1)) {
+            let Ok(pkg) = tempest_upk::PackageFile::open(path).and_then(|f| f.load()) else { continue };
+            let names: Vec<String> = pkg.names.iter().map(|n| n.name.clone()).collect();
+            for (i, _) in cache_exports(&pkg) {
+                let data = &pkg.export_data[i];
+                let (cache, layout) = read_export(&pkg, i).unwrap();
+                absolute += layout.shaders.iter().chain(&layout.maps).filter(|s| !s.relative).count();
+                for (s, sp) in cache.shaders.iter().zip(&layout.shaders) {
+                    let bytes = data[sp.start..sp.end].to_vec();
+                    let p0 = sp.parameters - sp.start;
+                    let mut at: Vec<usize> = sp.names.iter().map(|n| n - sp.start).collect();
+                    at.extend(vertex_factory_refs(&bytes[p0..], &pkg).into_iter().map(|n| p0 + n));
+                    let Some((b0, at0, names0)) = seen.get(&s.id) else {
+                        seen.insert(s.id, (bytes, at, names.clone()));
+                        continue;
+                    };
+                    again += 1;
+                    // A shader shared by maps of several vertex factories is stored with the parameters of one of them.
+                    if b0.len() != bytes.len() {
+                        lengths += 1;
+                        continue;
+                    }
+                    let name = |b: &[u8], t: &[String], k: usize| t.get(u32::from_le_bytes(b[k..k + 4].try_into().unwrap()) as usize).map(|n| n.to_ascii_lowercase());
+                    if *at0 != at {
+                        *diffs.entry(format!("{}: names at {at0:?} / {at:?}", s.type_name.to_ascii_lowercase())).or_default() += 1;
+                    } else if at.iter().any(|&k| name(b0, names0, k) != name(&bytes, &names, k)) {
+                        // The parameters of another vertex factory with the same code and layout.
+                        factories += 1;
+                    }
+                    if let Some(first) = (0..bytes.len()).find(|&k| b0[k] != bytes[k] && !at.iter().any(|&n| k >= n && k < n + 4)) {
+                        *diffs.entry(format!("{}: parameters + {}", s.type_name.to_ascii_lowercase(), first as i64 - p0 as i64)).or_default() += 1;
+                    }
+                }
+            }
+        }
+        println!("{} shaders, {again} seen again ({lengths} with another length, {factories} naming another vertex factory), {absolute} absolute offsets", seen.len());
+        for (k, n) in &diffs {
+            println!("  {n:6} {k}");
+        }
+        assert!(absolute == 0 && diffs.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod probe {
+    use super::*;
+
+    /// `TEMPEST_SRC=<pkg> TEMPEST_DST=<pkg with objects copied from it>`: every map both hold reads the same, shaders included.
+    #[test]
+    #[ignore]
+    fn copied_maps_read_the_same() {
+        let open = |v: &str| tempest_upk::PackageFile::open(std::env::var(v).unwrap()).and_then(|f| f.load()).unwrap();
+        let (src, dst) = (open("TEMPEST_SRC"), open("TEMPEST_DST"));
+        let refs = |pkg: &Package, s: &CachedShader| vertex_factory_refs(&s.parameters, pkg);
+        for (di, platform) in cache_exports(&dst) {
+            let (si, _) = cache_exports(&src).into_iter().find(|c| c.1 == platform).unwrap();
+            let ((sc, _), (dc, _)) = (read_export(&src, si).unwrap(), read_export(&dst, di).unwrap());
+            let (mut maps, mut shaders) = (0, 0);
+            for dm in &dc.material_maps {
+                let key = map_key(&dm.key, &dst);
+                let Some(sm) = sc.material_maps.iter().find(|m| map_key(&m.key, &src) == key) else { continue };
+                maps += 1;
+                let mut a = sm.clone();
+                a.key = dm.key.clone();
+                a.static_parameters = dm.static_parameters.clone();
+                assert_eq!(map_key(&sm.static_parameters, &src), map_key(&dm.static_parameters, &dst));
+                assert_eq!(a, *dm, "{}", dm.friendly_name);
+                for (_, id) in dm.shaders.iter().chain(dm.mesh_maps.iter().flat_map(|m| m.shaders.iter())) {
+                    let (Some(a), Some(b)) = (sc.shaders.iter().find(|s| s.id == *id), dc.shaders.iter().find(|s| s.id == *id)) else { continue };
+                    shaders += 1;
+                    assert_eq!((&a.type_name, a.frequency, a.platform, a.parameter_map_crc, a.num_instructions, a.parameters.len()), (&b.type_name, b.frequency, b.platform, b.parameter_map_crc, b.num_instructions, b.parameters.len()));
+                    let (ra, rb) = (refs(&src, a), refs(&dst, b));
+                    assert_eq!(ra, rb, "{}", a.type_name);
+                    let (mut pa, mut pb) = (a.parameters.clone(), b.parameters.clone());
+                    for &at in &ra {
+                        let name = |p: &Package, d: &[u8]| p.name_str(u32::from_le_bytes(d[at..at + 4].try_into().unwrap())).to_ascii_lowercase();
+                        assert_eq!(name(&src, &pa), name(&dst, &pb), "{}", a.type_name);
+                        pa[at..at + 4].fill(0);
+                        pb[at..at + 4].fill(0);
+                    }
+                    assert_eq!(pa, pb, "{}", a.type_name);
+                }
+            }
+            println!("platform {platform}: {maps} maps in both, {shaders} shader references compared");
+        }
+    }
 }
 
 #[cfg(test)]

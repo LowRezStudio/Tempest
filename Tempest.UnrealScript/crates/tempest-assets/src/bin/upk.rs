@@ -57,6 +57,7 @@ fn usage() -> ExitCode {
            upk obj rename <pkg> <idx|path> <NewName> -o <out.upk>\n  \
            upk obj delete <pkg> <idx|path>... -o <out.upk>        (sub-objects too; references cleared)\n  \
            upk obj copy <src.upk> <idx|path> <dst.upk> -o <out.upk> [--outer <path>|--top] [--shallow]\n  \
+           upk shaders adopt <pkg> <src.upk> -o <out.upk>      bring from <src> the compiled shaders of <pkg>'s materials that have none\n  \
            upk obj replace-with <pkg> <idx|path> <src.upk> <idx|path> -o <out.upk> [--shallow]   an export becomes a copy of another package's object (refs remapped; --shallow references what it uses)\n  \
            upk deps <pkg> <idx|path>                           what it references, what references it\n  \
            upk mod-dir <dir> --id <id> --name <name> [--version 1.0.0] [--author <name>] <file.upk>...\n                                              \
@@ -229,6 +230,23 @@ fn cmd_ls(path: &str, filter: Option<&str>) -> Res {
 /// uniform expressions and whether each shader's code is in the folder's code storage.
 fn cmd_shaders(args: &[String]) -> Res {
     use tempest_assets::shadercache::{open_storages, package_caches};
+    // `upk shaders adopt <pkg> <src.upk> -o <out.upk>`: the compiled shaders of <pkg>'s materials that <src> has and <pkg> lacks.
+    if args[0] == "adopt" {
+        use tempest_assets::edit::Editor;
+        let path = args.get(1).ok_or("missing package")?;
+        let src_path = args.get(2).ok_or("missing source package")?;
+        let out = args.iter().position(|a| a == "-o").and_then(|p| args.get(p + 1)).ok_or("missing -o <out.upk>")?;
+        let db = load_db(&script_dir(args, path))?;
+        let mut ed = Editor::open(&db, path)?;
+        let src = Editor::open(&db, src_path)?;
+        let (n, warnings) = ed.adopt_shader_maps(&src);
+        for w in warnings {
+            eprintln!("warning: {w}");
+        }
+        eprintln!("{} material shader maps and {} shaders added (all platforms)", n.maps, n.shaders);
+        ed.save(out)?;
+        return Ok(());
+    }
     let path = Path::new(&args[0]);
     let pkg = PackageFile::open(path)?.load()?;
     let filter = args.get(1).filter(|f| !f.starts_with("--")).map(|f| f.to_ascii_lowercase());

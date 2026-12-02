@@ -128,11 +128,13 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub struct Reader<'a> {
     data: &'a [u8],
     pos: usize,
+    /// Where each name was read, when asked for ([`Reader::log_names`]).
+    names: Option<Vec<usize>>,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(data: &'a [u8]) -> Reader<'a> {
-        Reader { data, pos: 0 }
+        Reader { data, pos: 0, names: None }
     }
     pub fn data(&self) -> &'a [u8] {
         self.data
@@ -195,7 +197,19 @@ impl<'a> Reader<'a> {
         Ok(Guid { a: self.u32()?, b: self.u32()?, c: self.u32()?, d: self.u32()? })
     }
     pub fn fname(&mut self) -> Result<FName> {
+        if let Some(log) = &mut self.names {
+            log.push(self.pos);
+        }
         Ok(FName { index: self.u32()?, number: self.u32()? })
+    }
+    /// Record the position of every name read from here on (payloads kept
+    /// as bytes are moved to another package by rewriting those).
+    pub fn log_names(&mut self) {
+        self.names.get_or_insert_with(Vec::new);
+    }
+    /// The positions recorded since [`Reader::log_names`] or the last call.
+    pub fn take_names(&mut self) -> Vec<usize> {
+        self.names.as_mut().map(std::mem::take).unwrap_or_default()
     }
     pub fn index(&mut self) -> Result<PackageIndex> {
         Ok(PackageIndex(self.i32()?))

@@ -127,6 +127,21 @@ material shader map's skip offset is checked against what was read.
   one map, which keeps the `MaterialId` of whichever was compiled first, so the id is not a lookup
   key. A base material's own map has its resource id. Search the object's package, then each
   package of its parent chain (`Startup.upk` holds shared masters).
+- **Copies bring their shader maps** (`shadercache::copy_maps`, called by `Editor::copy_from` /
+  `replace_with`; `upk shaders adopt <pkg> <src> -o <out>` does it for materials copied earlier). A
+  material copied to a package whose cache has no map for it is drawn with the default material
+  unless the package it came from happens to be loaded. A copied `Material` brings every map
+  compiled from it (its own and the static permutations `src` has), an instance with static
+  parameters its own, for each platform; a package without a cache gets one (the SM5 cache is an
+  inner object of the SM3 one). Entries move as bytes: every skip offset in the game's 993 packages
+  is relative, and the only package-dependent bytes are names, namely the ones the reader meets
+  (`Reader::log_names`) plus the vertex factory type in a mesh shader's parameters
+  (`FVertexFactoryParameterRef`: name, 20-byte source hash, skip offset; the landscape decal
+  factory has a 1 before the offset), which sits at a type-dependent position and is recognised
+  (the hash is what tells one: zeros pass for an offset and parameters are small numbers, so the
+  20 bytes must be dense like a SHA-1).
+  Checked by the ignored test `shadercache::sweep` over every shader the game stores in more than
+  one package (1.48 million repeats): nothing else differs. Not verified in game.
 - `FUniformExpressionSet` (pixel vectors, scalars, 2D textures; cube textures; vertex, hull, domain)
   is in the map, not in `FMaterialResource`. Constants are bound by `CTAB` name:
   `UniformPixelVector_N` (vector expression N), `UniformPixelScalars_N` (scalars 4N..4N+3),
