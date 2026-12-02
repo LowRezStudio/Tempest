@@ -4,7 +4,8 @@
 //!
 //! Conventions: FBX is Y-up, right-handed; files are written in
 //! centimetres (`UnitScaleFactor` 1), so the Unreal `(x, y, z)` becomes
-//! `(x, z, y)` and the triangle winding flips. Polygons are triangles,
+//! `(x, z, y)`; that mirror reverses the winding, so indices keep their
+//! order. Polygons are triangles,
 //! normals and UVs per polygon vertex, materials per polygon. The
 //! skeleton is a `Null` root with `LimbNode` models, bound by a `Skin`
 //! deformer with one `Cluster` per bone, the way Blender and Maya write
@@ -192,13 +193,13 @@ fn finish(name: &str, anims: &[crate::mesh_ops::GltfAnim], counts: &HashMap<&str
                 .with_child(one("Second", Prop::I32(0)))
                 .with_child(one("Millisecond", Prop::I32(0))),
         )
-        .with_child(one("Creator", Prop::Str("tempest-assets".into())))
+        .with_child(one("Creator", Prop::Str("tempest-assets 2".into())))
         .with_child(
             Node::with("SceneInfo", vec![Prop::Str(obj_name("GlobalInfo", "SceneInfo")), Prop::Str("UserData".into())])
                 .with_child(one("Type", Prop::Str("UserData".into())))
                 .with_child(one("Version", Prop::I32(100)))
                 .with_child(Node::new("MetaData").with_child(one("Version", Prop::I32(100))).with_child(one("Title", Prop::Str(String::new()))).with_child(one("Subject", Prop::Str(String::new()))).with_child(one("Author", Prop::Str(String::new()))).with_child(one("Keywords", Prop::Str(String::new()))).with_child(one("Revision", Prop::Str(String::new()))).with_child(one("Comment", Prop::Str(String::new()))))
-                .with_child(p70(vec![p("DocumentUrl", "KString", "Url", "", vec![Prop::Str(format!("{name}.fbx"))]), p("Original|ApplicationName", "KString", "", "", vec![Prop::Str("tempest-assets".into())]), p("LastSaved|ApplicationName", "KString", "", "", vec![Prop::Str("tempest-assets".into())])])),
+                .with_child(p70(vec![p("DocumentUrl", "KString", "Url", "", vec![Prop::Str(format!("{name}.fbx"))]), p("Original|ApplicationName", "KString", "", "", vec![Prop::Str("tempest-assets 2".into())]), p("LastSaved|ApplicationName", "KString", "", "", vec![Prop::Str("tempest-assets 2".into())])])),
         );
     let global_settings = Node::new("GlobalSettings").with_child(one("Version", Prop::I32(1000))).with_child(p70(vec![
         p("UpAxis", "int", "Integer", "", vec![Prop::I32(1)]),
@@ -239,7 +240,7 @@ fn finish(name: &str, anims: &[crate::mesh_ops::GltfAnim], counts: &HashMap<&str
         header,
         one("FileId", Prop::Raw(vec![0x28, 0xb3, 0x2a, 0xeb, 0xb6, 0x24, 0xcc, 0xc2, 0xbf, 0xc8, 0xb0, 0x2a, 0xa9, 0x2b, 0xfc, 0xf1])),
         one("CreationTime", Prop::Str("2026-01-01 00:00:00:000".into())),
-        one("Creator", Prop::Str("tempest-assets".into())),
+        one("Creator", Prop::Str("tempest-assets 2".into())),
         global_settings,
         documents,
         Node::new("References"),
@@ -278,8 +279,8 @@ fn geometry_node(geom_id: i64, name: &str, g: &Geometry) -> Result<(Node, Vec<St
             }
         };
         for t in slice.chunks_exact(3) {
-            // Flip winding: the axis swap mirrors the mesh.
-            for (k, &i) in [t[0], t[2], t[1]].iter().enumerate() {
+            // Engine order: the axis swap already reverses the winding.
+            for (k, &i) in [t[0], t[1], t[2]].iter().enumerate() {
                 poly.push(if k == 2 { !(i as i32) } else { i as i32 });
                 uv_index.push(i as i32);
                 let nm = g.normals.get(i as usize).copied().unwrap_or([0.0, 0.0, 1.0]);
@@ -834,6 +835,7 @@ impl Layer {
 pub fn parse_fbx(bytes: &[u8]) -> Result<ImportedMesh> {
     let (_, nodes) = fbx::parse(bytes)?;
     let top = |name: &str| nodes.iter().find(|n| n.name == name);
+    let reversed = top("Creator").and_then(|c| c.str(0)) == Some("tempest-assets");
     let settings = top("GlobalSettings");
     let unit = settings.and_then(|g| g.property("UnitScaleFactor")).and_then(|p| p.f64(4)).unwrap_or(1.0);
     let up_axis = settings.and_then(|g| g.property("UpAxis")).and_then(|p| p.i64(4)).unwrap_or(1);
@@ -981,9 +983,10 @@ pub fn parse_fbx(bytes: &[u8]) -> Result<ImportedMesh> {
                 };
                 emitted.push(vi);
             }
-            // Fan triangulation, winding flipped for the axis swap.
+            // Fan triangulation in the file's order (the engine's, mirrored);
+            // our older exports reversed it.
             for k in 1..emitted.len().saturating_sub(1) {
-                sec.indices.extend_from_slice(&[emitted[0], emitted[k + 1], emitted[k]]);
+                sec.indices.extend_from_slice(&if reversed { [emitted[0], emitted[k + 1], emitted[k]] } else { [emitted[0], emitted[k], emitted[k + 1]] });
             }
         }
         for (_, mut sec, _) in sections {
@@ -1258,7 +1261,7 @@ mod tests {
         let p1 = v.iter().find(|v| (v.position[0] - 100.0).abs() < 1e-3 && v.position[1].abs() < 1e-3).unwrap();
         assert!((p1.weights[0] - 128.0 / 255.0).abs() < 1e-3 && p1.joints[0] == 1, "{p1:?}");
         assert!((p1.uvs[0][0] - 1.0).abs() < 1e-6 && p1.uvs[0][1].abs() < 1e-6);
-        // Engine winding survives the double flip.
+        // Engine winding survives the round trip.
         let tri: Vec<[f32; 3]> = m.sections[0].indices.iter().map(|&i| v[i as usize].position).collect();
         for (a, b) in tri.iter().zip(&g.positions[..3]) {
             assert!((a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3 && (a[2] - b[2]).abs() < 1e-3, "{tri:?}");

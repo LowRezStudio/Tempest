@@ -9,7 +9,9 @@
 //! yet.
 //!
 //! Unreal is Z-up, left-handed, centimetres; glTF is Y-up, right-handed,
-//! metres: `(x, y, z) → (x, z, y) / 100`.
+//! metres: `(x, y, z) → (x, z, y) / 100`. The swap mirrors the mesh, which
+//! is what turns the engine's clockwise front faces into glTF's
+//! counter-clockwise ones: the index order is written as it is.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -396,7 +398,7 @@ pub fn write_obj(name: &str, g: &Geometry) -> String {
         for t in 0..sec.num_triangles as usize {
             let i = &g.indices[start + t * 3..start + t * 3 + 3];
             let f = |k: u32| format!("{0}/{0}/{0}", k + 1);
-            let _ = writeln!(s, "f {} {} {}", f(i[0]), f(i[2]), f(i[1]));
+            let _ = writeln!(s, "f {} {} {}", f(i[0]), f(i[1]), f(i[2]));
         }
     }
     s
@@ -668,8 +670,8 @@ pub fn write_glb_anims(name: &str, g: &Geometry, anims: &[GltfAnim]) -> Result<V
         let slice = g.indices.get(start..start + count).ok_or_else(|| Error::Format("section exceeds index buffer".into()))?;
         let mut idx = Vec::with_capacity(count * 4);
         for t in slice.chunks(3) {
-            // Flip winding: the axis swap mirrors the mesh.
-            for k in [t[0], t[2], t[1]] {
+            // Engine order: the axis swap already reverses the winding.
+            for k in [t[0], t[1], t[2]] {
                 idx.extend_from_slice(&k.to_le_bytes());
             }
         }
@@ -783,7 +785,7 @@ pub fn write_glb_anims(name: &str, g: &Geometry, anims: &[GltfAnim]) -> Result<V
     let img_json = if images.is_empty() { String::new() } else { format!(",\"images\":[{}],\"textures\":[{}]", images.join(","), textures.join(",")) };
     let scene_list: Vec<String> = scene_nodes.iter().map(|n| n.to_string()).collect();
     let json = format!(
-        "{{\"asset\":{{\"version\":\"2.0\",\"generator\":\"tempest-assets\"}},\"scene\":0,\"scenes\":[{{\"nodes\":[{}]}}],\"nodes\":[{}],\"meshes\":[{{\"name\":\"{}\",\"primitives\":[{}]}}],\"materials\":[{}]{}{}{}{},\"accessors\":[{}],\"bufferViews\":[{}],\"buffers\":[{{\"byteLength\":{}}}]}}",
+        "{{\"asset\":{{\"version\":\"2.0\",\"generator\":\"tempest-assets 2\"}},\"scene\":0,\"scenes\":[{{\"nodes\":[{}]}}],\"nodes\":[{}],\"meshes\":[{{\"name\":\"{}\",\"primitives\":[{}]}}],\"materials\":[{}]{}{}{}{},\"accessors\":[{}],\"bufferViews\":[{}],\"buffers\":[{{\"byteLength\":{}}}]}}",
         scene_list.join(","),
         nodes.join(","),
         name.replace('"', "'"),
@@ -1081,7 +1083,7 @@ pub fn write_scene_glb(name: &str, meshes: &[(String, Geometry)], nodes: &[Scene
             let Some(slice) = g.indices.get(start..start + count) else { continue };
             let mut idx = Vec::with_capacity(count * 4);
             for t in slice.chunks(3) {
-                for k in [t[0], t[2], t[1]] {
+                for k in [t[0], t[1], t[2]] {
                     idx.extend_from_slice(&k.to_le_bytes());
                 }
             }
@@ -1118,7 +1120,7 @@ pub fn write_scene_glb(name: &str, meshes: &[(String, Geometry)], nodes: &[Scene
     let img_json = if images.is_empty() { String::new() } else { format!(",\"images\":[{}],\"textures\":[{}]", images.join(","), textures.join(",")) };
     let mats = if materials.is_empty() { String::new() } else { format!(",\"materials\":[{}]", materials.join(",")) };
     let json = format!(
-        "{{\"asset\":{{\"version\":\"2.0\",\"generator\":\"tempest-assets\"}},\"scene\":0,\"scenes\":[{{\"name\":\"{}\",\"nodes\":[{}]}}],\"nodes\":[{}],\"meshes\":[{}]{mats}{img_json}{samplers},\"accessors\":[{}],\"bufferViews\":[{}],\"buffers\":[{{\"byteLength\":{}}}]}}",
+        "{{\"asset\":{{\"version\":\"2.0\",\"generator\":\"tempest-assets 2\"}},\"scene\":0,\"scenes\":[{{\"name\":\"{}\",\"nodes\":[{}]}}],\"nodes\":[{}],\"meshes\":[{}]{mats}{img_json}{samplers},\"accessors\":[{}],\"bufferViews\":[{}],\"buffers\":[{{\"byteLength\":{}}}]}}",
         esc(name),
         roots.iter().map(|r| r.to_string()).collect::<Vec<_>>().join(","),
         node_json.join(","),

@@ -13,7 +13,10 @@
 //!   kept, so the file's joints must be named like the mesh's bones.
 //!
 //! Coordinates follow the exporter: glTF `(x, y, z)` metres ↔ engine
-//! `(x, z, y)` centimetres, triangle winding flipped.
+//! `(x, z, y)` centimetres. The swap mirrors the mesh, so the file's
+//! counter-clockwise triangles are the engine's clockwise ones in the same
+//! index order. Files written before the exporter stopped reversing the
+//! order (generator `tempest-assets`) are read reversed.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -197,9 +200,9 @@ fn parse_obj(text: &str) -> Result<ImportedMesh> {
                     };
                     corners.push(idx);
                 }
-                // Fan-triangulate; flip winding to the engine's.
+                // Fan-triangulate in the file's order (the engine's, mirrored).
                 for k in 1..corners.len().saturating_sub(1) {
-                    sec.indices.extend_from_slice(&[corners[0], corners[k + 1], corners[k]]);
+                    sec.indices.extend_from_slice(&[corners[0], corners[k], corners[k + 1]]);
                 }
             }
             _ => {}
@@ -226,7 +229,8 @@ pub(crate) fn compute_normals(sec: &mut ImportedSection) {
     let mut acc = vec![[0f32; 3]; sec.vertices.len()];
     for t in sec.indices.chunks(3) {
         let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
-        let n = cross(sub(sec.vertices[b].position, sec.vertices[a].position), sub(sec.vertices[c].position, sec.vertices[a].position));
+        // Engine front faces are clockwise: the outward normal is c × b.
+        let n = cross(sub(sec.vertices[c].position, sec.vertices[a].position), sub(sec.vertices[b].position, sec.vertices[a].position));
         for i in [a, b, c] {
             for k in 0..3 {
                 acc[i][k] += n[k];
@@ -437,6 +441,8 @@ pub(crate) fn load_gltf(path: &Path, bytes: &[u8]) -> Result<Gltf> {
 
 fn parse_gltf(path: &Path, bytes: &[u8]) -> Result<ImportedMesh> {
     let g = load_gltf(path, bytes)?;
+    // Our exports used to reverse the index order.
+    let reversed = g.json["asset"]["generator"].as_str() == Some("tempest-assets");
     let mut mesh = ImportedMesh::default();
     // Joint names of the first skin.
     let mut skin_joint_nodes: Vec<usize> = Vec::new();
@@ -535,7 +541,7 @@ fn parse_gltf(path: &Path, bytes: &[u8]) -> Result<ImportedMesh> {
             };
             for t in raw.chunks(3) {
                 if t.len() == 3 {
-                    sec.indices.extend_from_slice(&[t[0], t[2], t[1]]);
+                    sec.indices.extend_from_slice(&if reversed { [t[0], t[2], t[1]] } else { [t[0], t[1], t[2]] });
                 }
             }
             if sec.indices.iter().any(|&i| i as usize >= n) {
