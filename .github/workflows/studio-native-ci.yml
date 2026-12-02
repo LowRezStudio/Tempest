@@ -1,19 +1,21 @@
 name: Studio Native CI
 
-# Builds, lints and tests the native (GPUI) Studio on every platform it ships
-# for, whenever it or the asset layer it links changes. Releases are
-# studio-native-release.yml.
+# Builds and tests the native (GPUI) Studio on every platform it ships for,
+# and lints it on Linux, whenever it or the asset layer it links changes
+# (not for documentation alone). Releases are studio-native-release.yml.
 on:
   push:
     branches: [master]
     paths:
       - "Tempest.StudioNative/**"
       - "Tempest.UnrealScript/**"
+      - "!**/*.md"
       - ".github/workflows/studio-native-ci.yml"
   pull_request:
     paths:
       - "Tempest.StudioNative/**"
       - "Tempest.UnrealScript/**"
+      - "!**/*.md"
       - ".github/workflows/studio-native-ci.yml"
   workflow_dispatch:
 
@@ -43,6 +45,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: Tempest.StudioNative
+          # Pull requests read master's cache; theirs would only fill the quota.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: Install Linux build deps
         if: startsWith(matrix.platform, 'ubuntu-')
@@ -56,7 +60,9 @@ jobs:
         shell: bash
         run: Tempest.StudioNative/scripts/fetch-ruffle.sh
 
+      # Once: the other platforms' own code still has to compile for the tests.
       - name: Clippy
+        if: runner.os == 'Linux'
         working-directory: Tempest.StudioNative
         run: cargo clippy --all-targets -- -D warnings
 

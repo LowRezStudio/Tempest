@@ -2,8 +2,7 @@ name: Studio Native Release Build
 run-name: Studio Native release ${{ github.ref_name }}
 
 # The native (GPUI) Studio ships on its own tags, `studio-native-v*`, so the
-# launcher (`v*`) and the Electron Studio's updater (`studio-v*`) never pick
-# its releases up. One draft release per tag; each platform job attaches its
+# launcher (`v*`) never picks its releases up. One draft release per tag; each platform job attaches its
 # bundle zip with the `.sha256` the in-app updater checks
 # (Tempest.StudioNative/src/update.rs), and the DMG on macOS.
 #
@@ -69,15 +68,10 @@ jobs:
 
       # Tempest.UnrealScript builds with stable; Tempest.StudioNative's
       # rust-toolchain.toml pins its own, which rustup installs on first use.
+      # No build cache: one saved by a tag can only be read by that tag, and
+      # it would take the space the CI's caches need.
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust builds
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            Tempest.UnrealScript
-            Tempest.StudioNative
 
       - name: Install Linux build deps
         if: startsWith(matrix.platform, 'ubuntu-')
@@ -130,10 +124,7 @@ jobs:
         shell: bash
         run: Tempest.StudioNative/scripts/fetch-ruffle.sh
 
-      - name: Test the updater and the particles
-        working-directory: Tempest.StudioNative
-        run: cargo test --release
-
+      # The tests run in studio-native-ci.yml on every push to master.
       - name: Bundle
         shell: bash
         run: Tempest.StudioNative/scripts/bundle.sh dist

@@ -83,13 +83,9 @@ jobs:
         uses: marler8997/setup-anyzig@master
 
       # The upk sidecar (mod deltas) is Rust, built by scripts/build-cli.js.
+      # No build cache: one saved by a tag can only be read by that tag.
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust builds
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: Tempest.UnrealScript
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
