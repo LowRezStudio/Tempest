@@ -151,4 +151,11 @@ apart only when it parses and its `HIRC` count matches the objects read; otherwi
 (`Bank::set_media`), objects are written back with `Bank::set_objects`. `upk delta
 create|apply|digest|verify <file.pck>` and `upk delta batch` (the launcher) take `.pck` files; on
 the game's `WWB_MUS_Lobby.pck` a replaced menu song (4 objects + 1 stream) is a 3 MB delta that
-rebuilds the edited file byte for byte.
+rebuilds the edited file byte for byte. The edited file's order is part of the delta (`order`): a
+table's entry paths when entries were added, removed or moved, and for each bank taken apart its
+chunk tags, `HIRC` object ids and media ids; apply reorders to match, an entry the delta does not
+name (another mod's) staying right after the one it followed. Before, apply kept the base's order
+with additions sorted in, so a modded bank whose objects, media or chunks were in another order (or
+a reordered stream table) came back different: sounds pointing at the wrong media or silent. The
+shipped files are tidy (584 `.pck`, one bank each, tables sorted, `BKHD, DIDX, DATA, HIRC`), so
+the orders matter for modded files. `compare` (`upk delta verify`) checks the order too.

@@ -21,6 +21,13 @@
 //! in place. A new hierarchy object goes before the first object that refers
 //! to it, so a child still comes before its parent as the bank cooker writes
 //! them.
+//!
+//! The order the edited package keeps is part of the delta (`order`): a
+//! table's entry paths when entries were added, removed or moved, and for a
+//! bank changed part by part its chunks, hierarchy objects and media. Apply
+//! puts them back in that order (what another mod added stays after the
+//! entry it followed), so the result is the modded file, not the game's
+//! order with the changes sorted in.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -181,6 +188,16 @@ pub fn create(base: Base, edited: &Package, target: &str) -> Result<Delta> {
     let base_parts = base_digest["parts"].as_object().unwrap_or(&empty);
     let mut b = Builder { ops: Vec::new(), stream: Vec::new() };
     let mut seen = std::collections::HashSet::new();
+    // The edited package's order (see the module comment).
+    let mut order = Map::new();
+    for t in TABLES {
+        let prefix = format!("{t}:");
+        let edited_paths: Vec<String> = table(edited, t).iter().map(|e| entry_path(t, e)).collect();
+        let base_paths: Vec<&String> = base_entries.keys().filter(|k| k.starts_with(&prefix)).collect();
+        if edited_paths.len() != base_paths.len() || edited_paths.iter().zip(&base_paths).any(|(a, b)| a != *b) {
+            order.insert(format!("table:{t}"), json!(edited_paths));
+        }
+    }
     for t in TABLES {
         let class = match t {
             "bank" => "Wwise bank",
@@ -199,6 +216,9 @@ pub fn create(base: Base, edited: &Package, target: &str) -> Result<Delta> {
                     let parts = if t == "bank" { base_parts.get(&path).and_then(|v| v.as_object()).zip(bank_parts(&e.data)) } else { None };
                     match parts {
                         Some((old, new)) => {
+                            if let Ok(bank) = Bank::parse(&e.data) {
+                                order.insert(path.clone(), bank_order(&bank));
+                            }
                             let mut kept = std::collections::HashSet::new();
                             for (i, (k, bytes, cls)) in new.iter().enumerate() {
                                 kept.insert(k.clone());
@@ -234,7 +254,10 @@ pub fn create(base: Base, edited: &Package, target: &str) -> Result<Delta> {
     for (k, bh) in gone {
         b.push("delete", k.clone(), "Wwise entry", bh.as_str(), None);
     }
-    let header = json!({ "format": "tdelta", "version": VERSION, "kind": "pck", "target": target, "ops": b.ops });
+    let mut header = json!({ "format": "tdelta", "version": VERSION, "kind": "pck", "target": target, "ops": b.ops });
+    if !order.is_empty() {
+        header["order"] = J::Object(order);
+    }
     let streams = if b.stream.is_empty() { Vec::new() } else { vec![b.stream] };
     Ok(Delta { header, image: Vec::new(), streams, ..Default::default() })
 }
@@ -245,6 +268,41 @@ fn payload<'a>(delta: &'a Delta, op: &J) -> Result<&'a [u8]> {
     let n = |i: usize| s.get(i).and_then(|v| v.as_u64()).map(|v| v as usize);
     let (si, off, len) = (n(0).unwrap_or(0), n(1).unwrap_or(0), n(2).unwrap_or(0));
     delta.streams.get(si).and_then(|st| st.get(off..off + len)).ok_or_else(|| Error::Format(format!("{}: payload outside the delta", op["path"])))
+}
+
+/// `items` in the order `wanted` names them (by `key`); an item it does not
+/// name (another mod's) stays right after the named item it followed.
+fn reorder<T>(items: Vec<T>, wanted: &[String], key: impl Fn(&T) -> String) -> Vec<T> {
+    let rank: HashMap<&str, usize> = wanted.iter().enumerate().map(|(i, k)| (k.as_str(), i)).collect();
+    let mut slot = (0usize, 0usize);
+    let mut keyed: Vec<((usize, usize), T)> = Vec::with_capacity(items.len());
+    for it in items {
+        match rank.get(key(&it).as_str()) {
+            Some(&r) => {
+                keyed.push(((2 * r + 1, 0), it));
+                slot = (2 * r + 2, 0);
+            }
+            None => {
+                slot.1 += 1;
+                keyed.push((slot, it));
+            }
+        }
+    }
+    keyed.sort_by_key(|(k, _)| *k);
+    keyed.into_iter().map(|(_, it)| it).collect()
+}
+
+fn strings(v: &J) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect()
+}
+
+/// A bank's order: its chunk tags, hierarchy object ids and media ids.
+fn bank_order(bank: &Bank) -> J {
+    json!({
+        "chunks": bank.chunks.iter().map(|(t, _)| String::from_utf8_lossy(t).to_string()).collect::<Vec<_>>(),
+        "hirc": bank.objects().iter().map(|o| o.id.to_string()).collect::<Vec<_>>(),
+        "media": bank.media().iter().map(|(i, _)| i.to_string()).collect::<Vec<_>>(),
+    })
 }
 
 /// Insert `e` where the game's lookup expects it (sorted by id, then language).
@@ -307,6 +365,18 @@ pub fn apply(p: &mut Package, delta: &Delta) -> Result<Applied> {
             other => out.warnings.push(format!("{path}: unknown operation {other}")),
         }
     }
+    let order = &delta.header["order"];
+    // A bank only moved around (same parts, another order) has no ops.
+    for k in order.as_object().into_iter().flatten().map(|(k, _)| k).filter(|k| k.starts_with("bank:")) {
+        bank_ops.entry(k.clone()).or_default();
+    }
+    for t in TABLES {
+        let wanted = strings(&order[format!("table:{t}")]);
+        if !wanted.is_empty() {
+            let entries = std::mem::take(table_mut(p, t));
+            *table_mut(p, t) = reorder(entries, &wanted, |e| entry_path(t, e));
+        }
+    }
     for (entry, ops) in bank_ops {
         let Some(("bank", id, language)) = parse_entry_path(&entry) else {
             out.warnings.push(format!("{entry}: parts of something that is not a bank"));
@@ -317,13 +387,13 @@ pub fn apply(p: &mut Package, delta: &Delta) -> Result<Applied> {
             continue;
         };
         let mut bank = Bank::parse(&e.data)?;
-        apply_bank(&mut bank, &entry, &ops, delta, &mut out)?;
+        apply_bank(&mut bank, &entry, &ops, delta, &order[entry.as_str()], &mut out)?;
         e.data = bank.to_bytes();
     }
     Ok(out)
 }
 
-fn apply_bank(bank: &mut Bank, entry: &str, ops: &[J], delta: &Delta, out: &mut Applied) -> Result<()> {
+fn apply_bank(bank: &mut Bank, entry: &str, ops: &[J], delta: &Delta, order: &J, out: &mut Applied) -> Result<()> {
     let mut objects: Option<Vec<Object>> = None;
     let mut media: Option<Vec<(u32, Vec<u8>)>> = None;
     // Additions last: a new object is placed against its neighbours and
@@ -435,11 +505,26 @@ fn apply_bank(bank: &mut Bank, entry: &str, ops: &[J], delta: &Delta, out: &mut 
             _ => out.warnings.push(format!("{path} ({entry}): unknown part")),
         }
     }
+    // The edited bank's order: objects, media, then the chunks themselves
+    // (a DIDX/DATA pair a change added goes where the edited bank had it).
+    let (hirc, media_ids, chunks) = (strings(&order["hirc"]), strings(&order["media"]), strings(&order["chunks"]));
+    if !hirc.is_empty() {
+        let list = objects.take().unwrap_or_else(|| bank.objects());
+        objects = Some(reorder(list, &hirc, |o| o.id.to_string()));
+    }
+    if !media_ids.is_empty() {
+        let list = media.take().unwrap_or_else(|| bank.media().into_iter().map(|(i, d)| (i, d.to_vec())).collect());
+        media = Some(reorder(list, &media_ids, |(i, _)| i.to_string()));
+    }
     if let Some(list) = media {
         bank.set_media(&list);
     }
     if let Some(list) = objects {
         bank.set_objects(&list);
+    }
+    if !chunks.is_empty() {
+        let list = std::mem::take(&mut bank.chunks);
+        bank.chunks = reorder(list, &chunks, |(t, _)| String::from_utf8_lossy(t).to_string());
     }
     Ok(())
 }
@@ -463,6 +548,24 @@ pub fn compare(expected: &Package, result: &Package) -> Vec<String> {
         }
     };
     both(&de["entries"], &dr["entries"], "", &mut diffs);
+    // The same order: tables, and each bank's chunks, objects and media.
+    for t in TABLES {
+        let (a, b) = (table(expected, t), table(result, t));
+        if a.len() == b.len() && a.iter().zip(b).any(|(x, y)| (x.id, x.language) != (y.id, y.language)) {
+            diffs.push(format!("{t} table: entries in another order"));
+        }
+        if t != "bank" {
+            continue;
+        }
+        for x in a {
+            let Some(y) = b.iter().find(|y| (y.id, y.language) == (x.id, x.language)) else { continue };
+            if let (Ok(bx), Ok(by)) = (Bank::parse(&x.data), Bank::parse(&y.data)) {
+                if bank_order(&bx) != bank_order(&by) {
+                    diffs.push(format!("{}: chunks, objects or media in another order", entry_path(t, x)));
+                }
+            }
+        }
+    }
     diffs.sort();
     diffs
 }
