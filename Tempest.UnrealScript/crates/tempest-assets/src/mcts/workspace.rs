@@ -415,6 +415,67 @@ impl Workspace {
         Ok(J::Object(out))
     }
 
+    /// Every message whose text contains `find` in the languages `langs`
+    /// (default every language): `(language, row, id, name, before, after)`
+    /// with `replace` put in place of each occurrence.
+    fn text_matches(&mut self, p: &J) -> Result<Vec<TextMatch>> {
+        let find = p.get("find").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if find.is_empty() {
+            return Err(Error::Format("nothing to find".into()));
+        }
+        let replace = p.get("replace").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let case = p.get("matchCase").and_then(|v| v.as_bool()).unwrap_or(false);
+        let words = p.get("wholeWords").and_then(|v| v.as_bool()).unwrap_or(false);
+        let langs: Vec<String> = match p.get("langs").and_then(|v| v.as_array()) {
+            Some(a) => a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
+            None => self.docs.iter().map(|(k, _)| k.clone()).filter(|k| k != "assembly").collect(),
+        };
+        let (message, name, msg_id) = (self.token("MESSAGE")?, self.token("NAME")?, self.token("MSG_ID")?);
+        let mut out = Vec::new();
+        for lang in langs {
+            let set = self.message_set(&lang)?;
+            let doc = self.doc(&lang)?;
+            for (i, r) in doc.marshal.root.rows(set).into_iter().flatten().enumerate() {
+                let Some(text) = r.str(message) else { continue };
+                if let Some(after) = replace_text(text, &find, &replace, case, words) {
+                    out.push(TextMatch { lang: lang.clone(), row: i, id: r.num(msg_id).unwrap_or(0), name: r.str(name).unwrap_or("").to_string(), before: text.to_string(), after });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// `mcts.findText {find, replace?, langs?, matchCase?, wholeWords?}`:
+    /// what a find and replace over the game's texts would change: counts per
+    /// language and the first 200 texts before and after.
+    pub fn find_text(&mut self, p: &J) -> Result<J> {
+        let found = self.text_matches(p)?;
+        Ok(text_report(&found))
+    }
+
+    /// `mcts.replaceText {find, replace, langs?, matchCase?, wholeWords?}`:
+    /// the find and replace done, one undo step per language.
+    pub fn replace_text(&mut self, p: &J) -> Result<J> {
+        let found = self.text_matches(p)?;
+        let find = p.get("find").and_then(|v| v.as_str()).unwrap_or("");
+        let replace = p.get("replace").and_then(|v| v.as_str()).unwrap_or("");
+        let message = self.token("MESSAGE")?;
+        let tokens = self.tokens.clone();
+        let mut by_lang: Vec<(String, Vec<(usize, String)>)> = Vec::new();
+        for m in &found {
+            match by_lang.iter_mut().find(|(l, _)| *l == m.lang) {
+                Some((_, v)) => v.push((m.row, m.after.clone())),
+                None => by_lang.push((m.lang.clone(), vec![(m.row, m.after.clone())])),
+            }
+        }
+        for (lang, edits) in by_lang {
+            let set = self.message_set(&lang)?;
+            let label = format!("replace “{find}” with “{replace}” ({} texts)", edits.len());
+            self.doc_mut(&lang)?.set_strings(&tokens, set, message, &edits, label)?;
+        }
+        Ok(text_report(&found))
+    }
+
     /// Set the text of a message (by id) in one language.
     pub fn set_message(&mut self, p: &J) -> Result<J> {
         let lang = p.get("lang").and_then(|v| v.as_str()).ok_or_else(|| Error::Format("missing lang".into()))?.to_string();
@@ -478,5 +539,70 @@ impl Workspace {
 
     pub fn kinds(&self) -> J {
         json!([Kind::Byte, Kind::Int, Kind::Word, Kind::Dword, Kind::Float, Kind::Double, Kind::Qword, Kind::NetId, Kind::DateTime, Kind::String, Kind::RowSet, Kind::Guid, Kind::Blob].iter().map(|k| k.name()).collect::<Vec<_>>())
+    }
+}
+
+/// A message a find and replace changes: its language, row, id and name,
+/// the text before and after.
+struct TextMatch {
+    lang: String,
+    row: usize,
+    id: u64,
+    name: String,
+    before: String,
+    after: String,
+}
+
+/// A find and replace's summary: matching texts per language, the first ones.
+fn text_report(found: &[TextMatch]) -> J {
+    let mut per = serde_json::Map::new();
+    for m in found {
+        let n = per.get(&m.lang).and_then(|v| v.as_u64()).unwrap_or(0);
+        per.insert(m.lang.clone(), json!(n + 1));
+    }
+    let samples: Vec<J> = found.iter().take(200).map(|m| json!({ "lang": m.lang, "id": m.id, "name": m.name, "before": m.before, "after": m.after })).collect();
+    json!({ "texts": found.len(), "langs": per, "samples": samples })
+}
+
+/// `text` with every occurrence of `find` replaced (`None`: none found).
+/// Literal text; `case` false compares letters case-insensitively, `words`
+/// only takes occurrences with no letter or digit on either side.
+pub fn replace_text(text: &str, find: &str, replace: &str, case: bool, words: bool) -> Option<String> {
+    let hay: Vec<char> = text.chars().collect();
+    let needle: Vec<char> = find.chars().collect();
+    if needle.is_empty() || needle.len() > hay.len() {
+        return None;
+    }
+    let same = |a: char, b: char| if case { a == b } else { a == b || a.to_lowercase().eq(b.to_lowercase()) };
+    let word = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
+    let mut out = String::with_capacity(text.len());
+    let (mut i, mut any) = (0, false);
+    while i < hay.len() {
+        let hit = i + needle.len() <= hay.len()
+            && needle.iter().zip(&hay[i..]).all(|(n, h)| same(*h, *n))
+            && (!words || (!word(i.checked_sub(1).and_then(|j| hay.get(j))) && !word(hay.get(i + needle.len()))));
+        if hit {
+            out.push_str(replace);
+            i += needle.len();
+            any = true;
+        } else {
+            out.push(hay[i]);
+            i += 1;
+        }
+    }
+    any.then_some(out)
+}
+
+#[cfg(test)]
+mod replace_tests {
+    use super::replace_text;
+
+    #[test]
+    fn replaces_literally() {
+        assert_eq!(replace_text("Androxus fires. ANDROXUS!", "androxus", "Bob", false, false).as_deref(), Some("Bob fires. Bob!"));
+        assert_eq!(replace_text("Androxus fires.", "androxus", "Bob", true, false), None);
+        assert_eq!(replace_text("Ash and Ashes", "Ash", "Ember", true, true).as_deref(), Some("Ember and Ashes"));
+        assert_eq!(replace_text("Évie évie", "ÉVIE", "Ruckus", false, false).as_deref(), Some("Ruckus Ruckus"));
+        assert_eq!(replace_text("{0} hits", "{0}", "x", true, true).as_deref(), Some("x hits"));
     }
 }

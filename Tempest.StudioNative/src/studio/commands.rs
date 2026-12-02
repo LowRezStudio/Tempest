@@ -50,6 +50,7 @@ pub enum Cmd {
     AsmSkins,
     AsmExportMod,
     AsmReload,
+    AsmFindReplace,
     OpenFile,
     NextTab,
     PrevTab,
@@ -151,6 +152,7 @@ impl Cmd {
         Cmd::AsmSkins,
         Cmd::AsmExportMod,
         Cmd::AsmReload,
+        Cmd::AsmFindReplace,
         Cmd::OpenFile,
         Cmd::NextTab,
         Cmd::PrevTab,
@@ -244,6 +246,7 @@ impl Cmd {
             Cmd::AsmSkins => i("Skin collections…", "Game data", "", "which skins the client lists per champion; copy a collection or list a skin"),
             Cmd::AsmExportMod => i("Export a mod folder of the game data changes (advanced)…", "Game data", "", "a mod folder with the rows you changed"),
             Cmd::AsmReload => i("Reload the game data", "Game data", "", "read assembly.dat and the language files again from the game folder"),
+            Cmd::AsmFindReplace => i("Find and replace in the game's texts…", "Game data", "", "a name or word in every message of the language files, previewed first"),
             Cmd::OpenFile => i("Open package file…", "File", "⌘O", "a package from anywhere; one outside the game folder joins the list"),
             Cmd::NextTab => i("Next tab", "Window", "⌃Tab", ""),
             Cmd::PrevTab => i("Previous tab", "Window", "⌃⇧Tab", ""),
@@ -316,13 +319,14 @@ impl Cmd {
             Cmd::Duplicate | Cmd::Delete if s.view == View::Map => s.map.is_some(),
             // In the Assembly view they act on the grid's rows, Save as and Discard on its files.
             Cmd::Duplicate | Cmd::Delete | Cmd::Discard | Cmd::SaveAs if s.view == View::Assembly => s.assembly.is_some(),
-            Cmd::AsmNewRow | Cmd::AsmNewContent | Cmd::AsmVendor | Cmd::AsmSkins | Cmd::AsmExportMod | Cmd::AsmReload => s.view == View::Assembly && s.assembly.is_some(),
+            Cmd::AsmNewRow | Cmd::AsmNewContent | Cmd::AsmVendor | Cmd::AsmSkins | Cmd::AsmExportMod | Cmd::AsmReload | Cmd::AsmFindReplace => s.view == View::Assembly && s.assembly.is_some(),
             // There it filters the rows of the table on screen.
             Cmd::GoToObject if s.view == View::Assembly => s.assembly.is_some(),
             Cmd::MapAddActor | Cmd::MapCollision | Cmd::MapBakeLighting | Cmd::MapNewMatinee | Cmd::MapOpenMatinee | Cmd::MapMatineeKey => s.view == View::Map && s.map.is_some(),
             Cmd::ShowMap | Cmd::ShowHome | Cmd::ShowChampions | Cmd::ShowPackages | Cmd::ShowAssembly | Cmd::ShowMod | Cmd::BuildAndInstall => s.dir.is_some(),
             Cmd::Rename | Cmd::CopyPath | Cmd::Duplicate | Cmd::CopyTo | Cmd::Delete | Cmd::ExportObject | Cmd::ReplaceObject | Cmd::ReplaceWith | Cmd::ExtractRaw => object,
-            Cmd::AddObject | Cmd::AddGroup | Cmd::FindReplace | Cmd::Verify | Cmd::SaveAs | Cmd::GoToObject | Cmd::Rewrite | Cmd::PackageInfo => s.open.is_some(),
+            Cmd::FindReplace => s.open.is_some() || (s.view == View::Assembly && s.assembly.is_some()),
+            Cmd::AddObject | Cmd::AddGroup | Cmd::Verify | Cmd::SaveAs | Cmd::GoToObject | Cmd::Rewrite | Cmd::PackageInfo => s.open.is_some(),
             Cmd::ExportSources => s.open.as_ref().is_some_and(|t| s.packages.iter().any(|p| p.path == t.path && p.script)),
             Cmd::ProjectFolder => s.project.is_some(),
             Cmd::ShowAudio | Cmd::ModFolder | Cmd::UpgradeMod => s.dir.is_some(),
@@ -364,7 +368,7 @@ impl Studio {
                 Cmd::SaveAll => "Nothing is edited",
                 Cmd::ExportSources => "Open a script package first",
                 Cmd::ProjectFolder => "No project is open",
-                Cmd::AsmNewRow | Cmd::AsmNewContent | Cmd::AsmVendor | Cmd::AsmSkins | Cmd::AsmExportMod | Cmd::AsmReload => "Open Game data first",
+                Cmd::AsmNewRow | Cmd::AsmNewContent | Cmd::AsmVendor | Cmd::AsmSkins | Cmd::AsmExportMod | Cmd::AsmReload | Cmd::AsmFindReplace => "Open Game data first",
                 _ if self.dir.is_none() => "Open a game folder first",
                 _ if self.open.is_none() => "Open a package first",
                 _ => "Select an object first",
@@ -388,7 +392,7 @@ impl Studio {
                 all.sort();
                 self.save_packages(all, window, cx);
             }
-            Cmd::SaveAs | Cmd::Discard | Cmd::Duplicate | Cmd::Delete | Cmd::AsmNewRow | Cmd::AsmNewContent | Cmd::AsmVendor | Cmd::AsmSkins | Cmd::AsmExportMod | Cmd::AsmReload if self.view == View::Assembly => {
+            Cmd::SaveAs | Cmd::Discard | Cmd::Duplicate | Cmd::Delete | Cmd::AsmNewRow | Cmd::AsmNewContent | Cmd::AsmVendor | Cmd::AsmSkins | Cmd::AsmExportMod | Cmd::AsmReload | Cmd::AsmFindReplace | Cmd::FindReplace if self.view == View::Assembly => {
                 if let Some(a) = self.assembly.clone() {
                     a.update(cx, |a, cx| match cmd {
                         Cmd::SaveAs => a.export_copies(cx),
@@ -400,11 +404,13 @@ impl Studio {
                         Cmd::AsmVendor => a.champion_vendor(window, cx),
                         Cmd::AsmSkins => a.skins(window, cx),
                         Cmd::AsmExportMod => a.export_mod(window, cx),
+                        // ⌘H in Game data finds and replaces in its texts.
+                        Cmd::AsmFindReplace | Cmd::FindReplace => a.find_replace_texts(window, cx),
                         _ => a.reload_files(window, cx),
                     });
                 }
             }
-            Cmd::AsmNewRow | Cmd::AsmNewContent | Cmd::AsmVendor | Cmd::AsmSkins | Cmd::AsmExportMod | Cmd::AsmReload => {}
+            Cmd::AsmNewRow | Cmd::AsmNewContent | Cmd::AsmVendor | Cmd::AsmSkins | Cmd::AsmExportMod | Cmd::AsmReload | Cmd::AsmFindReplace => {}
             Cmd::SaveAs => {
                 if let Some(p) = self.open.as_ref().map(|t| t.path.clone()) {
                     self.save_copy(p, cx);

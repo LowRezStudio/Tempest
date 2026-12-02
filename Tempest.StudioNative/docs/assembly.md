@@ -55,6 +55,12 @@ range for new content (`prefs.id_range`, applied with `mcts.idRange` when the as
 in workspace files, next ids shown from `mcts.nextIds`). Champion vendor (`mcts.vendor`/
 `vendorAdd`).
 
+**Find and replace in the game's texts** (`assembly/texts.rs`, Game data menu, ⌘H in Game data):
+a literal string in every message (`MESSAGE`) of the language files, case-insensitive unless Match
+case, Whole words only, all languages or English only; Preview (`mcts.findText`: counts per
+language, the first 200 texts as they would read) then Replace all (`mcts.replaceText`: one undo step
+per language, `Undo::Many` in `mcts/doc.rs`). Androxus in 8.1: 2489 texts, 436 in English.
+
 ## Skins and scaffolding
 
 Assembly also has **Skins…** (`content.rs`: champions and their collections with parts, Open, Make a

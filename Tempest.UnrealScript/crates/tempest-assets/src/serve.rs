@@ -806,6 +806,8 @@ impl Server {
             "mcts.discard" => Ok(self.mcts_mut()?.discard(p)?),
             "mcts.find" => Ok(self.mcts()?.find(p)?),
             "mcts.messages" => Ok(self.mcts_mut()?.messages(p)?),
+            "mcts.findText" => Ok(self.mcts_mut()?.find_text(p)?),
+            "mcts.replaceText" => Ok(self.mcts_mut()?.replace_text(p)?),
             "mcts.setMessage" => Ok(self.mcts_mut()?.set_message(p)?),
             "mcts.validValues" => Ok(self.mcts_mut()?.valid_values()?),
             "swf.info" => self.swf_info(p),

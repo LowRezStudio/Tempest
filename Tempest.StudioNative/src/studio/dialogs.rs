@@ -57,12 +57,12 @@ pub fn footer_with_reason(ok: &'static str, danger: bool, enabled: bool, reason:
         )
 }
 
-fn field(label: &'static str, input: &Entity<InputState>, cx: &App) -> impl IntoElement {
+pub(super) fn field(label: &'static str, input: &Entity<InputState>, cx: &App) -> impl IntoElement {
     let theme = cx.theme().clone();
     v_flex().gap_1().child(div().text_xs().text_color(theme.muted_foreground).child(label)).child(Input::new(input).small())
 }
 
-fn new_input(window: &mut Window, cx: &mut App, value: &str, placeholder: &str) -> Entity<InputState> {
+pub(super) fn new_input(window: &mut Window, cx: &mut App, value: &str, placeholder: &str) -> Entity<InputState> {
     let (value, placeholder) = (value.to_string(), placeholder.to_string());
     cx.new(|cx| {
         let mut s = InputState::new(window, cx).placeholder(placeholder);
@@ -72,7 +72,7 @@ fn new_input(window: &mut Window, cx: &mut App, value: &str, placeholder: &str) 
 }
 
 /// Focus `input` the first time the dialog is built.
-fn focus_once(input: &Entity<InputState>) -> impl Fn(&mut Window, &mut App) {
+pub(super) fn focus_once(input: &Entity<InputState>) -> impl Fn(&mut Window, &mut App) {
     let input = input.clone();
     let first = std::cell::Cell::new(true);
     move |window, cx| {

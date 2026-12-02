@@ -21,6 +21,8 @@ enum Undo {
     Insert { path: RowPath },
     Delete { path: RowPath, old: Row },
     Header { old: Row },
+    /// Several edits taken back as one (a find and replace).
+    Many(Vec<Undo>),
 }
 
 pub struct Doc {
@@ -161,6 +163,27 @@ impl Doc {
         Ok(())
     }
 
+    /// Set one string field on several rows of a top-level row set as one
+    /// undo step named `label`. Returns how many rows changed.
+    pub fn set_strings(&mut self, tokens: &Tokens, set: u16, field: u16, edits: &[(usize, String)], label: String) -> Result<usize> {
+        let mut undo = Vec::new();
+        for (i, text) in edits {
+            let path = [(set, *i)];
+            let old = self.row_at(&path)?.clone();
+            let v = value_from_json(tokens, field, &json!(text))?;
+            self.row_at_mut(&path)?.set(field, v);
+            if *self.row_at(&path)? != old {
+                undo.push(Undo::Set { path: path.to_vec(), old });
+            }
+        }
+        let n = undo.len();
+        if n > 0 {
+            self.record(label, Undo::Many(undo));
+            self.dirty = true;
+        }
+        Ok(n)
+    }
+
     /// Set a field from text typed by the user.
     pub fn set_text(&mut self, tokens: &Tokens, path: &[(u16, usize)], field: u16, text: &str) -> Result<()> {
         let v = match tokens.kind(field) {
@@ -279,6 +302,14 @@ impl Doc {
                 Undo::Insert { path }
             }
             Undo::Header { old } => Undo::Header { old: std::mem::replace(&mut self.marshal.root, old) },
+            // Taken back last first; the result puts them back first first.
+            Undo::Many(list) => {
+                let mut back = Vec::with_capacity(list.len());
+                for e in list.into_iter().rev() {
+                    back.push(self.apply(e)?);
+                }
+                Undo::Many(back)
+            }
         })
     }
 

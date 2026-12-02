@@ -14,6 +14,7 @@ mod content;
 mod grid;
 mod row;
 mod side;
+mod texts;
 
 pub(crate) use side::friendly_table;
 

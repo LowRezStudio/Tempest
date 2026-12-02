@@ -215,6 +215,8 @@ pub fn set(cx: &mut App) {
                         item(Cmd::AsmVendor),
                         item(Cmd::AsmSkins),
                         MenuItem::separator(),
+                        item(Cmd::AsmFindReplace),
+                        MenuItem::separator(),
                         item(Cmd::AsmReload),
                         item(Cmd::AsmExportMod),
                     ],
