@@ -73,6 +73,11 @@ local function vec2(x, y) v2a.x, v2a.y = x or 0, y or 0 return v2a end
 local function vec2b(x, y) v2b.x, v2b.y = x or 0, y or 0 return v2b end
 local function vec4(r, g, b, a) v4a.x, v4a.y, v4a.z, v4a.w = r, g, b, a == nil and 1 or a return v4a end
 local function outv2(fn, ...) fn(v2b, ...) return v2b.x, v2b.y end
+-- Image corners (uv0, uv1): above every user, draw_api's d.image included.
+local function uv(x0, y0, x1, y1)
+	v2c.x, v2c.y, v2d.x, v2d.y = x0 or 0, y0 or 0, x1 == nil and 1 or x1, y1 == nil and 1 or y1
+	return v2c, v2d
+end
 
 -- A NUL-terminated copy of `s` in a buffer of at least `size` bytes.
 local function text_buffer(s, size)
@@ -790,10 +795,6 @@ function ui.image_from_rgba(w, h, bytes)
 	local id = tempest._ui_load_image_rgba(bytes, w, h)
 	if not id then return nil end
 	return new_image(id, w, h)
-end
-local function uv(x0, y0, x1, y1)
-	v2c.x, v2c.y, v2d.x, v2d.y = x0 or 0, y0 or 0, x1 == nil and 1 or x1, y1 == nil and 1 or y1
-	return v2c, v2d
 end
 -- ui.image(image, w?, h?, opts?) opts: { uv = {x0, y0, x1, y1} }. Draws a placeholder while uploading.
 function ui.image(img, w, h, opts)

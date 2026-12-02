@@ -48,6 +48,20 @@ fn fake_game_dir() -> std::path::PathBuf {
     )
     .unwrap();
     std::fs::write(dir.join("ChaosGame/Config/tempest.toml"), "[dev]\nhot_reload = false\n[ui]\nscale = 1.5\n").unwrap();
+    // The shipped mods as dev mods: they run as mods (they read their config).
+    for name in ["console", "scripting"] {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods").join(name);
+        let dst = dir.join("mods").join(name);
+        std::fs::create_dir_all(dst.join("scripts")).unwrap();
+        for f in ["manifest.toml", "config.toml"] {
+            if src.join(f).exists() {
+                std::fs::copy(src.join(f), dst.join(f)).unwrap();
+            }
+        }
+        for e in std::fs::read_dir(src.join("scripts")).unwrap().flatten() {
+            std::fs::copy(e.path(), dst.join("scripts").join(e.file_name())).unwrap();
+        }
+    }
     // The launcher's registry: a Lua V2 mod, a disabled Lua V2 mod, a DLL+content V2 mod, a V1 asset mod.
     std::fs::create_dir_all(dir.join(".tempest/mods")).unwrap();
     let mut manifest_hashes: HashMap<&str, String> = HashMap::new();
@@ -220,11 +234,14 @@ fn host_smoke() {
     assert!(eval("return ui.add_font('/nonexistent/font.ttf', 16) == nil").as_boolean().unwrap());
     // Images: raw RGBA pixels become a texture once "uploaded"; ui.image draws it.
     eval("local px = string.rep('\\255\\0\\0\\255', 4); shared.img = ui.image_from_rgba(2, 2, px); \
-          ui.on_draw(function() ui.window('Img', function() ui.image(shared.img, 50, 50); ui.fg.image(shared.img, 0, 0, 10, 10) end) end); return true");
+          ui.on_draw(function() ui.window('Img', function() ui.image(shared.img, 50, 50); ui.fg.image(shared.img, 0, 0, 10, 10); ui.dl.image(shared.img, 0, 0, 5, 5); shared.drew = shared.img:ready() end) end); return true");
     assert!(eval("return shared.img ~= nil and shared.img.width == 2 and not shared.img:ready()").as_boolean().unwrap());
     assert!(eval("return tempest._ui_build_frame()").as_boolean().unwrap());
     assert_eq!(eval("return tempest._ui_headless_upload()"), mlua::Value::Integer(1));
     assert!(eval("return shared.img:ready() and tempest._ui_build_frame()").as_boolean().unwrap());
+    // The draw-list image calls ran to the end with the texture there (a
+    // handler's error is caught, so the frame alone would not tell).
+    assert!(eval("return shared.drew == true").as_boolean().unwrap());
     eval("shared.img:free(); return true");
     assert!(eval("return not shared.img:ready() and ui.load_image('/nonexistent.png') == nil").as_boolean().unwrap());
 
@@ -238,6 +255,8 @@ fn host_smoke() {
     assert_eq!(eval("return ui.scale()"), mlua::Value::Number(1.5));
     eval("tempest.reload(); return true");
     assert!(eval("return shared.devmod ~= nil and shared.devmod.speed == 2 and shared.devmod.greeting == 'hi' and shared.devmod.on == true and shared.devmod.n == 3").as_boolean().unwrap());
+    // The shipped scripting mod's core.lua ran as its mod (its commands are there).
+    assert!(eval("for _, c in ipairs(tempest.commands()) do if c.name == 'tempest_sdk' then return true end end return false").as_boolean().unwrap());
     // A dev mod's editable config is its own config.toml (installed mods use Config/mods/<id>.toml).
     let cfg = game.join("mods/devmod/config.toml");
     let written = std::fs::read_to_string(&cfg).expect("mod config written");
@@ -357,8 +376,6 @@ fn host_smoke() {
         include_str!("../../../examples/02_post_login.lua"),
         include_str!("../../../examples/03_calls.lua"),
         include_str!("../../../examples/04_native_hook.lua"),
-        include_str!("../../../mods/console/scripts/console.lua"),
-        include_str!("../../../mods/scripting/scripts/core.lua"),
         include_str!("../../../examples/06_containers.lua"),
         include_str!("../../../examples/07_shared.lua"),
         include_str!("../../../examples/08_keys.lua"),
@@ -369,5 +386,6 @@ fn host_smoke() {
     ] {
         lua.load(src).exec().expect("example runs on host");
     }
+
     assert!(unreal::clear_subscriptions().len() >= 6);
 }
