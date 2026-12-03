@@ -292,8 +292,12 @@ pub fn game_shader(cache: &mut PackageCache, storages: &[CodeStorage], sm5: Opti
         return Err(if other_factories.is_empty() { "the material has no base pass shaders for meshes".into() } else { format!("the material is only compiled for {} (meshes need {LOCAL_VERTEX_FACTORY})", other_factories.join(", ")) });
     };
     let code = |id: &Guid| -> Result<Vec<u8>, String> {
+        // A record with its own code (a shader made by Studio) needs no storage.
+        if let Some(own) = caches.iter().flat_map(|c| c.shaders.iter()).find(|s| s.id == *id && !s.code.is_empty()) {
+            return Ok(own.code.clone());
+        }
         let c = storages.iter().find_map(|s| s.code(id).ok().flatten()).ok_or_else(|| format!("shader {id} is not in the folder's shader code storage"))?;
-        // Each blob starts with 4 bytes before the version token.
+        // Each blob starts with 4 bytes (the instruction count) before the version token.
         c.get(4..).map(<[u8]>::to_vec).ok_or_else(|| format!("shader {id} is empty"))
     };
     let vs = Shader::parse(&code(&vs_id)?)?;
@@ -314,6 +318,9 @@ pub fn game_shader(cache: &mut PackageCache, storages: &[CodeStorage], sm5: Opti
         let (vs5_id, ps5_id) = (map5.mesh_shader(LOCAL_VERTEX_FACTORY, &vertex_type), map5.mesh_shader(LOCAL_VERTEX_FACTORY, &pixel_type));
         let (Some(vs5_id), Some(ps5_id)) = (vs5_id, ps5_id) else { return Err(format!("the SM5 map has no {vertex_type} / {pixel_type}")) };
         let code5 = |id: &Guid| -> Result<crate::dxbc::Shader, String> {
+            if let Some(own) = caches.iter().flat_map(|c| c.shaders.iter()).find(|s| s.id == *id && !s.code.is_empty()) {
+                return crate::dxbc::Shader::parse(&own.code);
+            }
             let c = st5.iter().find_map(|s| s.code(id).ok().flatten()).ok_or_else(|| format!("shader {id} is not in the SM5 code storage"))?;
             crate::dxbc::Shader::parse(c.get(4..).unwrap_or_default())
         };

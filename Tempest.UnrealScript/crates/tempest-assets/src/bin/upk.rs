@@ -57,6 +57,7 @@ fn usage() -> ExitCode {
            upk obj rename <pkg> <idx|path> <NewName> -o <out.upk>\n  \
            upk obj delete <pkg> <idx|path>... -o <out.upk>        (sub-objects too; references cleared)\n  \
            upk obj copy <src.upk> <idx|path> <dst.upk> -o <out.upk> [--outer <path>|--top] [--shallow]\n  \
+           upk shaders stage <pkg> <material> tint|solid <r> <g> <b> -o <out.upk>   the material with its own base pass pixel shaders, their colour multiplied or replaced\n  \
            upk shaders adopt <pkg> <src.upk> -o <out.upk>      bring from <src> the compiled shaders of <pkg>'s materials that have none\n  \
            upk obj replace-with <pkg> <idx|path> <src.upk> <idx|path> -o <out.upk> [--shallow]   an export becomes a copy of another package's object (refs remapped; --shallow references what it uses)\n  \
            upk deps <pkg> <idx|path>                           what it references, what references it\n  \
@@ -230,6 +231,34 @@ fn cmd_ls(path: &str, filter: Option<&str>) -> Res {
 /// uniform expressions and whether each shader's code is in the folder's code storage.
 fn cmd_shaders(args: &[String]) -> Res {
     use tempest_assets::shadercache::{open_storages, package_caches};
+    // `upk shaders stage <pkg> <material> tint|solid <r> <g> <b> -o <out.upk>`: the material drawn with its own copies of its base pass
+    // pixel shaders, their colour multiplied or replaced.
+    if args[0] == "stage" {
+        use tempest_assets::edit::Editor;
+        use tempest_assets::shader_patch::Stage;
+        let path = args.get(1).ok_or("missing package")?;
+        let out = args.iter().position(|a| a == "-o").and_then(|p| args.get(p + 1)).ok_or("missing -o <out.upk>")?;
+        let c = |k: usize| args.get(k).and_then(|v| v.parse::<f32>().ok()).ok_or("missing colour: <r> <g> <b>");
+        let rgb = [c(4)?, c(5)?, c(6)?];
+        let stage = match args.get(3).map(String::as_str) {
+            Some("tint") => Stage::Tint(rgb),
+            Some("solid") => Stage::Solid(rgb),
+            _ => return Err("the stage is tint or solid".into()),
+        };
+        let dir = script_dir(args, path);
+        let db = load_db(&dir)?;
+        let (sm3, sm5) = (open_storages(&dir, "PC-D3D-SM3"), open_storages(&dir, "PC-D3D-SM5"));
+        let mut ed = Editor::open(&db, path)?;
+        let i = ed.find(args.get(2).ok_or("missing material")?)?;
+        let code_of = |platform: u8, id: &tempest_upk::io::Guid| (if platform == 0 { &sm3 } else { &sm5 }).iter().find_map(|st| st.code(id).ok().flatten()).filter(|c| c.len() > 4).map(|c| c[4..].to_vec());
+        let (n, warnings) = ed.stage_material(i, stage, &code_of)?;
+        for w in warnings {
+            eprintln!("warning: {w}");
+        }
+        eprintln!("{} material shader maps and {} shaders added (all platforms)", n.maps, n.shaders);
+        ed.save(out)?;
+        return Ok(());
+    }
     // `upk shaders adopt <pkg> <src.upk> -o <out.upk>`: the compiled shaders of <pkg>'s materials that <src> has and <pkg> lacks.
     if args[0] == "adopt" {
         use tempest_assets::edit::Editor;
@@ -251,7 +280,9 @@ fn cmd_shaders(args: &[String]) -> Res {
     let pkg = PackageFile::open(path)?.load()?;
     let filter = args.get(1).filter(|f| !f.starts_with("--")).map(|f| f.to_ascii_lowercase());
     let storages = open_storages(path.parent().unwrap_or(Path::new(".")), "PC-D3D-SM3");
-    let code_of = |id: &tempest_upk::io::Guid| storages.iter().find_map(|st| st.code(id).ok().flatten()).filter(|c| c.len() > 4).map(|c| c[4..].to_vec());
+    // Records carrying their own code (shaders made here) need no storage.
+    let inline: std::collections::HashMap<tempest_upk::io::Guid, Vec<u8>> = package_caches(&pkg).into_iter().filter_map(|c| c.ok()).flat_map(|c| c.shaders).filter(|s| !s.code.is_empty()).map(|s| (s.id, s.code)).collect();
+    let code_of = |id: &tempest_upk::io::Guid| inline.get(id).cloned().or_else(|| storages.iter().find_map(|st| st.code(id).ok().flatten()).filter(|c| c.len() > 4).map(|c| c[4..].to_vec()));
     // `--check`: parse and translate every shader of the package's SM3 cache; what cannot be, by reason.
     if args.iter().any(|a| a == "--check") {
         let mut reasons: std::collections::BTreeMap<String, usize> = Default::default();
@@ -333,7 +364,7 @@ fn cmd_shaders(args: &[String]) -> Res {
             for mm in &m.mesh_maps {
                 println!("    {}:", mm.vertex_factory);
                 for (t, id) in &mm.shaders {
-                    let size = storages.iter().find_map(|st| st.code(id).ok().flatten()).map(|c| c.len());
+                    let size = inline.get(id).map(|c| c.len() + 4).or_else(|| storages.iter().find_map(|st| st.code(id).ok().flatten()).map(|c| c.len()));
                     println!("      {t} {id} {}", size.map(|s| format!("{s} bytes")).unwrap_or_else(|| "no code".into()));
                 }
             }

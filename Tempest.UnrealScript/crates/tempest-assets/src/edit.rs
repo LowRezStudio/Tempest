@@ -879,6 +879,99 @@ impl<'a> Editor<'a> {
         (total, warnings)
     }
 
+    /// Give material `i` shaders of its own: its base pass pixel shaders
+    /// with `stage` applied to the colour they output, on every platform
+    /// the package has a cache for. The material (and the instances here
+    /// that have a static permutation of it) gets a new identity, so the
+    /// game does not draw it with the maps another loaded package holds
+    /// for the original. `code_of` gives a shader's bytecode
+    /// (platform, id). Returns the maps and shaders added and warnings.
+    pub fn stage_material(&mut self, i: usize, stage: crate::shader_patch::Stage, code_of: &dyn Fn(u8, &tempest_upk::io::Guid) -> Option<Vec<u8>>) -> Result<(crate::shadercache::Copied, Vec<String>)> {
+        use crate::shader_patch::{instructions_sm3, instructions_sm5, stage_sm3, stage_sm5};
+        use crate::shadercache::{cache_exports, derive_maps, package_caches, NewShader};
+        use md5::{Digest as _, Md5};
+        use tempest_upk::io::Guid;
+        let derived = |g: &Guid| {
+            let mut h = Md5::new();
+            for v in [g.a, g.b, g.c, g.d] {
+                h.update(v.to_le_bytes());
+            }
+            h.update(format!("tempest stage {stage:?}"));
+            let d = h.finalize();
+            let u = |k: usize| u32::from_le_bytes([d[k], d[k + 1], d[k + 2], d[k + 3]]);
+            Guid { a: u(0), b: u(4), c: u(8), d: u(12) }
+        };
+        let Parsed::Object(o) = self.parsed(i)?.clone() else { return Err(Error::Format("not an object".into())) };
+        let crate::object::Native::Material(m) = &o.native else {
+            return Err(Error::Format(format!("{} is not a material (stage the material an instance is made from)", self.pkg.object_path(PackageIndex::export(i)))));
+        };
+        let rebase: HashMap<Guid, Guid> = m.resources.iter().map(|r| (r.1.id, derived(&r.1.id))).collect();
+        let mut warnings = Vec::new();
+        let mut total = crate::shadercache::Copied::default();
+        let caches = package_caches(&self.pkg);
+        for ((ci, platform), cache) in cache_exports(&self.pkg).into_iter().zip(caches) {
+            let cache = cache?;
+            // The base pass pixel shaders of the material's maps.
+            let mut shaders: Vec<NewShader> = Vec::new();
+            let mut failed: Vec<String> = Vec::new();
+            for map in cache.material_maps.iter().filter(|m| rebase.contains_key(&m.key.base_material_id) || rebase.contains_key(&m.material_id)) {
+                for (ty, id) in map.mesh_maps.iter().flat_map(|mm| mm.shaders.iter()) {
+                    if !ty.to_ascii_lowercase().starts_with("tbasepasspixelshader") || shaders.iter().any(|s| s.of == *id) {
+                        continue;
+                    }
+                    let made = code_of(platform, id).ok_or_else(|| "its code is not in the shader code storage".to_string()).and_then(|code| if platform == 0 { stage_sm3(&code, stage).map(|c| (instructions_sm3(&c), c)) } else { stage_sm5(&code, stage).map(|c| (instructions_sm5(&c), c)) });
+                    match made {
+                        Ok((num_instructions, code)) => shaders.push(NewShader { of: *id, id: derived(id), code, num_instructions }),
+                        Err(e) if !failed.contains(&e) => failed.push(e),
+                        Err(_) => {}
+                    }
+                }
+            }
+            for e in failed {
+                warnings.push(format!("platform {platform}: some shaders were left as they are ({e})"));
+            }
+            self.snapshot(ci);
+            let n = derive_maps(&mut self.pkg, ci, &rebase, &shaders)?;
+            if n.maps == 0 {
+                warnings.push(format!("platform {platform}: this package's shader cache has no shaders for the material (copy it from the package that has them first)"));
+            }
+            self.objects.remove(&ci);
+            self.dirty.insert(ci);
+            total.maps += n.maps;
+            total.shaders += n.shaders;
+        }
+        if total.maps == 0 {
+            return Err(Error::Format("this package holds no compiled shaders for the material".into()));
+        }
+        // The material, and the static permutations of it here, under the new identity.
+        let mut o = o;
+        if let crate::object::Native::Material(m) = &mut o.native {
+            for r in &mut m.resources {
+                r.1.id = rebase[&r.1.id];
+            }
+        }
+        self.replace_object(i, o)?;
+        for j in 0..self.pkg.exports.len() {
+            if !self.pkg.class_name_of(PackageIndex::export(j)).to_ascii_lowercase().starts_with("materialinstance") {
+                continue;
+            }
+            let Ok(Parsed::Object(o)) = self.parsed(j) else { continue };
+            let mut o = o.clone();
+            let crate::object::Native::MaterialInstance(mi) = &mut o.native else { continue };
+            let mut changed = false;
+            for p in &mut mi.permutations {
+                if let Some(new) = rebase.get(&p.2.base_material_id) {
+                    p.2.base_material_id = *new;
+                    changed = true;
+                }
+            }
+            if changed {
+                self.replace_object(j, o)?;
+            }
+        }
+        Ok((total, warnings))
+    }
+
     fn pull_shader_maps(&mut self, sp: &Package, src_name: &str, wants: &ShaderWants, warnings: &mut Vec<String>) -> crate::shadercache::Copied {
         use crate::shadercache::{cache_exports, copy_maps, map_key};
         let mut total = crate::shadercache::Copied::default();

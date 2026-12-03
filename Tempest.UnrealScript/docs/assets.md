@@ -142,6 +142,21 @@ material shader map's skip offset is checked against what was read.
   20 bytes must be dense like a SHA-1).
   Checked by the ignored test `shadercache::sweep` over every shader the game stores in more than
   one package (1.48 million repeats): nothing else differs. Not verified in game.
+- **Shaders of our own** (`shader_patch.rs`, `shadercache::derive_maps`, `Editor::stage_material`,
+  `upk shaders stage <pkg> <material> tint|solid r g b -o <out>`). The game ships no shader sources
+  (`Engine/Shaders` is 436 compiled binaries), so a new look is a compiled shader changed on the
+  bytecode: the pixel shader's colour output (`oC0` / `o0`) is redirected to a spare temporary, a
+  stage works on it, the result is written out. `ps_3_0` gets a `def` and the tail before `end`;
+  `DXBC` gets `dcl_temps` raised and the tail before each `ret`, with the chunk table and the
+  checksum redone (MD5 rounds with the container's padding; it agrees with all 5,852 SM5 blobs
+  of a champion package). The new shader is a copy of its model's record with a new id and the
+  bytecode **inline** (`FShader::Serialize` keeps a `Code` array, empty in the game's records; a
+  code storage blob is the instruction count then that code), listed by a copy of the material's
+  maps under a new base material id, which the material's resources (and the static parameter
+  sets of its instances in the package) take: the original's maps exist in other loaded packages
+  and the first registered wins. Every base pass pixel shader of a champion package takes a
+  stage and parses again (1,207 SM3, 2,845 SM5). **Not verified in game**: that the client reads
+  inline code is read off the engine's loading code, not seen running.
 - `FUniformExpressionSet` (pixel vectors, scalars, 2D textures; cube textures; vertex, hull, domain)
   is in the map, not in `FMaterialResource`. Constants are bound by `CTAB` name:
   `UniformPixelVector_N` (vector expression N), `UniformPixelScalars_N` (scalars 4N..4N+3),

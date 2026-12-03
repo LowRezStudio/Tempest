@@ -55,6 +55,7 @@ pub mod misc;
 pub mod object;
 pub mod reflect;
 pub mod serve;
+pub mod shader_patch;
 pub mod shadercache;
 pub mod texcache;
 pub mod texture;

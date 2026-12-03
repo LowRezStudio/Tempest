@@ -401,6 +401,9 @@ pub struct CachedShader {
     pub platform: u8,
     pub parameter_map_crc: u32,
     pub num_instructions: u32,
+    /// The bytecode, when the record carries it (the game's own records
+    /// are empty: their code is in the code storage, by id).
+    pub code: Vec<u8>,
     /// What the shader type serialises after `FShader::Serialize`: its
     /// parameters (`FShaderParameter` BaseIndex, NumBytes, BufferIndex;
     /// `FShaderResourceParameter` BaseIndex, NumResources, SamplerIndex; 3
@@ -444,6 +447,8 @@ pub struct Span {
     pub relative: bool,
     /// For a shader: where its type's parameters start.
     pub parameters: usize,
+    /// For a shader: where its inline code (a length, the bytes) is.
+    pub code: usize,
 }
 
 /// Where the parts of a cache are in its export's payload (one span per
@@ -625,6 +630,128 @@ pub fn copy_maps(dst: &mut Package, src: &Package, src_i: usize, want: &dyn Fn(&
     Ok(Some((di, Copied { maps: picked.len(), shaders: added_shaders })))
 }
 
+/// A shader made from another: `of`'s record with a new id and its own bytecode.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewShader {
+    pub of: Guid,
+    pub id: Guid,
+    pub code: Vec<u8>,
+    pub num_instructions: u32,
+}
+
+fn put_guid(data: &mut [u8], at: usize, g: &Guid) {
+    for (k, v) in [g.a, g.b, g.c, g.d].into_iter().enumerate() {
+        data[at + 4 * k..at + 4 * k + 4].copy_from_slice(&v.to_le_bytes());
+    }
+}
+
+/// Where the ids of a material shader map are: its shaders' (with the id), its material's and its second static parameter set's base.
+#[allow(clippy::type_complexity)]
+fn map_ids(data: &[u8], span: &Span) -> Result<(Vec<(usize, Guid)>, usize, usize)> {
+    let mut r = Reader::new(data);
+    r.seek(span.start);
+    StaticParameterSet::read(&mut r)?;
+    r.take(12)?;
+    let mut shaders = Vec::new();
+    let mut list = |r: &mut Reader| -> Result<()> {
+        for _ in 0..r.i32()?.max(0) {
+            r.fname()?;
+            shaders.push((r.pos(), r.guid()?));
+            r.fname()?;
+        }
+        Ok(())
+    };
+    list(&mut r)?;
+    for _ in 0..r.i32()?.max(0) {
+        list(&mut r)?;
+        r.fname()?;
+    }
+    let material = r.pos();
+    r.guid()?;
+    r.fstring()?;
+    Ok((shaders, material, r.pos()))
+}
+
+/// In cache export `i` of `pkg`: a copy of every material shader map of the
+/// base materials `rebase` knows, under the base it gives, with the shaders
+/// in `shaders` in place of the ones they are made from. The new shaders'
+/// records carry their bytecode (the game asks its code storage only for a
+/// record without code); everything else about them is their model's.
+/// Returns what was added.
+pub fn derive_maps(pkg: &mut Package, i: usize, rebase: &HashMap<Guid, Guid>, shaders: &[NewShader]) -> Result<Copied> {
+    let (cache, layout) = read_export(pkg, i)?;
+    let data = pkg.export_data[i].clone();
+    if layout.shaders.iter().chain(&layout.maps).any(|s| !s.relative) {
+        return Err(Error::Format("this package's shader cache has absolute offsets (not handled)".into()));
+    }
+    let by_id: HashMap<Guid, usize> = cache.shaders.iter().enumerate().map(|(k, s)| (s.id, k)).collect();
+    let mut new_maps: Vec<u8> = Vec::new();
+    let mut used: Vec<&NewShader> = Vec::new();
+    let mut maps = 0;
+    for (m, sp) in cache.material_maps.iter().zip(&layout.maps) {
+        if !rebase.contains_key(&m.key.base_material_id) && !rebase.contains_key(&m.material_id) {
+            continue;
+        }
+        let mut bytes = data[sp.start..sp.end].to_vec();
+        let (refs, material, statics) = map_ids(&data, sp)?;
+        for (at, id) in [(sp.start, m.key.base_material_id), (material, m.material_id), (statics, m.static_parameters.base_material_id)] {
+            if let Some(new) = rebase.get(&id) {
+                put_guid(&mut bytes, at - sp.start, new);
+            }
+        }
+        for (at, id) in refs {
+            // A shader whose record is in another package's cache keeps its code there.
+            if let Some(new) = shaders.iter().find(|n| n.of == id && by_id.contains_key(&id)) {
+                put_guid(&mut bytes, at - sp.start, &new.id);
+                if !used.iter().any(|u| u.id == new.id) {
+                    used.push(new);
+                }
+            }
+        }
+        new_maps.extend(bytes);
+        maps += 1;
+    }
+    if maps == 0 {
+        return Ok(Copied::default());
+    }
+    let mut new_shaders: Vec<u8> = Vec::new();
+    let mut added = 0;
+    for new in used {
+        if by_id.contains_key(&new.id) {
+            continue;
+        }
+        let sp = &layout.shaders[by_id[&new.of]];
+        // type, id, hash, skip offset | … | code | crc, id, type, hash, instructions | parameters
+        let skip = sp.start + 44;
+        let code_end = sp.code + 4 + cache.shaders[by_id[&new.of]].code.len();
+        let mut rec = data[sp.start..skip].to_vec();
+        put_guid(&mut rec, 8, &new.id);
+        let mut body = data[skip + 4..sp.code].to_vec();
+        body.extend_from_slice(&(new.code.len() as i32).to_le_bytes());
+        body.extend_from_slice(&new.code);
+        let after = body.len();
+        body.extend_from_slice(&data[code_end..sp.end]);
+        put_guid(&mut body, after + 4, &new.id);
+        body[after + 48..after + 52].copy_from_slice(&new.num_instructions.to_le_bytes());
+        rec.extend_from_slice(&(-(body.len() as i32)).to_le_bytes());
+        rec.extend(body);
+        new_shaders.extend(rec);
+        added += 1;
+    }
+    let maps_end = layout.maps.last().map(|m| m.end).unwrap_or(layout.map_count + 4);
+    let mut out = Vec::with_capacity(data.len() + new_shaders.len() + new_maps.len());
+    out.extend_from_slice(&data[..layout.shader_count]);
+    out.extend_from_slice(&((cache.shaders.len() + added) as i32).to_le_bytes());
+    out.extend_from_slice(&data[layout.shader_count + 4..layout.map_count]);
+    out.extend_from_slice(&new_shaders);
+    out.extend_from_slice(&((cache.material_maps.len() + maps) as i32).to_le_bytes());
+    out.extend_from_slice(&data[layout.map_count + 4..maps_end]);
+    out.extend_from_slice(&new_maps);
+    out.extend_from_slice(&data[maps_end..]);
+    pkg.set_export_data(i, out);
+    Ok(Copied { maps, shaders: added })
+}
+
 /// An empty cache in `dst` for the platform of cache export `src_i` of `src`, named and placed like it.
 fn new_cache_export(dst: &mut Package, src: &Package, src_i: usize, cache: &ShaderCache) -> Result<usize> {
     let e = &src.exports[src_i];
@@ -687,8 +814,9 @@ impl ShaderCache {
             let _serializations = r.array(|r| r.u16())?;
             let platform = r.u8()?;
             let frequency = r.u8()?;
+            let code_at = r.pos();
             let code = r.i32()?.max(0) as usize;
-            r.take(code)?;
+            let code = r.take(code)?.to_vec();
             let parameter_map_crc = r.u32()?;
             let _id = r.guid()?;
             let _type = r.fname()?;
@@ -698,9 +826,9 @@ impl ShaderCache {
                 return Err(Error::Format(format!("shader {type_name} {id}: its skip offset {end} is out of range")));
             }
             let parameters = r.data()[r.pos()..end].to_vec();
-            layout.shaders.push(Span { start, end, names: r.take_names(), relative, parameters: r.pos() });
+            layout.shaders.push(Span { start, end, names: r.take_names(), relative, parameters: r.pos(), code: code_at });
             r.seek(end);
-            shaders.push(CachedShader { type_name, id, frequency, platform, parameter_map_crc, num_instructions, parameters });
+            shaders.push(CachedShader { type_name, id, frequency, platform, parameter_map_crc, num_instructions, code, parameters });
         }
         layout.map_count = r.pos();
         let count = r.i32()?.max(0) as usize;
@@ -732,7 +860,7 @@ impl ShaderCache {
             if r.pos() != end {
                 return Err(Error::Format(format!("material shader map {friendly_name}: read to {} of {end}", r.pos())));
             }
-            layout.maps.push(Span { start, end, names: r.take_names(), relative, parameters: 0 });
+            layout.maps.push(Span { start, end, names: r.take_names(), relative, parameters: 0, code: 0 });
             material_maps.push(MaterialShaderMap { key, shaders, mesh_maps, material_id, friendly_name, static_parameters, uniforms, platform });
         }
         Ok((ShaderCache { priority, platform, shaders, material_maps }, layout))
