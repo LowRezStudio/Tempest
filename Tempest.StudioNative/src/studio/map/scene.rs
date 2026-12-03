@@ -418,7 +418,7 @@ impl MapEditor {
                     let built = match call.await {
                         Ok(r) => {
                             let busy = crate::backend::Busy::new();
-                            let options = crate::game_material::PassOptions { reversed_depth: true, cull: false };
+                            let options = crate::game_material::PassOptions { reversed_depth: true, cull: false, glb: true };
                             let b = cx.background_executor().spawn(async move { crate::game_material::GamePass::with_options(&r.json, &|v| r.bin(v).map(<[u8]>::to_vec), options) }).await;
                             drop(busy);
                             b

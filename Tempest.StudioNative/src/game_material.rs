@@ -78,11 +78,13 @@ pub struct PassOptions {
     pub reversed_depth: bool,
     /// Back faces culled unless the material is two-sided (placements may be mirrored: off in maps).
     pub cull: bool,
+    /// The geometry comes from a glb (front faces counter-clockwise); otherwise it is wound like the game's (clockwise).
+    pub glb: bool,
 }
 
 impl Default for PassOptions {
     fn default() -> PassOptions {
-        PassOptions { reversed_depth: false, cull: true }
+        PassOptions { reversed_depth: false, cull: true, glb: false }
     }
 }
 
@@ -451,7 +453,7 @@ impl GamePass {
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs_main"), targets: &[Some(wgpu::ColorTargetState { format: FORMAT, blend: Some(blend.state()), write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
-            primitive: wgpu::PrimitiveState { front_face: wgpu::FrontFace::Cw, cull_mode: (options.cull && !two_sided).then_some(wgpu::Face::Back), ..Default::default() },
+            primitive: wgpu::PrimitiveState { front_face: if options.glb { wgpu::FrontFace::Ccw } else { wgpu::FrontFace::Cw }, cull_mode: (options.cull && !two_sided).then_some(wgpu::Face::Back), ..Default::default() },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH,
                 depth_write_enabled: Some(!translucent),

@@ -448,7 +448,7 @@ impl Studio {
                     continue;
                 }
                 let busy = crate::backend::Busy::new();
-                let built = cx.background_executor().spawn(async move { crate::game_material::GamePass::new(&r.json, &|v| r.bin(v).map(<[u8]>::to_vec)) }).await;
+                let built = cx.background_executor().spawn(async move { crate::game_material::GamePass::with_options(&r.json, &|v| r.bin(v).map(<[u8]>::to_vec), crate::game_material::PassOptions { glb: true, ..Default::default() }) }).await;
                 drop(busy);
                 match built {
                     Ok(pass) => {
