@@ -141,7 +141,7 @@ impl SearchIndex {
                     let Some(&(parent, part)) = self.nodes.get(cur as usize) else { return false };
                     cur = parent;
                     let text = self.part(part).as_bytes();
-                    let at = if k == last { 0 } else { text.len().wrapping_sub(piece.len()) };
+                    let Some(at) = (if k == last { Some(0) } else { text.len().checked_sub(piece.len()) }) else { return false };
                     (k == 0 || k == last || text.len() == piece.len()) && text.get(at..at + piece.len()).is_some_and(|t| t.eq_ignore_ascii_case(piece))
                 });
             }
