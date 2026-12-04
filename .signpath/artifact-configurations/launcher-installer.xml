@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher's NSIS installer, built from the already signed binaries (release.yml).
+     Slug in SignPath: launcher-installer -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+	<zip-file>
+		<pe-file path="Tempest Launcher Setup *.exe">
+			<authenticode-sign description="Tempest Launcher" description-url="https://github.com/LowRezStudio/Tempest" />
+		</pe-file>
+	</zip-file>
+</artifact-configuration>

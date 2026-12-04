@@ -30,3 +30,10 @@ associations** on Windows (HKCU "Open with" ProgIDs `TempestStudioNative.upk|twr
 is left alone) and Linux (`~/.local/share/applications/tempest-studio-native.desktop` + a MIME
 package) are written by `src/shell.rs` the first time a bundle runs from a place. Release builds on
 Windows have no console (`windows_subsystem`) and carry the icon (`build.rs`, winresource).
+
+**Windows code signing** (SignPath): with the repository variables `SIGNPATH_ORGANIZATION_ID`,
+`SIGNPATH_PROJECT_SLUG` and `SIGNPATH_SIGNING_POLICY_SLUG` and the secret `SIGNPATH_API_TOKEN`, the
+release workflow sends the Windows zip to SignPath (`.github/scripts/signpath-sign.ps1`), which
+signs the exes and DLLs inside it (artifact configuration `studio-native`, kept in
+`.signpath/artifact-configurations/studio-native.xml` and pasted into the SignPath project), and
+writes the `.sha256` again. Without the variables the bundle is unsigned.

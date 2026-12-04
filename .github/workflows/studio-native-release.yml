@@ -10,6 +10,12 @@ run-name: Studio Native release ${{ github.ref_name }}
 # APPLE_CERTIFICATE_PASSWORD and APPLE_SIGNING_IDENTITY the app is signed with
 # that Developer ID, and with APPLE_ID, APPLE_TEAM_ID and APPLE_APP_PASSWORD
 # notarized too; without them it is signed ad-hoc.
+#
+# Windows signing goes through SignPath, on once the repository has the
+# variables SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG and
+# SIGNPATH_SIGNING_POLICY_SLUG and the secret SIGNPATH_API_TOKEN; without them
+# the bundle is unsigned. The artifact configuration is
+# .signpath/artifact-configurations/studio-native.xml.
 on:
   push:
     tags:
@@ -52,6 +58,9 @@ jobs:
           - platform: ubuntu-22.04
 
     runs-on: ${{ matrix.platform }}
+
+    env:
+      SIGN: ${{ matrix.platform == 'windows-latest' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
 
     steps:
       - name: Checkout repository
@@ -119,6 +128,26 @@ jobs:
       - name: Bundle
         shell: bash
         run: Tempest.StudioNative/scripts/bundle.sh dist
+
+      # SignPath signs the exes and DLLs inside the bundle zip and hands the
+      # zip back; its checksum is written again for the updater.
+      - name: Sign the Windows bundle
+        if: env.SIGN == 'true'
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+        run: >
+          ./.github/scripts/signpath-sign.ps1 -Configuration studio-native
+          -Root dist -Paths 'Tempest-Studio-Native-*-windows-*.zip'
+
+      - name: Write the signed bundle's checksum
+        if: env.SIGN == 'true'
+        working-directory: dist
+        shell: bash
+        run: for zip in *.zip; do sha256sum "$zip" > "$zip.sha256"; done
 
       - name: Attach to the draft release
         if: startsWith(github.ref, 'refs/tags/')

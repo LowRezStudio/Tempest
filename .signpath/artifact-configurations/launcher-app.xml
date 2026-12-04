@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher's own binaries, taken from electron-builder's win-unpacked folder before the
+     installer is built from it (release.yml). Slug in SignPath: launcher-app -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+	<zip-file>
+		<pe-file path="Tempest Launcher.exe">
+			<authenticode-sign description="Tempest Launcher" description-url="https://github.com/LowRezStudio/Tempest" />
+		</pe-file>
+		<directory path="resources/binaries">
+			<pe-file-set>
+				<include path="*.exe" max-matches="unbounded" />
+				<include path="*.dll" min-matches="0" max-matches="unbounded" />
+				<for-each>
+					<authenticode-sign description="Tempest" description-url="https://github.com/LowRezStudio/Tempest" />
+				</for-each>
+			</pe-file-set>
+		</directory>
+	</zip-file>
+</artifact-configuration>
