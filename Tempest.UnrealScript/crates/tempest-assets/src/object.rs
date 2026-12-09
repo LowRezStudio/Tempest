@@ -65,6 +65,8 @@ pub enum Native {
     SoundClass(SoundClass),
     LandscapeComponent(LandscapeComponent),
     LandscapeCollision(LandscapeCollision),
+    /// A shader cache: kept as bytes, with where its names are.
+    ShaderCache(crate::shadercache::CacheData),
 }
 
 impl Native {
@@ -119,6 +121,7 @@ impl Native {
             Native::SoundClass(t) => t.write(w),
             Native::LandscapeComponent(t) => t.write(w),
             Native::LandscapeCollision(t) => t.write(w),
+            Native::ShaderCache(c) => w.bytes(&c.data),
         }
     }
 }
@@ -272,6 +275,10 @@ fn parse_native(db: &ClassDb, class_name: &str, props: &[Property], pkg: &Packag
         LandscapeComponent::read(&mut r).map(Native::LandscapeComponent)
     } else if is_a("LandscapeHeightfieldCollisionComponent") {
         LandscapeCollision::read(&mut r).map(Native::LandscapeCollision)
+    } else if is_a("ShaderCache") {
+        let cache = crate::shadercache::CacheData::read(data, pkg).map(Native::ShaderCache);
+        r.seek(data.len());
+        cache
     } else {
         return Native::Raw(data.to_vec());
     };

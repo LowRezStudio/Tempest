@@ -87,6 +87,7 @@ pub fn native_type(n: &Native) -> &'static str {
     match n {
         Native::Raw(b) if b.is_empty() => "None",
         Native::Raw(_) => "Raw",
+        Native::ShaderCache(_) => "ShaderCache",
         Native::Texture2D(_) => "Texture2D",
         Native::Texture(_) => "Texture",
         Native::TextureMovie(_) => "TextureMovie",

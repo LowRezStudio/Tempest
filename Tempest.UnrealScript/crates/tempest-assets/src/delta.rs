@@ -61,9 +61,16 @@ use crate::visit::{visit_parsed, Visitor};
 pub const MAGIC: &[u8; 4] = b"TDLT";
 /// The version deltas (and digests) are written as, unless they need [`NEWEST`].
 pub const VERSION: u32 = 2;
-/// The newest version this build reads: a delta with a `patch` op compressed
-/// against the base object.
-pub const NEWEST: u32 = 3;
+/// A delta with a `patch` op compressed against the base object.
+pub const PATCH_FROM: u32 = 3;
+/// The newest version this build reads: a delta carrying a shader cache
+/// whose names are the mini package's ([`CACHE_NAMES`]). Older builds copied
+/// a cache's bytes with the edited package's name numbers in them, and would
+/// write a cache the game cannot read from such a delta: they refuse it.
+pub const NEWEST: u32 = 4;
+/// Header flag of a delta whose shader caches carry names of its mini
+/// package (and of their object file), remapped like any other object's.
+pub const CACHE_NAMES: &str = "cacheNames";
 /// Payloads at least this large become shared object files when sharing is on.
 pub const SHARE_MIN: usize = 16 * 1024;
 /// Extension of a shared object file.
@@ -446,8 +453,12 @@ impl Delta {
         let streams: Vec<Vec<u8>> = (0..self.streams.len()).map(|_| packed.next().unwrap_or_default()).collect();
         let compressed = image.len() != self.image.len() || image.starts_with(XZ_MAGIC);
         let patch_from = self.header["ops"].as_array().is_some_and(|ops| ops.iter().any(|o| o.get("patch").is_some() && o.get("from").is_some()));
-        let version = if patch_from {
+        let caches = self.header[CACHE_NAMES] == json!(true)
+            && self.header["ops"].as_array().is_some_and(|ops| ops.iter().any(|o| o["op"] != "delete" && o["class"].as_str().is_some_and(is_cache_class)));
+        let version = if caches {
             NEWEST
+        } else if patch_from {
+            PATCH_FROM
         } else if hashes.is_empty() && !compressed && self.from.is_empty() && self.streams.is_empty() {
             1
         } else {
@@ -654,8 +665,31 @@ impl Visitor for Canon<'_> {
     }
 }
 
+fn is_cache_class(class: &str) -> bool {
+    class.eq_ignore_ascii_case("ShaderCache")
+}
+
+/// A shader cache as builds before [`CACHE_NAMES`] saw it: bytes nothing is renamed in.
+fn cache_as_raw(p: &mut Parsed) {
+    if let Parsed::Object(o) = p {
+        if let crate::object::Native::ShaderCache(c) = &mut o.native {
+            o.native = crate::object::Native::Raw(std::mem::take(&mut c.data));
+        }
+    }
+}
+
 /// Canonical hash of export `i`: `None` for a placeholder.
 pub fn canonical(db: &ClassDb, pkg: &Package, layout: Layout, i: usize) -> Option<[u8; 16]> {
+    canonical_as(db, pkg, layout, i, false)
+}
+
+/// The hash builds before [`CACHE_NAMES`] gave a shader cache (over its bytes, name
+/// numbers included): what their digests and their deltas' base hashes hold.
+fn canonical_before_cache_names(db: &ClassDb, pkg: &Package, layout: Layout, i: usize) -> Option<[u8; 16]> {
+    canonical_as(db, pkg, layout, i, true)
+}
+
+fn canonical_as(db: &ClassDb, pkg: &Package, layout: Layout, i: usize, raw_caches: bool) -> Option<[u8; 16]> {
     if is_placeholder(pkg, i) {
         return None;
     }
@@ -678,6 +712,9 @@ pub fn canonical(db: &ClassDb, pkg: &Package, layout: Layout, i: usize) -> Optio
     }
     let data = pkg.export_data.get(i).map(|d| d.as_slice()).unwrap_or(&[]);
     let mut p = parse_export(db, pkg, layout, i, data);
+    if raw_caches {
+        cache_as_raw(&mut p);
+    }
     if let Parsed::Raw { data, .. } = &p {
         h.update(b"raw\0");
         h.update(data);
@@ -965,7 +1002,9 @@ pub fn create_with(db: &ClassDb, base: Base, edited: &Package, target: &str, opt
                 Some(entry) => {
                     let hb = entry[1].as_str().unwrap_or("");
                     let he = canonical(db, edited, layout, i).map(|h| hex(&h)).unwrap_or_default();
-                    (hb != he).then(|| Change::Set(i, hb.to_string(), None))
+                    // A digest made before caches were hashed by name holds the hash of the bytes.
+                    let same = hb == he || is_cache_class(entry[0].as_str().unwrap_or("")) && canonical_before_cache_names(db, edited, layout, i).is_some_and(|h| hex(&h) == hb);
+                    (!same).then(|| Change::Set(i, hb.to_string(), None))
                 }
             });
             changes.extend(paths.iter().zip(found).filter_map(|((path, _), c)| c.map(|c| ((*path).clone(), c))));
@@ -1217,6 +1256,7 @@ pub fn create_with(db: &ClassDb, base: Base, edited: &Package, target: &str, opt
         "target": target,
         "package": Path::new(target).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
         "layout": { "editor_data": layout.editor_data },
+        CACHE_NAMES: true,
         "refs": refs,
         "ops": ops,
     });
@@ -1299,6 +1339,8 @@ pub fn apply_with(db: &ClassDb, ed: &mut Editor, delta: &Delta, phase: Phase, or
     let mini_none = none_name(&mini);
     let refs: Vec<Value> = delta.header["refs"].as_array().cloned().unwrap_or_default();
     let ops = delta.ops();
+    // A delta made before caches were renamed carries their bytes as they were in the edited package.
+    let cache_names = delta.header[CACHE_NAMES] == json!(true);
     let in_phase = |class: &str| match phase {
         Phase::All => true,
         Phase::Script => is_script_class(class),
@@ -1318,7 +1360,8 @@ pub fn apply_with(db: &ClassDb, ed: &mut Editor, delta: &Delta, phase: Phase, or
     for op in ops.iter().filter(|o| o.op == "set" && in_phase(&o.class)) {
         let (Some(base), Some(&t)) = (&op.base, paths.get(&op.path.to_ascii_lowercase())) else { continue };
         if let Some(h) = canonical(db, &ed.pkg, target_layout, t) {
-            if hex(&h) != *base {
+            let before = || is_cache_class(&op.class) && canonical_before_cache_names(db, &ed.pkg, target_layout, t).is_some_and(|h| hex(&h) == *base);
+            if hex(&h) != *base && !before() {
                 drifted.insert(op.path.to_ascii_lowercase());
             }
         }
@@ -1608,6 +1651,9 @@ pub fn apply_with(db: &ClassDb, ed: &mut Editor, delta: &Delta, phase: Phase, or
                 let mut tres = Resolver { mini: tiny, refs: trefs, target_of: &self_of, memo: HashMap::new(), warnings: Vec::new() };
                 let data = tiny.export_data.first().map(|d| d.as_slice()).unwrap_or(&[]);
                 let mut p = parse_export(db, tiny, mini_layout, 0, data);
+                if !cache_names {
+                    cache_as_raw(&mut p);
+                }
                 ensure_decoded(&p, tiny, &op.path)?;
                 let mut remap = Remap { res: &mut tres, ed, paths: &mut paths, names: HashMap::new() };
                 for problem in visit_parsed(&mut p, Some(none_name(tiny).index), &mut remap) {
@@ -1620,6 +1666,9 @@ pub fn apply_with(db: &ClassDb, ed: &mut Editor, delta: &Delta, phase: Phase, or
                 let streamed = op.stream.and_then(|(s, o, n)| delta.streams.get(s)?.get(o..o + n));
                 let data = from_data.as_deref().or(streamed).unwrap_or_else(|| mini.export_data.get(k).map(|d| d.as_slice()).unwrap_or(&[]));
                 let mut p = parse_export(db, &mini, mini_layout, k, data);
+                if !cache_names {
+                    cache_as_raw(&mut p);
+                }
                 ensure_decoded(&p, &mini, &op.path)?;
                 let mut remap = Remap { res: &mut res, ed, paths: &mut paths, names: HashMap::new() };
                 for problem in visit_parsed(&mut p, Some(mini_none.index), &mut remap) {
@@ -1735,7 +1784,7 @@ mod tests {
             }
             json!({ "ops": [op] })
         };
-        for (patch, version) in [(false, 2), (true, NEWEST)] {
+        for (patch, version) in [(false, 2), (true, PATCH_FROM)] {
             let d = Delta { header: ops(patch), image: vec![9], from: BTreeMap::from([(0, vec![1, 2, 3])]), ..Default::default() };
             let bytes = d.to_bytes();
             assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), version);

@@ -106,6 +106,9 @@ impl<'a> Dumper<'a> {
                 let hex: Vec<String> = b[..n].iter().map(|x| format!("{x:02x}")).collect();
                 let _ = writeln!(out, "    {}{}", hex.join(" "), if b.len() > n { " …" } else { "" });
             }
+            Native::ShaderCache(c) => {
+                let _ = writeln!(out, "  shader cache: platform {}, {} shaders, {} material shader maps, {} names in {} bytes (see `upk shaders`)", c.platform, c.shaders, c.maps, c.names.len(), c.data.len());
+            }
             Native::Texture2D(t) => {
                 let _ = writeln!(out, "  texture2d: source art {}; file cache guid {}", bulk_text(&t.source_art), t.file_cache_guid);
                 mips_text("mips", &t.mips, out);

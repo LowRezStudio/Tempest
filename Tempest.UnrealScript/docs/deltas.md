@@ -34,9 +34,22 @@ the base export's raw bytes as a prefix (`ref_prefix`, what `zstd --patch-from` 
 with it as raw-content dictionary: the same frames, so older readers decode them; as a dictionary
 the level-9 decision pass found nothing in a 7 MB base: 6.08 MB against 9.6 KB); chosen when under 85 % of `pack` of the
 payload alone; a `patch` op whose changed properties are 4 KiB or more (a movie's `RawData`) is a
-candidate too, its mini export payload compressed the same way (**version 3**, written only when a
+candidate too, its mini export payload compressed the same way (**version 3**, `PATCH_FROM`, written only when a
 patch op has `from`, so older readers refuse the file instead of applying an empty patch; `NEWEST`
-is what this build reads, `VERSION` 2 what everything else is written as). Clean HUD's
+is what this build reads, `VERSION` 2 what everything else is written as). **Shader caches**
+(**version 4**, written only when an op's class is `ShaderCache`): a cache is the one object whose
+names sit in undecoded bytes, so `Native::ShaderCache` (`shadercache::CacheData`) keeps the bytes
+with the position of every name in them (those `ShaderCache::read_laid` reads, plus each mesh
+shader's vertex factory inside its parameters, `vertex_factory_refs`) and `visit_parsed` hands them
+to the visitor: they are remapped into the mini package, the object file and the target like any
+other object's, and `canonical` hashes a cache by name (`delta verify` and `compare` see a wrong
+one). Before, the bytes kept the edited package's name numbers: the game stopped on a bad name
+index at map load, or drew the materials grey when only the vertex factory names were off. A delta
+says so with `cacheNames: true` in its header; one without it (made by an older build) has its
+caches applied as bytes, as before, and digests or base hashes made before still match (the hash
+over the bytes is tried for caches, `canonical_before_cache_names`). `upk dump` shows a cache's
+counts instead of "not decoded"; the by-name check is the ignored test
+`shadercache::probe::caches_read_the_same_by_name` (`TEMPEST_A`, `TEMPEST_B`). Clean HUD's
 `LobbyUI_SF` (75 movie patches, 9 new textures) 6.69 MB → 0.92 MB, `GameUI_SF` 220 → 42 KB,
 `Startup` 30 → 1.9 KB, Clean Menu's whole `LobbyUI_SF` as a delta 11.5 → 6.05 MB, packages
 identical; `from: {hash: md5 of the base bytes, size}`, the compressed payload in the file's

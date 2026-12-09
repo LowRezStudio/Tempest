@@ -79,6 +79,7 @@ impl Visit for Native {
             | Native::ApexGenericAsset(_)
             | Native::HavokNavMesh(_)
             | Native::LandscapeCollision(_) => {}
+            Native::ShaderCache(c) => c.each_name(&mut |n| v.name(n)),
             Native::SoundCue(c) => c.editor_data.iter_mut().for_each(|(i, _, _)| v.index(i)),
             Native::SoundClass(c) => c.editor_data.iter_mut().for_each(|(i, _, _)| v.index(i)),
             Native::ObjectRedirector(r) => v.index(&mut r.destination),

@@ -491,6 +491,56 @@ fn vertex_factory_refs(parameters: &[u8], pkg: &Package) -> Vec<usize> {
     out
 }
 
+/// A cache as an object's native data: its bytes as they are, and where the
+/// names in them are (the ones the cache's reader reads, and each mesh
+/// shader's vertex factory inside its parameters). Names are all a cache
+/// holds of its package, so renaming these moves it to another one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CacheData {
+    pub data: Vec<u8>,
+    /// Positions in `data` of every name (an index and a number), ascending.
+    pub names: Vec<usize>,
+    pub platform: u8,
+    pub shaders: usize,
+    pub maps: usize,
+}
+
+impl CacheData {
+    /// `data` is the cache without the export's NetIndex and property list.
+    pub fn read(data: &[u8], pkg: &Package) -> Result<CacheData> {
+        let mut r = Reader::new(data);
+        let (cache, layout) = ShaderCache::read_laid(&mut r, &|n| pkg.fname_to_string(n))?;
+        let mut names = Vec::new();
+        for s in &layout.shaders {
+            names.extend(&s.names);
+            names.extend(vertex_factory_refs(&data[s.parameters..s.end], pkg).into_iter().map(|at| s.parameters + at));
+        }
+        for m in &layout.maps {
+            names.extend(&m.names);
+        }
+        names.sort_unstable();
+        names.dedup();
+        for &at in &names {
+            let index = data.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+            if !index.is_some_and(|i| (i as usize) < pkg.names.len()) || at + 8 > data.len() {
+                return Err(Error::Format(format!("shader cache: the name at {at} is not one of the package's")));
+            }
+        }
+        Ok(CacheData { data: data.to_vec(), names, platform: cache.platform, shaders: cache.shaders.len(), maps: cache.material_maps.len() })
+    }
+
+    /// Hands every name to `f` and stores what it made of it.
+    pub fn each_name(&mut self, f: &mut dyn FnMut(&mut FName)) {
+        for &at in &self.names {
+            let u = |k: usize| u32::from_le_bytes(self.data[k..k + 4].try_into().unwrap());
+            let mut n = FName { index: u(at), number: u(at + 4) };
+            f(&mut n);
+            self.data[at..at + 4].copy_from_slice(&n.index.to_le_bytes());
+            self.data[at + 4..at + 8].copy_from_slice(&n.number.to_le_bytes());
+        }
+    }
+}
+
 /// A static parameter set as compared across packages: the base material
 /// and every switch, mask and normal setting by name (lower case).
 pub type MapKey = (Guid, Vec<(String, i32)>);
@@ -959,6 +1009,38 @@ mod sweep {
 #[cfg(test)]
 mod probe {
     use super::*;
+
+    /// `TEMPEST_A=<pkg> TEMPEST_B=<pkg>` (an edited package and what a delta of it gave): their
+    /// caches hold the same bytes once every name, vertex factories included, is read as text.
+    #[test]
+    #[ignore]
+    fn caches_read_the_same_by_name() {
+        let open = |v: &str| tempest_upk::PackageFile::open(std::env::var(v).unwrap()).and_then(|f| f.load()).unwrap();
+        let (a, b) = (open("TEMPEST_A"), open("TEMPEST_B"));
+        let text = |pkg: &Package, i: usize| {
+            let mut c = CacheData::read(&pkg.export_data[i][PAYLOAD..], pkg).unwrap();
+            let mut names = Vec::new();
+            c.each_name(&mut |n| {
+                names.push((pkg.name_str(n.index).to_ascii_lowercase(), n.number));
+                *n = FName::new(0);
+            });
+            (c.data, names, c.shaders, c.maps)
+        };
+        let same_tables = a.names.iter().map(|n| &n.name).eq(b.names.iter().map(|n| &n.name));
+        let (ca, cb) = (cache_exports(&a), cache_exports(&b));
+        assert_eq!(ca.iter().map(|c| c.1).collect::<Vec<_>>(), cb.iter().map(|c| c.1).collect::<Vec<_>>());
+        for (&(i, platform), &(j, _)) in ca.iter().zip(&cb) {
+            let (ta, tb) = (text(&a, i), text(&b, j));
+            let moved = a.export_data[i] != b.export_data[j];
+            eprintln!("platform {platform}: {} shaders, {} maps, {} names; name tables {}, bytes {}", ta.2, ta.3, ta.1.len(), if same_tables { "equal" } else { "differ" }, if moved { "differ" } else { "equal" });
+            assert!(ta == tb, "platform {platform}: the caches differ");
+            // …and as the reader sees them: every shader, and every map's shaders and expressions.
+            let ((ra, _), (rb, _)) = (read_export(&a, i).unwrap(), read_export(&b, j).unwrap());
+            assert!(ra.shaders.iter().map(|s| (&s.type_name, s.id)).eq(rb.shaders.iter().map(|s| (&s.type_name, s.id))), "platform {platform}: the shaders differ");
+            let maps = |c: &ShaderCache, pkg: &Package| c.material_maps.iter().map(|m| (map_key(&m.key, pkg), m.shaders.clone(), m.mesh_maps.clone(), m.friendly_name.clone(), m.uniforms.clone())).collect::<Vec<_>>();
+            assert!(maps(&ra, &a) == maps(&rb, &b), "platform {platform}: the material shader maps differ");
+        }
+    }
 
     /// `TEMPEST_SRC=<pkg> TEMPEST_DST=<pkg with objects copied from it>`: every map both hold reads the same, shaders included.
     #[test]
