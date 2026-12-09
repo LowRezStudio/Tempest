@@ -12,6 +12,11 @@ use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 static HWND: AtomicUsize = AtomicUsize::new(0);
 #[cfg_attr(not(windows), allow(dead_code))]
 static ORIGINAL: AtomicIsize = AtomicIsize::new(0);
+/// The procedure the window had when it was first hooked. A later re-hook may replace a subclass
+/// (DirectInput's, Direct3D's) that itself chains to our procedure: [`ORIGINAL`] then leads back
+/// here, and the message goes to this one instead.
+#[cfg_attr(not(windows), allow(dead_code))]
+static BASE: AtomicIsize = AtomicIsize::new(0);
 
 pub fn installed() -> bool {
     HWND.load(Ordering::Acquire) != 0
@@ -86,6 +91,9 @@ pub fn maintain(force: bool) {
             // Never chain to ourselves if the game re-applied our proc.
             if prev != ours {
                 ORIGINAL.store(prev, Ordering::Release);
+                if current != hwnd || BASE.load(Ordering::Acquire) == 0 {
+                    BASE.store(prev, Ordering::Release);
+                }
             }
         }
         HWND.store(hwnd, Ordering::Release);
@@ -162,6 +170,25 @@ const GWLP_WNDPROC: i32 = -4;
 
 #[cfg(windows)]
 unsafe extern "system" fn wndproc(hwnd: usize, msg: u32, wparam: usize, lparam: isize) -> isize {
+    // Entered again for the message being handled: what we chained to chains back to us (see `BASE`).
+    let message = (hwnd, msg, wparam, lparam);
+    if IN_FLIGHT.with(|f| f.borrow().last() == Some(&message)) {
+        return CallWindowProcW(BASE.load(Ordering::Acquire), hwnd, msg, wparam, lparam);
+    }
+    IN_FLIGHT.with(|f| f.borrow_mut().push(message));
+    let result = handle(hwnd, msg, wparam, lparam);
+    IN_FLIGHT.with(|f| f.borrow_mut().pop());
+    result
+}
+
+#[cfg(windows)]
+thread_local! {
+    /// The messages this thread's `wndproc` calls are handling, innermost last.
+    static IN_FLIGHT: std::cell::RefCell<Vec<(usize, u32, usize, isize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(windows)]
+unsafe fn handle(hwnd: usize, msg: u32, wparam: usize, lparam: isize) -> isize {
     // ImGui sees every message first (hover works while the game plays);
     // key bindings still run even when the UI swallows the message, so a
     // toggle key keeps working while a menu holds the mouse.
