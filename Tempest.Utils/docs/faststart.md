@@ -40,6 +40,7 @@ Each has a name that `TEMPEST_FASTSTART_DISABLE` accepts (comma-separated, or `a
 | `listing` | Part of `opens`: a profile-folder open is answered from a listing of that folder when the name is not in it. The listing is dropped when Windows reports a name change under the watched folder. Off under Wine outside Linux, where those reports do not exist. |
 | `sounds` | Part of `opens`: a few threads open the sound packages (`.pck`) ahead and read their index; the loader is handed the open handle, for the same full path only. Unused handles are closed after 60 s. |
 | `crc` | Slicing-by-8 version of the engine's memory CRC, compared against the original before it is used. |
+| `byte_arrays` | An array property is read one element at a time through its inner property; for an array of plain bytes (the Flash file of every UI movie: 583 arrays, 46 MiB in a start) that is two virtual calls and a one-byte copy per byte. A byte array is read with one call: same count, same allocation through the engine's routines, same bytes from the same archive. Only while loading, only for the stock byte property without an enum, never for a byte-swapping archive. |
 
 ## Environment
 
@@ -51,17 +52,30 @@ Each has a name that `TEMPEST_FASTSTART_DISABLE` accepts (comma-separated, or `a
   (the innermost non-Windows code on the way, e.g. an injected DLL's detour; `via` for the next
   three such frames). `TEMPEST_FASTSTART_PROFILE_THREAD=busiest` samples, per window, the other
   thread that used the most CPU in the window before (the render thread while the game waits on it).
+  After the inclusive list of a window comes where the time itself went, down to half a percent:
+  `self` (sampled innermost in that function), `out` (waiting on or running a call out of the
+  game from that return address) and `leaf` (game code without unwind data, by address).
+  `TEMPEST_FASTSTART_PROFILE_FUNCTION=<rva hex>` adds `at <rva>` lines: where inside that
+  function its own samples were.
 - `TEMPEST_FASTSTART_TRACE=<rva hex>`: logs the game frames that called that function, for its
-  first 8 calls (functions with up to four integer arguments).
+  first 8 calls (functions with up to four integer arguments). `TEMPEST_FASTSTART_TRACE_EVERY=<n>`
+  logs every n-th call instead (up to 64 lines), and `TEMPEST_FASTSTART_TRACE_TEXT=<1-4>` adds
+  that argument as UTF-16 text. A function that a patch already detours needs that patch
+  disabled to be traced.
 
 ## Log
 
 `%TEMP%\tempest-faststart.log` (in a Wine prefix: `drive_c/users/<user>/AppData/Local/Temp`).
 It lists which patches went in, then cache statistics every 5 s while they change.
+`login_frames: frame 60 reached <ms> after the process started` is the moment the login
+screen is told it is ready.
 
 ## Measuring
 
-Use the game's own number: the `Initial startup` line of `Launch.log`. Compare against
+Use the game's own number: the `Initial startup` line of `Launch.log`, and `UUILogin::LoginReady`
+a few seconds after it, when the login screen can be used (the UI scenes load in between).
+On a busy machine wall time doubles easily; the profiler's sample counts for the functions
+a patch touches hold up better. Compare against
 `--no-fast-startup`, alternate the runs, and use a throwaway `--homedir` so the test does
 not touch a real profile:
 

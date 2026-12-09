@@ -120,6 +120,10 @@ const rva = struct {
     const vector_insert = 0x688c0;
     const app_free = 0x154640;
     const max_tick_rate_call = 0xd1ef4c;
+    const array_serialize = 0x1f4c40;
+    const byte_serialize = 0x1f4e20;
+    const array_add_zeroed = 0x173400;
+    const app_realloc = 0x154a20;
     const frame_counter = 0x3866208;
 };
 
@@ -855,6 +859,7 @@ fn chunkJanitor(_: ?*anyopaque) callconv(.winapi) u32 {
             for (&chunks) |*chunk| chunkRelease(chunk);
             log("packages: {d} repeated misses answered", .{package_miss_hits.load(.monotonic)});
             log("file_size: {d} asked, {d} answered from the last answer", .{ size_memo_misses.load(.monotonic), size_memo_hits.load(.monotonic) });
+            log("byte_arrays: {d} arrays read whole, {d} KiB", .{ byte_array_reads.load(.monotonic), byte_array_bytes.load(.monotonic) >> 10 });
             if (inflate_mutex.tryLock()) {
                 defer inflate_mutex.unlock();
                 if (inflate_scratch) |scratch| _ = VirtualFree(scratch, 0, 0x8000);
@@ -1465,6 +1470,58 @@ fn hookCrc32(data: [*]const u8, len: i32, crc: u32) callconv(.c) u32 {
 }
 
 // ---------------------------------------------------------------------------
+// byte_arrays: an array property is read one element at a time through its inner
+// property, and for an array of plain bytes (the Flash file of every UI movie, megabytes
+// each) that is two virtual calls and a one-byte copy per byte. A byte array is read with
+// one call instead: the same count, the same allocation through the engine's own
+// routines, the same bytes from the same archive.
+//
+// Only while loading, only when the inner property is the stock byte property without an
+// enum (which serializes as names), and never for an archive that swaps byte order.
+// Everything else goes to the original.
+
+const ScriptArray = extern struct { data: ?[*]u8, num: i32, max: i32 };
+const ArraySerialize = *const fn (property: *anyopaque, archive: *anyopaque, array: *ScriptArray, max_read_bytes: i32, defaults: ?*anyopaque) callconv(.c) void;
+const ArchiveSerialize = *const fn (archive: *anyopaque, data: *anyopaque, len: i32) callconv(.c) void;
+const ArchiveCountBytes = *const fn (archive: *anyopaque, used: usize, allocated: usize) callconv(.c) void;
+const ArrayAddZeroed = *const fn (array: *ScriptArray, count: i32, element_size: i32) callconv(.c) i32;
+const AppRealloc = *const fn (memory: ?*anyopaque, size: u32, alignment: u32) callconv(.c) ?[*]u8;
+
+var original_array_serialize: ArraySerialize = undefined;
+var byte_array_reads = std.atomic.Value(u32).init(0);
+var byte_array_bytes = std.atomic.Value(u64).init(0);
+
+fn hookArraySerialize(property: *anyopaque, archive: *anyopaque, array: *ScriptArray, max_read_bytes: i32, defaults: ?*anyopaque) callconv(.c) void {
+    const inner = field(usize, @intFromPtr(property) + 0x98);
+    const ar = @intFromPtr(archive);
+    // ArIsLoading, ArForceByteSwapping
+    const plain = inner != 0 and field(i32, ar + 0x14) != 0 and field(i32, ar + 0x4c) == 0 and
+        // Inner->SerializeItem, Enum, ElementSize, CPF_NeedCtorLink
+        field(usize, field(usize, inner) + 0x2b8) == base + rva.byte_serialize and
+        field(usize, inner + 0x98) == 0 and field(i32, inner + 0x6c) == 1 and
+        field(u64, inner + 0x70) & 0x400000 == 0;
+    if (!plain) return original_array_serialize(property, archive, array, max_read_bytes, defaults);
+
+    const vtable = field(usize, ar);
+    const serialize = field(ArchiveSerialize, vtable + 0x8);
+    var n: i32 = array.num;
+    serialize(archive, &n, 4);
+    // Array->Empty(n, 1); Array->AddZeroed(n, 1), as the original inlines and calls them.
+    array.num = 0;
+    if (array.max != n) {
+        array.max = n;
+        if (array.data != null or n != 0) array.data = at(AppRealloc, rva.app_realloc)(array.data, @bitCast(n), 8);
+    }
+    _ = at(ArrayAddZeroed, rva.array_add_zeroed)(array, n, 1);
+    field(ArchiveCountBytes, vtable + 0x28)(archive, @bitCast(@as(isize, array.num)), @bitCast(@as(isize, array.max)));
+    if (n > 0) {
+        serialize(archive, array.data.?, n);
+        _ = byte_array_reads.fetchAdd(1, .monotonic);
+        _ = byte_array_bytes.fetchAdd(@intCast(n), .monotonic);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // profile: `TEMPEST_FASTSTART_PROFILE=<seconds>` samples the main thread every millisecond
 // and logs where it was, two seconds at a time. For finding what to fix next.
 
@@ -1493,6 +1550,7 @@ extern "kernel32" fn IsBadReadPtr(address: ?*const anyopaque, size: usize) callc
 const RUNTIME_FUNCTION = extern struct { BeginAddress: u32, EndAddress: u32, UnwindData: u32 };
 
 var profile_seconds: u32 = 0;
+var profile_function: u32 = 0;
 var profile_window_ms: u32 = 2000;
 
 const ProfileBucket = struct { key: u32 = 0, count: u32 = 0 };
@@ -1670,6 +1728,7 @@ fn profiler(_: ?*anyopaque) callconv(.winapi) u32 {
             // Return addresses outside the game above the innermost game frame, innermost first.
             var chain: [8]usize = undefined;
             var chain_len: usize = 0;
+            const inner_rip: usize = if (ok) context.Rip else 0;
             if (ok) {
                 var image: usize = 0;
                 if (RtlLookupFunctionEntry(context.Rip, &image, null) == null or image != base) outside_rip = context.Rip;
@@ -1709,6 +1768,8 @@ fn profiler(_: ?*anyopaque) callconv(.winapi) u32 {
             samples += 1;
             if (outside) |slot| {
                 profileCount(buckets, slot | 0x2000_0000);
+                // A leaf of the game without unwind data: no function to name, so the address.
+                if (outside_rip.? >= base and outside_rip.? < base + build_image_size) profileCount(buckets, 0x0200_0000 | @as(u32, @intCast((outside_rip.? - base) >> 4)));
                 // The game function that called out, for telling waits and detours apart.
                 if (frame_count > 0) profileCount(buckets, first_site | 0x1000_0000);
                 // The innermost frame of a module that is not part of Windows: whose code
@@ -1727,7 +1788,11 @@ fn profiler(_: ?*anyopaque) callconv(.winapi) u32 {
             for (frames[0..frame_count], 0..) |frame, index| {
                 if (std.mem.indexOfScalar(u32, frames[0..index], frame) != null) continue;
                 profileCount(buckets, frame | 0x4000_0000);
-                if (index == 0 and outside == null) profileCount(buckets, frame | 0x8000_0000);
+                if (index == 0 and outside == null) {
+                    profileCount(buckets, frame | 0x8000_0000);
+                    // `TEMPEST_FASTSTART_PROFILE_FUNCTION`: where inside that function.
+                    if (frame == profile_function and inner_rip - base >= frame and inner_rip - base - frame < 0x100_0000) profileCount(buckets, 0x0100_0000 | @as(u32, @intCast(inner_rip - base - frame)));
+                }
             }
         }
         log("profile: window {d}-{d} ms, {d} samples", .{ window * profile_window_ms, (window + 1) * profile_window_ms, samples });
@@ -1740,12 +1805,35 @@ fn profiler(_: ?*anyopaque) callconv(.winapi) u32 {
             if (bucket.count * 50 < samples) break;
             if (bucket.key & 0x2000_0000 != 0) {
                 log("profile:   {d:>5} in   {s}", .{ bucket.count, profileModuleName(bucket.key & 0xff) });
+            } else if (bucket.key & 0xff00_0000 == 0x0200_0000) {
+                log("profile:   {d:>5} leaf {x}", .{ bucket.count, (bucket.key & 0xff_ffff) << 4 });
+            } else if (bucket.key & 0xff00_0000 == 0x0100_0000) {
+                log("profile:   {d:>5} at   {x}", .{ bucket.count, profile_function + (bucket.key & 0xff_ffff) });
             } else if (bucket.key & 0xf000_0000 == 0 and bucket.key & 0x0c00_0000 != 0) {
                 const kind = if (bucket.key & 0x0800_0000 != 0) "by  " else "via ";
                 log("profile:   {d:>5} {s} {s}+{x}", .{ bucket.count, kind, profileModuleName((bucket.key >> 20) & 0x3f), (bucket.key & 0xfffff) << 4 });
             } else {
                 const kind = if (bucket.key & 0x8000_0000 != 0) "self" else if (bucket.key & 0x1000_0000 != 0) "out " else "incl";
                 log("profile:   {d:>5} {s} {x}", .{ bucket.count, kind, bucket.key & 0x0fff_ffff });
+            }
+            bucket.count = 0;
+        }
+        // Then where the time itself went: the functions sampled innermost, the calls out
+        // of the game and the leaves, down to half a percent.
+        for (0..32) |_| {
+            var top: ?*ProfileBucket = null;
+            for (buckets) |*bucket| {
+                const own = bucket.key & 0x9000_0000 != 0 or bucket.key & 0xff00_0000 == 0x0200_0000 or bucket.key & 0xff00_0000 == 0x0100_0000;
+                if (own and bucket.count != 0 and (top == null or bucket.count > top.?.count)) top = bucket;
+            }
+            const bucket = top orelse break;
+            if (bucket.count * 200 < samples) break;
+            if (bucket.key & 0xff00_0000 == 0x0200_0000) {
+                log("profile:   {d:>5} leaf {x}", .{ bucket.count, (bucket.key & 0xff_ffff) << 4 });
+            } else if (bucket.key & 0xff00_0000 == 0x0100_0000) {
+                log("profile:   {d:>5} at   {x}", .{ bucket.count, profile_function + (bucket.key & 0xff_ffff) });
+            } else {
+                log("profile:   {d:>5} {s} {x}", .{ bucket.count, if (bucket.key & 0x8000_0000 != 0) "self" else "out ", bucket.key & 0x0fff_ffff });
             }
             bucket.count = 0;
         }
@@ -1761,11 +1849,27 @@ fn profiler(_: ?*anyopaque) callconv(.winapi) u32 {
 
 const login_ready_frame = 60;
 
+extern "kernel32" fn GetProcessTimes(process: HANDLE, creation: *u64, exit: *u64, kernel: *u64, user: *u64) callconv(.winapi) BOOL;
+extern "kernel32" fn GetSystemTimeAsFileTime(time: *u64) callconv(.winapi) void;
+
+var login_reported = false;
+
 const GetMaxTickRate = *const fn (engine: *anyopaque, delta: f32, allow_smoothing: u32) callconv(.c) f32;
 
 fn hookMaxTickRate(engine: *anyopaque, delta: f32, allow_smoothing: u32) callconv(.c) f32 {
     const frames: *const volatile u64 = @ptrFromInt(base + rva.frame_counter);
     if (frames.* < login_ready_frame) return 0;
+    if (!login_reported) {
+        login_reported = true;
+        var creation: u64 = 0;
+        var exit: u64 = 0;
+        var kernel: u64 = 0;
+        var user: u64 = 0;
+        var now: u64 = 0;
+        GetSystemTimeAsFileTime(&now);
+        const wall = if (GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user) != 0) (now -% creation) / 10_000 else 0;
+        log("login_frames: frame {d} reached {d} ms after the process started", .{ login_ready_frame, wall });
+    }
     const vtable: *const [*]const GetMaxTickRate = @ptrCast(@alignCast(engine));
     return vtable.*[0x2a0 / 8](engine, delta, allow_smoothing);
 }
@@ -1977,11 +2081,17 @@ var trace_calls = std.atomic.Value(u32).init(0);
 
 extern "kernel32" fn RtlCaptureStackBackTrace(skip: u32, count: u32, frames: [*]?*anyopaque, hash: ?*u32) callconv(.winapi) u16;
 
+/// `TEMPEST_FASTSTART_TRACE_EVERY=<n>` logs every n-th call instead of the first 8 (up to
+/// 64 lines); `TEMPEST_FASTSTART_TRACE_TEXT=<1-4>` adds that argument as UTF-16 text.
+var trace_every: u32 = 0;
+var trace_text_arg: u32 = 0;
+
 fn hookTraced(a: usize, b: usize, c: usize, d: usize) callconv(.c) usize {
-    if (trace_calls.fetchAdd(1, .monotonic) < 8) {
+    const call = trace_calls.fetchAdd(1, .monotonic);
+    if (if (trace_every == 0) call < 8 else (call % trace_every == 0 and call / trace_every < 64)) {
         var frames: [32]?*anyopaque = undefined;
         const n = RtlCaptureStackBackTrace(1, frames.len, &frames, null);
-        var text: [32 * 10]u8 = undefined;
+        var text: [32 * 10 + 200]u8 = undefined;
         var len: usize = 0;
         for (frames[0..n]) |frame| {
             const address = @intFromPtr(frame);
@@ -1989,7 +2099,27 @@ fn hookTraced(a: usize, b: usize, c: usize, d: usize) callconv(.c) usize {
             const written = std.fmt.bufPrint(text[len..], " {x}", .{address - base}) catch break;
             len += written.len;
         }
-        log("trace: called from{s}", .{text[0..len]});
+        const argument = switch (trace_text_arg) {
+            1 => a,
+            2 => b,
+            3 => c,
+            4 => d,
+            else => 0,
+        };
+        if (argument != 0 and IsBadReadPtr(@ptrFromInt(argument), 2) == 0) {
+            const wide: [*]const u16 = @ptrFromInt(argument);
+            text[len] = ' ';
+            text[len + 1] = '"';
+            len += 2;
+            var i: usize = 0;
+            while (i < 120 and wide[i] != 0) : (i += 1) {
+                text[len] = if (wide[i] < 0x7f and wide[i] >= 0x20) @intCast(wide[i]) else '?';
+                len += 1;
+            }
+            text[len] = '"';
+            len += 1;
+        }
+        log("trace: call {d} from{s}", .{ call, text[0..len] });
     }
     return original_traced(a, b, c, d);
 }
@@ -2046,6 +2176,11 @@ fn install() void {
     inflate_ready = want_chunks and enabled("inflate") and
         matches(rva.uncompress, &.{ 0x48, 0x8b, 0xc4, 0x48, 0x89, 0x50, 0x10, 0x56, 0x57, 0x48, 0x83, 0xec, 0x48, 0x48, 0x89, 0x68 });
     uncompress = at(Uncompress, rva.uncompress);
+    const want_byte_arrays = enabled("byte_arrays") and
+        matches(rva.array_serialize, &.{ 0x48, 0x89, 0x5c, 0x24, 0x18, 0x48, 0x89, 0x6c, 0x24, 0x20, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x57, 0x48, 0x83, 0xec, 0x30, 0x83, 0x7a }) and
+        matches(rva.byte_serialize, &.{ 0x40, 0x57, 0x48, 0x83, 0xec, 0x30, 0x48, 0xc7, 0x44, 0x24, 0x28, 0xfe, 0xff, 0xff, 0xff, 0x48, 0x89, 0x5c, 0x24, 0x48 }) and
+        matches(rva.array_add_zeroed, &.{ 0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x48, 0x89, 0x7c, 0x24, 0x18, 0x41, 0x56, 0x48, 0x83, 0xec }) and
+        matches(rva.app_realloc, &.{ 0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xf1, 0x48, 0x8b });
     const want_crc = enabled("crc") and
         matches(rva.crc32, &.{ 0x45, 0x33, 0xc9, 0x41, 0xf7, 0xd0, 0x4c, 0x63, 0xd2, 0x85, 0xd2, 0x7e, 0x37, 0x4c, 0x8d, 0x1d, 0xfc, 0xcd, 0x6c, 0x03 });
 
@@ -2056,6 +2191,7 @@ fn install() void {
     original_find_package = at(FindPackage, rva.find_package);
     original_read_compressed = at(ReadCompressed, rva.read_compressed);
     original_crc32 = at(Crc32, rva.crc32);
+    original_array_serialize = at(ArraySerialize, rva.array_serialize);
 
     for (&chunks) |*chunk| chunk.* = .{ .key = std.mem.zeroes(ChunkKey) };
 
@@ -2067,6 +2203,7 @@ fn install() void {
     const has_packages = want_packages and attach("packages", &original_find_package, &hookFindPackage);
     const has_chunks = want_chunks and attach("chunks", &original_read_compressed, &hookReadCompressed);
     const has_crc = want_crc and attach("crc", &original_crc32, &hookCrc32);
+    const has_byte_arrays = want_byte_arrays and attach("byte_arrays", &original_array_serialize, &hookArraySerialize);
     if (enabled("discovery")) {
         if (matches(rva.http_get, &.{ 0x40, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8d, 0xac, 0x24, 0xf0, 0xfd, 0xff, 0xff }) and
             matches(rva.vector_insert, &.{ 0x48, 0x89, 0x54, 0x24, 0x10, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57 }))
@@ -2092,6 +2229,11 @@ fn install() void {
     if (trace_len > 0 and trace_len < trace_text.len) {
         if (std.fmt.parseInt(usize, trace_text[0..trace_len], 16)) |traced| {
             original_traced = at(TracedFn, traced);
+            var number: [16]u8 = undefined;
+            var number_len = GetEnvironmentVariableA("TEMPEST_FASTSTART_TRACE_EVERY", &number, number.len);
+            if (number_len > 0 and number_len < number.len) trace_every = std.fmt.parseInt(u32, number[0..number_len], 10) catch 0;
+            number_len = GetEnvironmentVariableA("TEMPEST_FASTSTART_TRACE_TEXT", &number, number.len);
+            if (number_len > 0 and number_len < number.len) trace_text_arg = std.fmt.parseInt(u32, number[0..number_len], 10) catch 0;
             if (attach("trace", &original_traced, &hookTraced)) log("trace: {x} hooked", .{traced});
         } else |_| {}
     }
@@ -2099,7 +2241,7 @@ fn install() void {
         log("faststart: the detours could not be committed", .{});
         return;
     };
-    log("faststart: rand={} file_size={} packages={} chunks={} crc={}", .{ has_rand, has_file_size, has_packages, has_chunks, has_crc });
+    log("faststart: rand={} file_size={} packages={} chunks={} crc={} byte_arrays={}", .{ has_rand, has_file_size, has_packages, has_chunks, has_crc, has_byte_arrays });
 
     var seconds: [16]u8 = undefined;
     const seconds_len = GetEnvironmentVariableA("TEMPEST_FASTSTART_PROFILE", &seconds, seconds.len);
@@ -2113,6 +2255,9 @@ fn install() void {
         if (window_len > 0 and window_len < window.len) {
             profile_window_ms = @max(100, std.fmt.parseInt(u32, window[0..window_len], 10) catch profile_window_ms);
         }
+        var function: [16]u8 = undefined;
+        const function_len = GetEnvironmentVariableA("TEMPEST_FASTSTART_PROFILE_FUNCTION", &function, function.len);
+        if (function_len > 0 and function_len < function.len) profile_function = std.fmt.parseInt(u32, function[0..function_len], 16) catch 0;
         if (profile_seconds != 0) {
             if (CreateThread(null, 0, &profiler, null, 0, null)) |thread| _ = CloseHandle(thread);
         }
