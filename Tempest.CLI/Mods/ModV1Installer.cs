@@ -2,7 +2,7 @@ namespace Tempest.CLI.Mods;
 
 public class ModV1Installer : IModInstaller
 {
-    public async Task<ModInstallResult> InstallAsync(string gamePath, string modFilePath, bool replace, bool stack, bool allowUntrusted, ModLock modLock)
+    public async Task<ModInstallResult> InstallAsync(string gamePath, string modFilePath, bool replace, bool allowUntrusted, ModLock modLock)
     {
         await modLock.EnterAsync();
         var resolvedGame = GameFolderResolver.Resolve(gamePath);
@@ -84,7 +84,7 @@ public class ModV1Installer : IModInstaller
 
         if (conflicts.Count > 0)
         {
-            if (!replace && !stack)
+            if (!replace)
             {
                 // Check if this is a same-mod conflict (same ID or filename)
                 var sameModConflict = conflicts.FirstOrDefault(c => c.IsSameMod);
@@ -114,7 +114,6 @@ public class ModV1Installer : IModInstaller
                 };
             }
 
-            if (replace)
             {
                 // replace requested — remove all conflicting mods before installing
                 var allMods = ModCommands.LoadMetadata(gamePath);
@@ -127,19 +126,6 @@ public class ModV1Installer : IModInstaller
                         await installer.RemoveAsync(gamePath, modToRemove);
                         allMods.Remove(modToRemove);
                     }
-                }
-                ModCommands.SaveMetadata(gamePath, allMods);
-            }
-            else if (stack)
-            {
-                // stack requested — transfer ownership of conflicting files to new mod
-                var allMods = ModCommands.LoadMetadata(gamePath);
-                var conflictingFileSet = new HashSet<string>(conflicts.SelectMany(c => c.ConflictingFiles), StringComparer.OrdinalIgnoreCase);
-
-                foreach (var existingMod in allMods)
-                {
-                    // Remove conflicting files from existing mod's OwnedFiles
-                    existingMod.OwnedFiles.RemoveAll(f => conflictingFileSet.Contains(Path.GetRelativePath(resolvedGame, f).Replace('\\', '/')));
                 }
                 ModCommands.SaveMetadata(gamePath, allMods);
             }

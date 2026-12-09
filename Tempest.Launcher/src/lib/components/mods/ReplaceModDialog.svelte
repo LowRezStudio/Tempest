@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { AlertTriangle, Box, File, Layers, Replace, Swords, PlusCircle } from "@lucide/svelte";
+	import { AlertTriangle, Box, File, Layers, Replace, Swords } from "@lucide/svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import { m } from "$lib/paraglide/messages";
 
-	type Choice = "cancel" | "replace" | "stack";
+	type Choice = "cancel" | "replace";
 
 	interface Props {
 		open: boolean;
@@ -257,12 +257,6 @@
 	</div>
 
 	{#snippet actions()}
-		{#if !isSameModConflict}
-			<button class="btn btn-primary" type="button" onclick={() => handleConfirm("stack")}>
-				<PlusCircle size={16} />
-				{m.conflict_stack_mod_btn()}
-			</button>
-		{/if}
 		<button
 			class="btn btn-error shadow-md transition-shadow hover:shadow-lg"
 			type="button"

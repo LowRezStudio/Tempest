@@ -11,8 +11,8 @@ import type { InstallOutcome } from "$lib/mods/installFile";
 type InstallStatus = InstallOutcome["status"];
 
 // Installs the CLI refused because the game holds files they would replace (its DLLs, open
-// packages). Instead of failing they wait here, with the choices already made (replace or
-// stack, untrusted signer accepted), and run once the instance's game has closed. The package
+// packages). Instead of failing they wait here, with the choices already made (replace,
+// untrusted signer accepted), and run once the instance's game has closed. The package
 // is copied aside first, so what was added is what installs. Kept across launcher restarts.
 export type QueuedInstall = {
 	id: string;
@@ -27,7 +27,6 @@ export type QueuedInstall = {
 	/** Downloaded from the mod repository (reviewed by its moderators), not a local file. */
 	fromRepository?: boolean;
 	replace: boolean;
-	stack: boolean;
 	allowUntrusted: boolean;
 	/** What was in use at the last attempt, relative to the game folder. */
 	lockedFiles: string[];
@@ -37,7 +36,7 @@ export type QueuedInstall = {
 };
 
 /** The choices an install sequence made before it was refused; a queued run starts with them. */
-export type InstallChoices = { replace: boolean; stack: boolean; allowUntrusted: boolean };
+export type InstallChoices = { replace: boolean; allowUntrusted: boolean };
 
 const stored = persistedJSON<QueuedInstall[]>("tempest_install_queue", []);
 
@@ -107,7 +106,6 @@ async function runQueued(item: QueuedInstall, manual: boolean): Promise<InstallS
 	try {
 		const outcome = await installModFile(item.gamePath, item.file, item.name, {
 			replace: item.replace,
-			stack: item.stack,
 			allowUntrusted: item.allowUntrusted,
 			dependencies: "skip",
 			fromRepository: item.fromRepository,

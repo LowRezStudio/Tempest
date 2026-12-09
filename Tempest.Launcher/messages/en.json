@@ -2630,7 +2630,6 @@
 	"conflict_mod_message": "A mod named {name} is already installed on this instance.",
 	"conflict_overwrite_warning": "Do you want to overwrite it with the new file? This will replace the files in your game directory.",
 	"conflict_replace_mod_btn": "Replace Mod",
-	"conflict_stack_mod_btn": "Add Both (Stack)",
 	"conflict_header_title": "MOD CONFLICT",
 	"conflict_header_subtitle": "These modify the same game files",
 	"conflict_same_mod_subtitle": "A mod with this ID is already installed.",

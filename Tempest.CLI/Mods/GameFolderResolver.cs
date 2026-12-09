@@ -4,6 +4,9 @@ public static class GameFolderResolver
 {
     public static string Resolve(string startingPath)
     {
+        // Always absolute: mod records keep paths made from it, and a relative one would be read
+        // against whatever folder a later command runs in.
+        startingPath = Path.GetFullPath(startingPath);
         var current = startingPath;
         if (File.Exists(startingPath))
         {

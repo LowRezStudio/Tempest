@@ -14,8 +14,9 @@ of several mods on one file compose; conflicts are per object (`ModV2Installer` 
 the delta files, `DeltaResolver.Keys`). Objects of a package both change are then checked with `upk
 delta check <pristine> <installed> <new>` (`DeltaResolver.ConflictsAsync`): a movie both change is
 merged tag by tag and changes to different properties of one object compose, so only what really
-overlaps prompts; the usual replace/stack prompts apply, stack meaning "last installed wins" on what
-overlaps (in a merged movie, only the tags both change; reported as warnings when rebuilding). The game file is derived:
+overlaps prompts: the new mod replaces the ones it conflicts with, or the install is cancelled
+(installing both with the later one winning, "stack", was removed in December 2026; mods stacked
+before still apply in install order). The game file is derived:
 `Tempest.CLI/Mods/DeltaResolver.cs` rebuilds it as *base + every enabled mod's delta in install
 order* with the `upk` sidecar (one `upk delta batch` run for every file to rebuild, so the class
 database loads once; found next to the `tempest` CLI, `TEMPEST_UPK`, or the repo's
@@ -26,7 +27,11 @@ base is the pristine file kept as the `.tempest/v2/backup/` copy (made when a de
 the file), or the copy of the one mod that replaces the file whole. `.tempest/v2/deltas.json`
 records the stack and output hash per file, with each input's and the output's size and write time,
 so an unchanged stack costs no hashing (a file whose size or write time changed is hashed again); when no delta is
-left the backup is restored. `ModRecord.DeltaFiles` lists the targets (counted as owners by
+left the backup is restored. The backup is shared: a whole-file mod makes the same copy when it
+first replaces the file, so it stays while any installed mod needs it (a mod that owns the file,
+enabled or not, or an enabled one patching it; `DeltaResolver.BackupStillNeeded`, `OwnedByAnother`),
+and a file without a backup is deleted with its mod only when it is the mod's own copy or a build
+of it (`ModV2Installer.IsModsOwnFile`), never when it is the game's. `ModRecord.DeltaFiles` lists the targets (counted as owners by
 `ModIntegrity`, so the game copy is not compared to a snapshot, and hashed by `PackageHashes` like
 owned files). A `set` whose base object no longer matches (another mod changed it first) is applied
 anyway and reported as drift (`[deltas] note:` on stderr). Deltas are as small as the change: an
@@ -51,9 +56,10 @@ compresses, runs its diffs in parallel and is cached the same way. Cassie Bow (5
 {compression}`): "Smallest file" (LZMA, default) or "Faster build" (zstd 12: Cassie Bow 79 MB in
 about 9 s); readers detect either by its magic, `upk delta create --shared <dir>` on the CLI. The
 launcher stores `shared/` in the installed mod's folder like any other entry and `upk` finds it
-above the delta (`Delta::read`); `DeltaResolver.ReadHeader` accepts versions 1 to 3; deltas are
-version 2 whenever they are compressed (almost always), and version 3 when a property patch is
-compressed against the base object (changed movies), so mods made now need an up-to-date
+above the delta (`Delta::read`); `DeltaResolver.ReadHeader` accepts versions 1 to 4; deltas are
+version 2 whenever they are compressed (almost always), version 3 when a property patch is
+compressed against the base object (changed movies), and version 4 when they carry a shader cache
+(a level or package whose compiled shaders changed), so mods made now need an up-to-date
 launcher. Format, `upk delta create|apply|info|digest|verify` and the Studio's base records:
 [backend delta reference](../../Tempest.UnrealScript/docs/deltas.md). Signing is unchanged: deltas
 are ordinary entries in `CHECKSUMS`, and the code policy below does not treat script packages as

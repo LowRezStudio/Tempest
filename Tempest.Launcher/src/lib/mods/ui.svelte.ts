@@ -9,7 +9,7 @@ export type ConflictModInfo = {
 	ConflictingFiles: string[];
 };
 
-export type ReplaceModChoice = "cancel" | "replace" | "stack";
+export type ReplaceModChoice = "cancel" | "replace";
 
 // Installs run side by side but ask their questions one at a time.
 let dialogQueue: Promise<unknown> = Promise.resolve();

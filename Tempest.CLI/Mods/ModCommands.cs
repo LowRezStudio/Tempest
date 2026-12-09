@@ -196,7 +196,6 @@ internal class ModCommands
     /// <param name="path">Path to the game folder or executable</param>
     /// <param name="modFile">Path to the mod file (.upk, .pck)</param>
     /// <param name="replace">Overwrite the mod if it already exists</param>
-    /// <param name="stack">Add mod alongside conflicting mods, transferring ownership of conflicting files</param>
     /// <param name="allowUntrusted">Install code (DLLs, Lua) signed by a key that is not trusted</param>
     /// <param name="json">Output as JSON</param>
     /// <param name="patch">When modFile is a repository id, pick the newest version compatible with this Paladins patch (e.g. 0.57)</param>
@@ -204,7 +203,7 @@ internal class ModCommands
     /// <param name="ignoreTempestVersion">Install even when the package needs a newer Tempest than this one</param>
     /// <param name="tempestVersion">The Tempest version to check "tempest" requirements against (the launcher passes its own; default: the version this CLI was built with)</param>
     /// <param name="defer">Run every check and stop before writing anything, reporting Deferred (the launcher queues installs this way while the game runs)</param>
-    public async Task Install([Argument] string path, [Argument] string modFile, bool replace = false, bool stack = false, bool allowUntrusted = false, bool json = false, string? patch = null, bool noDeps = false, bool ignoreTempestVersion = false, string? tempestVersion = null, bool defer = false)
+    public async Task Install([Argument] string path, [Argument] string modFile, bool replace = false, bool allowUntrusted = false, bool json = false, string? patch = null, bool noDeps = false, bool ignoreTempestVersion = false, string? tempestVersion = null, bool defer = false)
     {
         if (!string.IsNullOrWhiteSpace(tempestVersion)) Environment.SetEnvironmentVariable("TEMPEST_VERSION", tempestVersion);
         try
@@ -247,7 +246,7 @@ internal class ModCommands
                 }
             }
 
-            var result = await InstallOneAsync(path, modFile, replace, stack, allowUntrusted, ignoreTempestVersion, modLock, defer);
+            var result = await InstallOneAsync(path, modFile, replace, allowUntrusted, ignoreTempestVersion, modLock, defer);
             if (installedDeps.Count > 0) result.InstalledDependencies = installedDeps;
 
             PrintResult(result, json);
@@ -261,7 +260,7 @@ internal class ModCommands
     }
 
     /// <summary>Installs one package under <paramref name="modLock"/> and records it; the install result is returned as is.</summary>
-    private static async Task<ModInstallResult> InstallOneAsync(string path, string modFile, bool replace, bool stack, bool allowUntrusted, bool ignoreTempestVersion, ModLock modLock, bool defer = false)
+    private static async Task<ModInstallResult> InstallOneAsync(string path, string modFile, bool replace, bool allowUntrusted, bool ignoreTempestVersion, ModLock modLock, bool defer = false)
     {
         var installer = ModInstallerFactory.CreateForFile(modFile);
         // Legacy packages have no checks to run ahead; deferring them only reports so.
@@ -270,8 +269,8 @@ internal class ModCommands
         // Mods an install replaces give their files back, which the running game must accept again too.
         var filesBefore = ModGameFiles(LoadMetadata(path)).ToList();
         var result = installer is ModV2Installer v2
-            ? await v2.InstallAsync(path, modFile, replace, stack, allowUntrusted, modLock, ignoreTempestVersion, defer)
-            : await installer.InstallAsync(path, modFile, replace, stack, allowUntrusted, modLock);
+            ? await v2.InstallAsync(path, modFile, replace, allowUntrusted, modLock, ignoreTempestVersion, defer)
+            : await installer.InstallAsync(path, modFile, replace, allowUntrusted, modLock);
 
         if (result.Success && result.Mod != null)
         {
@@ -355,7 +354,7 @@ internal class ModCommands
             {
                 await Console.Error.WriteLineAsync($"Installing dependency {item.Id} {item.Resolved.Version} (needed by {string.Join(", ", item.RequiredBy)})");
                 await repo.DownloadAsync(item.Id, item.Resolved.Version, dest);
-                var result = await InstallOneAsync(path, dest, replace: true, stack: false, allowUntrusted, ignoreTempestVersion, modLock);
+                var result = await InstallOneAsync(path, dest, replace: true, allowUntrusted, ignoreTempestVersion, modLock);
                 if (!result.Success)
                 {
                     result.Message = $"dependency {item.Id} {item.Resolved.Version}: {result.Message}";
@@ -929,10 +928,9 @@ internal class ModCommands
     /// <param name="path">Path to the game folder or executable</param>
     /// <param name="modFiles">List of mod files to install</param>
     /// <param name="replace">Overwrite existing mods</param>
-    /// <param name="stack">Add mods alongside conflicting mods, transferring ownership of conflicting files</param>
     /// <param name="allowUntrusted">Install code (DLLs, Lua) signed by a key that is not trusted</param>
     /// <param name="json">Output as JSON</param>
-    public async Task InstallBulk([Argument] string path, string[] modFiles, bool replace = false, bool stack = false, bool allowUntrusted = false, bool json = false)
+    public async Task InstallBulk([Argument] string path, string[] modFiles, bool replace = false, bool allowUntrusted = false, bool json = false)
     {
         var results = new List<ModInstallResult>();
         using var modLock = new ModLock(path);
@@ -947,7 +945,7 @@ internal class ModCommands
                 }
 
                 var installer = ModInstallerFactory.CreateForFile(file);
-                var result = await installer.InstallAsync(path, file, replace, stack, allowUntrusted, modLock);
+                var result = await installer.InstallAsync(path, file, replace, allowUntrusted, modLock);
 
                 if (result.Success && result.Mod != null) RecordInstall(path, result.Mod);
                 results.Add(result);

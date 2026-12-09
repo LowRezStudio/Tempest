@@ -194,11 +194,11 @@ public class ModV2Installer : IModInstaller
         return await reader.ReadToEndAsync();
     }
 
-    public Task<ModInstallResult> InstallAsync(string gamePath, string modFilePath, bool replace, bool stack, bool allowUntrusted, ModLock modLock) =>
-        InstallAsync(gamePath, modFilePath, replace, stack, allowUntrusted, modLock, ignoreTempestVersion: false);
+    public Task<ModInstallResult> InstallAsync(string gamePath, string modFilePath, bool replace, bool allowUntrusted, ModLock modLock) =>
+        InstallAsync(gamePath, modFilePath, replace, allowUntrusted, modLock, ignoreTempestVersion: false);
 
     /// <param name="defer">Stop after every check passed, before anything is written, with a <see cref="ModInstallResult.Deferred"/> result.</param>
-    public async Task<ModInstallResult> InstallAsync(string gamePath, string modFilePath, bool replace, bool stack, bool allowUntrusted, ModLock modLock, bool ignoreTempestVersion, bool defer = false)
+    public async Task<ModInstallResult> InstallAsync(string gamePath, string modFilePath, bool replace, bool allowUntrusted, ModLock modLock, bool ignoreTempestVersion, bool defer = false)
     {
         var resolvedGame = GameFolderResolver.Resolve(gamePath);
 
@@ -434,7 +434,7 @@ public class ModV2Installer : IModInstaller
                 }
             }
 
-            if (conflicts.Count > 0 && !replace && !stack)
+            if (conflicts.Count > 0 && !replace)
             {
                 var names = string.Join(", ", conflicts.Select(c => $"'{c.ModName}'"));
                 var files = string.Join(", ", conflicts.SelectMany(c => c.ConflictingFiles).Distinct(StringComparer.OrdinalIgnoreCase));
@@ -500,34 +500,18 @@ public class ModV2Installer : IModInstaller
 
             if (conflicts.Count > 0)
             {
-                if (replace)
+                // Replace: the conflicting mods go before the new one is installed.
+                var allMods = ModCommands.LoadMetadata(gamePath);
+                foreach (var c in conflicts)
                 {
-                    // replace requested — remove all conflicting mods before installing new one
-                    var allMods = ModCommands.LoadMetadata(gamePath);
-                    foreach (var c in conflicts)
+                    var modToRemove = allMods.FirstOrDefault(m => string.Equals(m.Id, c.ModId, StringComparison.OrdinalIgnoreCase));
+                    if (modToRemove != null)
                     {
-                        var modToRemove = allMods.FirstOrDefault(m => string.Equals(m.Id, c.ModId, StringComparison.OrdinalIgnoreCase));
-                        if (modToRemove != null)
-                        {
-                            await RemoveAsync(gamePath, modToRemove);
-                            allMods.Remove(modToRemove);
-                        }
+                        await RemoveAsync(gamePath, modToRemove);
+                        allMods.Remove(modToRemove);
                     }
-                    ModCommands.SaveMetadata(gamePath, allMods);
                 }
-                else if (stack)
-                {
-                    // stack requested — transfer ownership of conflicting files to new mod
-                    var allMods = ModCommands.LoadMetadata(gamePath);
-                    var conflictingFileSet = new HashSet<string>(conflicts.SelectMany(c => c.ConflictingFiles), StringComparer.OrdinalIgnoreCase);
-
-                    foreach (var existingMod in allMods)
-                    {
-                        // Remove conflicting files from existing mod's OwnedFiles
-                        existingMod.OwnedFiles.RemoveAll(f => conflictingFileSet.Contains(Path.GetRelativePath(resolvedGame, f).Replace('\\', '/')));
-                    }
-                    ModCommands.SaveMetadata(gamePath, allMods);
-                }
+                ModCommands.SaveMetadata(gamePath, allMods);
             }
 
             Directory.CreateDirectory(targetModDir);
@@ -740,8 +724,15 @@ var authorString = string.Join(", ", manifest.Authors.Select(a => a.Name));
                     var destDir = Path.GetDirectoryName(file);
                     if (destDir != null) Directory.CreateDirectory(destDir);
 
-                    if (File.Exists(file)) File.Delete(file);
-                    File.Move(backupPath, file, overwrite: true);
+                    // The backup is shared with the mods patching the file with deltas: it
+                    // stays while one of them (or another owner) still builds on it.
+                    if (DeltaResolver.BackupStillNeeded(gamePath, resolvedGame, file, mod))
+                        File.Copy(backupPath, file, overwrite: true);
+                    else
+                    {
+                        if (File.Exists(file)) File.Delete(file);
+                        File.Move(backupPath, file, overwrite: true);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -750,7 +741,7 @@ var authorString = string.Join(", ", manifest.Authors.Select(a => a.Name));
             }
             else
             {
-                if (!File.Exists(file)) continue;
+                if (!IsModsOwnFile(resolvedGame, targetModDir, file)) continue;
 
                 try { File.Delete(file); }
                 catch
@@ -775,6 +766,18 @@ var authorString = string.Join(", ", manifest.Authors.Select(a => a.Name));
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="file"/>, which has no backup, is a file the mod added and may be
+    /// deleted with it: the mod's own copy, or a build of it with other mods' deltas. A file
+    /// without a backup that is neither is the game's (the backup was lost) and stays.
+    /// </summary>
+    private static bool IsModsOwnFile(string resolvedGame, string modDir, string file)
+    {
+        if (!File.Exists(file)) return false;
+        var snapshot = GamePath.Resolve(modDir, $"files/{Path.GetRelativePath(resolvedGame, file).Replace('\\', '/')}");
+        return DeltaResolver.SameContent(snapshot, file) || DeltaResolver.IsBuilt(resolvedGame, file);
     }
 
     public Task DisableAsync(string gamePath, ModRecord mod)
@@ -820,7 +823,7 @@ var authorString = string.Join(", ", manifest.Authors.Select(a => a.Name));
                 if (destDir != null) Directory.CreateDirectory(destDir);
                 File.Copy(backupPath, file, overwrite: true);
             }
-            else File.Delete(file);
+            else if (IsModsOwnFile(resolvedGame, targetModDir, file)) File.Delete(file);
         }
 
         // Keep mod dir, backup dirs, and ini-backup dirs intact for re-enable

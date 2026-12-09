@@ -141,7 +141,6 @@ export async function installModFile(
 			displayName,
 			{
 				replace: options.replace ?? false,
-				stack: options.stack ?? false,
 				allowUntrusted: options.allowUntrusted ?? false,
 			},
 			defer,
@@ -250,14 +249,13 @@ async function runInstall(
 	fromRepository: boolean,
 	waitForGame: boolean,
 ): Promise<RunResult> {
-	let { replace, stack, allowUntrusted } = choices;
+	let { replace, allowUntrusted } = choices;
 	try {
 		let res = await limitedInstallMod(
 			gamePath,
 			filePath,
 			replace,
 			allowUntrusted,
-			stack,
 			defer,
 			onProgress,
 		);
@@ -275,7 +273,6 @@ async function runInstall(
 				filePath,
 				replace,
 				true,
-				stack,
 				defer,
 				onProgress,
 			);
@@ -287,19 +284,13 @@ async function runInstall(
 				res.ConflictingMods ?? [],
 				res.NewModName ?? displayName,
 			);
-			if (choice === "stack") {
-				replace = false;
-				stack = true;
-			} else if (choice === "replace") {
-				replace = true;
-				stack = false;
-			} else return { status: "cancelled" };
+			if (choice !== "replace") return { status: "cancelled" };
+			replace = true;
 			res = await limitedInstallMod(
 				gamePath,
 				filePath,
 				replace,
 				allowUntrusted,
-				stack,
 				defer,
 				onProgress,
 			);
@@ -310,7 +301,6 @@ async function runInstall(
 				filePath,
 				replace,
 				allowUntrusted,
-				stack,
 				false,
 				onProgress,
 			);
@@ -322,7 +312,7 @@ async function runInstall(
 				status: "in-use",
 				message,
 				lockedFiles: res.LockedFiles ?? [],
-				choices: { replace, stack, allowUntrusted },
+				choices: { replace, allowUntrusted },
 				hotReloadable: !!res.HotReloadable,
 			};
 		}

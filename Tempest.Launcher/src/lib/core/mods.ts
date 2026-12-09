@@ -318,14 +318,12 @@ export const installMod = (
 	modFile: string,
 	replace = false,
 	allowUntrusted = false,
-	stack = false,
 	/** Run every check, then stop before writing (Deferred): the game is running. */
 	defer = false,
 	onProgress?: PatchProgress,
 ): Promise<ModInstallResult> => {
 	const args = ["mod", "install", gamePath, modFile];
 	if (replace) args.push("--replace");
-	if (stack) args.push("--stack");
 	if (defer) args.push("--defer");
 	if (allowUntrusted) args.push("--allow-untrusted");
 	args.push("--json");

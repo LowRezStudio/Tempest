@@ -143,7 +143,7 @@ internal static class DeltaResolver
         var version = BitConverter.ToUInt32(fixedPart, 4);
         // 1: self-contained; 2: may use shared object files (`shared/<hash>.tobj` in the mod folder);
         // 3: property patches compressed against the base object (applied by `upk`, same header).
-        if (version is < 1 or > 3) throw new Exception($"delta version {version} is not supported by this Tempest");
+        if (version is < 1 or > 4) throw new Exception($"delta version {version} is not supported by this Tempest");
         var length = BitConverter.ToInt32(fixedPart, 8);
         if (length < 2 || length > 256 * 1024 * 1024) throw new Exception("delta header length out of range");
         var json = new byte[length];
@@ -359,6 +359,60 @@ internal static class DeltaResolver
 
     private sealed record Contribution(ModRecord Mod, string DeltaFile);
 
+    // ----- the shared backup ----------------------------------------------------------------
+    //
+    // <c>.tempest/v2/backup/&lt;path&gt;</c> is the game's own copy of a file, made when a mod first
+    // touches it, whether it replaces the whole file or patches it with a delta. It stays while
+    // any installed V2 mod still needs it: one that owns the file (enabled or not, a disabled one
+    // is put back from its snapshot over it) or an enabled one patching it.
+
+    /// <summary>Whether a V2 mod other than <paramref name="except"/> replaces the whole of <paramref name="relative"/>, enabled or not.</summary>
+    private static bool OwnedByAnother(string resolvedGame, IEnumerable<ModRecord> mods, string relative, ModRecord? except = null) =>
+        mods.Any(m => !ReferenceEquals(m, except) && (except == null || !string.Equals(m.Id, except.Id, StringComparison.OrdinalIgnoreCase)) &&
+            string.Equals(m.Kind, "V2", StringComparison.OrdinalIgnoreCase) &&
+            m.OwnedFiles.Any(f => string.Equals(Relative(resolvedGame, f), relative, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>
+    /// Whether the backup of <paramref name="gameFile"/> must stay when <paramref name="leaving"/>,
+    /// which owns the file, is removed: another mod owns it too, an enabled one patches it, or a
+    /// build of it from deltas is still on disk (the resolver takes that one down from the backup).
+    /// </summary>
+    internal static bool BackupStillNeeded(string gamePath, string resolvedGame, string gameFile, ModRecord leaving)
+    {
+        var relative = Relative(resolvedGame, gameFile);
+        if (LoadState(resolvedGame).ContainsKey(relative)) return true;
+        if (!File.Exists(ModCommands.GetMetadataPath(gamePath))) return false;
+        var others = ModCommands.LoadMetadata(gamePath).Where(m => !string.Equals(m.Id, leaving.Id, StringComparison.OrdinalIgnoreCase)).ToList();
+        return OwnedByAnother(resolvedGame, others, relative) ||
+            others.Any(m => m.Enabled && m.DeltaFiles.Any(f => string.Equals(Relative(resolvedGame, f), relative, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    /// <summary>Whether <paramref name="gameFile"/> is what the resolver last built there from deltas.</summary>
+    internal static bool IsBuilt(string resolvedGame, string gameFile)
+    {
+        try
+        {
+            return File.Exists(gameFile) && LoadState(resolvedGame).TryGetValue(Relative(resolvedGame, gameFile), out var built) && HashFile(gameFile) == built.Output;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Whether two files hold the same bytes.</summary>
+    internal static bool SameContent(string a, string b)
+    {
+        try
+        {
+            return File.Exists(a) && File.Exists(b) && new FileInfo(a).Length == new FileInfo(b).Length && HashFile(a) == HashFile(b);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static string OwnerSnapshot(string resolvedGame, ModRecord owner, string relative) =>
         string.Equals(owner.Kind, "V2", StringComparison.OrdinalIgnoreCase)
             ? GamePath.Resolve(TempestPathUtility.GetLocalV2ModDirectory(resolvedGame, owner.Id), $"files/{relative}")
@@ -476,19 +530,22 @@ internal static class DeltaResolver
                             : backup;
                         if (!File.Exists(original))
                         {
+                            // Nothing to put back when the file on disk is no longer our build
+                            // (the game's file was restored over it): the record just goes.
+                            if (owner == null && File.Exists(gameFile) && Hash(gameFile) != state[relative].Output)
+                            {
+                                state.Remove(relative);
+                                changed = true;
+                                continue;
+                            }
                             report.Errors.Add($"{relative}: the base file is missing; cannot remove the last delta");
                             continue;
                         }
-                        if (owner != null)
-                        {
-                            // The owner's own copy is the whole file again.
-                            File.Copy(original, gameFile, overwrite: true);
-                        }
-                        else
-                        {
-                            File.Copy(backup, gameFile, overwrite: true);
-                            File.Delete(backup);
-                        }
+                        // The owner's own copy is the whole file again; without one, the game's.
+                        File.Copy(original, gameFile, overwrite: true);
+                        // A disabled mod that replaces the file still needs the backup: it is
+                        // what its removal puts back.
+                        if (owner == null && !OwnedByAnother(resolvedGame, mods, relative)) File.Delete(backup);
                         state.Remove(relative);
                         changed = true;
                         report.Restored.Add(relative);
@@ -524,7 +581,9 @@ internal static class DeltaResolver
                             report.Errors.Add($"{relative}: the game has no such file, the deltas of {string.Join(", ", stack.Select(c => $"'{c.Mod.Name}'"))} cannot be applied");
                             continue;
                         }
-                        if (state.ContainsKey(relative))
+                        // The file on disk is the base unless it is our own build of it (the game
+                        // put its file back, or an older version moved the backup there).
+                        if (previous != null && Hash(gameFile) == previous.Output)
                         {
                             report.Errors.Add($"{relative}: the original backup is missing; refusing to use the patched game file as its own base");
                             continue;
