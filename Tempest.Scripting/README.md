@@ -414,7 +414,13 @@ the first Present initialises the matching ImGui backend. Frames are *not*
 built on the render thread: each Present asks for one, the game thread
 builds it at its next `ProcessEvent` (`ui.on_draw` handlers run there, so
 game objects are safe to read and call), and the render thread draws a copy
-of the finished draw lists. A handler that raises is logged once per
+of the finished draw lists. With no `ui.on_draw` handler registered and the
+mouse not captured, no frame is built at all (two empty ones settle ImGui
+first) and ImGui gets no window messages: a mod that only draws sometimes
+costs nothing in between if it registers its handler while it has
+something to show (`ui.off_draw` otherwise), as the performance window
+does. Meanwhile `ui.framerate()`, `ui.delta_time()`, `ui.io()` and
+`ui.want()` keep the values of the last frame built. A handler that raises is logged once per
 distinct message and ImGui's error recovery rebalances the window stack.
 Input: the WndProc hook feeds ImGui every message; key bindings
 (`tempest.on_key`) still fire while the UI holds the mouse, so a toggle key

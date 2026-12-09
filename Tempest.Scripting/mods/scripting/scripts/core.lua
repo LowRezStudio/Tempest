@@ -77,7 +77,7 @@ local function per_frame(r, ms)
 	return r.frames > 0 and ms / r.frames or 0
 end
 
--- The window's own draw handler (set where it is registered, at the end): what the window costs
+-- The window's own draw handler (registered by set_perf while the window is open): what the window costs
 -- is shown on its own line and left out of the totals, since closing it takes it away.
 local window_draw, window_label
 local function is_window(m, s)
@@ -115,12 +115,23 @@ local function lines(r)
 	return out
 end
 
+local draw_perf
+
+-- The draw handler only exists while the window is open: with no draw handler anywhere the runtime
+-- builds no UI frames at all.
 local function set_perf(open)
 	perf.open = open
 	tempest.profile(open)
 	perf.report, perf.next = nil, 0
 	held.captured = open
 	ui.capture(open)
+	if open and not window_draw then
+		window_draw = ui.on_draw(draw_perf)
+		window_label = "ui.on_draw #" .. window_draw
+	elseif not open and window_draw then
+		ui.off_draw(window_draw)
+		window_draw = nil
+	end
 end
 
 tempest.command("tempest_perf", function(pc, rest)
@@ -166,7 +177,7 @@ local function cell_ms(r, ms)
 	ui.text_colored(c[1], c[2], c[3], 1, "%.1f %%", pct)
 end
 
-local function draw_perf()
+function draw_perf()
 	-- A fresh report twice a second: building one every frame would cost more than most mods.
 	local now = os.clock()
 	if not perf.report or now >= perf.next then
@@ -306,10 +317,3 @@ local function draw_perf()
 		set_perf(false)
 	end
 end
-
-window_draw = ui.on_draw(function()
-	if perf.open then
-		draw_perf()
-	end
-end)
-window_label = "ui.on_draw #" .. window_draw

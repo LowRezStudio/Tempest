@@ -527,6 +527,27 @@ int tempest_overlay_build_frame(void (*draw)(void*), void* ud) {
     return 1;
 }
 
+// Nothing draws any more (`entering`), or something does again. While idle
+// no frame is built and no window message reaches ImGui, so the frame that
+// was parked must go (Present would keep drawing it), and what ImGui knew of
+// the keys and the mouse is stale when frames start again: a key released
+// meanwhile would stay down. Game thread.
+void tempest_overlay_idle(int entering) {
+    if (!g_ready || !ImGui::GetCurrentContext()) return;
+    ImGuiIO& io = ImGui::GetIO();
+    io.ClearEventsQueue();
+    if (entering) {
+        g_frame_lock.lock();
+        FrameCopy* old = g_frame;
+        g_frame = nullptr;
+        g_frame_lock.unlock();
+        free_frame(old);
+    } else {
+        io.ClearInputKeys();
+        io.ClearInputMouse();
+    }
+}
+
 // Headless tests: pretend every pending texture was uploaded.
 int tempest_overlay_headless_upload(void) {
     int n = 0;

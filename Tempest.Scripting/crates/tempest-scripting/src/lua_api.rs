@@ -48,6 +48,9 @@ pub(crate) fn to_i64(i: mlua::Integer) -> i64 {
 pub(crate) enum Handler {
     Sub(u64),
     Hook(u64),
+    /// The `original` function handed to the handler of `memory.hook` id
+    /// (made on its first call, dropped with the hook).
+    Original(u64),
 }
 
 /// Handler functions by id, as registry keys: a delivery fetches its
@@ -55,7 +58,7 @@ pub(crate) enum Handler {
 /// The lock is never held while Lua runs: address hooks fire on any thread,
 /// and one holding this lock while waiting for the Lua VM would deadlock
 /// against the game thread waiting here from inside Lua.
-static HANDLERS: Mutex<Option<HashMap<Handler, Arc<mlua::RegistryKey>>>> = Mutex::new(None);
+static HANDLERS: Mutex<Option<HashMap<Handler, Arc<mlua::RegistryKey>, unreal::FxBuild>>> = Mutex::new(None);
 
 fn set_handler(lua: &Lua, h: Handler, f: Function) -> mlua::Result<()> {
     let key = Arc::new(lua.create_registry_value(f)?);
@@ -70,6 +73,9 @@ fn handler(lua: &Lua, h: Handler) -> Option<Function> {
 }
 
 pub(crate) fn drop_handler(lua: &Lua, h: Handler) {
+    if let Handler::Hook(id) = h {
+        drop_handler(lua, Handler::Original(id));
+    }
     let key = HANDLERS.lock().unwrap().as_mut().and_then(|m| m.remove(&h));
     // A delivery may still hold a reference; the last one frees the slot.
     if let Some(key) = key.and_then(|k| Arc::try_unwrap(k).ok()) {
@@ -502,6 +508,15 @@ fn register_ui(lua: &Lua, t: &Table) -> mlua::Result<()> {
         crate::overlay::set_ini(&game.join("ChaosGame").join("Config").join("tempest-ui.ini").display().to_string());
     }
     t.set("_ui_ready", lua.create_function(|_, ()| Ok(crate::overlay::ready()))?)?;
+    // How many draw handlers there are: with none (and no capture) no frame is built.
+    t.set(
+        "_ui_handlers",
+        lua.create_function(|_, n: usize| {
+            crate::overlay::set_draw_handlers(n);
+            Ok(())
+        })?,
+    )?;
+    t.set("_ui_idle", lua.create_function(|_, ()| Ok(crate::overlay::idle()))?)?;
     // Fonts: _ui_add_font(path|"", size, merge, {first, last, ...}?) -> ImFont* address or nil
     t.set(
         "_ui_add_font",
@@ -907,10 +922,77 @@ fn parse_ret(v: Option<String>) -> mlua::Result<hooks::ArgKind> {
     }
 }
 
+/// One handler of an address hook while it runs: what its `original`
+/// continues, and what that returned.
+struct HookFrame {
+    hook: u64,
+    slot: usize,
+    handlers: Arc<[hooks::Hook]>,
+    level: usize,
+    regs: hooks::Regs,
+    forwarded: Option<hooks::Ret>,
+}
+
+thread_local! {
+    /// The address-hook handlers running on this thread, innermost last. A
+    /// hook fires on whatever thread calls the function, and its handler
+    /// calls `original` on that same thread.
+    static HOOK_FRAMES: std::cell::RefCell<Vec<HookFrame>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Pops the frame pushed at `self.0` (and anything a panic left above it).
+struct HookFrameGuard(usize);
+
+impl Drop for HookFrameGuard {
+    fn drop(&mut self) {
+        HOOK_FRAMES.with(|f| f.borrow_mut().truncate(self.0));
+    }
+}
+
 /// Entry from the detour thunk: run the chain from its newest handler.
 fn deliver_address_hook(call: hooks::Call) -> hooks::Ret {
-    let regs = call.regs;
-    run_hook_level(crate::lua(), Arc::new(call), 0, regs)
+    run_hook_level(crate::lua(), call.slot, &call.handlers, 0, call.regs)
+}
+
+/// The `original` function of hook `h`: one per hook, not one per call (a
+/// closure made for every intercepted call cost more than the rest of the
+/// delivery, and each was garbage with a finalizer). It continues the
+/// innermost running call of its hook on this thread.
+fn original_of(lua: &Lua, h: &hooks::Hook) -> Option<Function> {
+    if let Some(f) = handler(lua, Handler::Original(h.id)) {
+        return Some(f);
+    }
+    let (id, kinds, locs, ret) = (h.id, h.kinds.clone(), h.locs.clone(), h.ret);
+    let f = lua
+        .create_function(move |lua, over: mlua::Variadic<Value>| {
+            let frame = HOOK_FRAMES.with(|f| {
+                let f = f.borrow();
+                f.iter().rposition(|fr| fr.hook == id).map(|at| (at, f[at].slot, f[at].handlers.clone(), f[at].level, f[at].regs))
+            });
+            let Some((at, slot, handlers, level, mut merged)) = frame else {
+                return Err(mlua::Error::external("original() is only valid while the hook handler runs"));
+            };
+            for (i, v) in over.iter().enumerate().take(locs.len()) {
+                if v.is_nil() {
+                    continue;
+                }
+                let kind = kinds.get(i).copied().unwrap_or(hooks::ArgKind::Int);
+                place_arg(&mut merged, i, locs[i], kind, v).map_err(|e| mlua::Error::external(format!("original(): {e}")))?;
+            }
+            let r = run_hook_level(lua, slot, &handlers, level + 1, merged);
+            HOOK_FRAMES.with(|f| {
+                if let Some(fr) = f.borrow_mut().get_mut(at).filter(|fr| fr.hook == id) {
+                    fr.forwarded = Some(r);
+                }
+            });
+            Ok(match ret {
+                hooks::ArgKind::Int => int(r.int as i64),
+                k => Value::Number(k.decode(r.fbits)),
+            })
+        })
+        .ok()?;
+    set_handler(lua, Handler::Original(id), f.clone()).ok()?;
+    Some(f)
 }
 
 /// Run handler `level` of the chain with `regs`. The handler gets
@@ -920,39 +1002,15 @@ fn deliver_address_hook(call: hooks::Call) -> hooks::Ret {
 /// result is the call's result (in XMM0 for a float `ret`); `nil` means
 /// "whatever `original` returned", or a plain pass-through when it was
 /// never called.
-fn run_hook_level(lua: &Lua, call: Arc<hooks::Call>, level: usize, regs: hooks::Regs) -> hooks::Ret {
-    let Some(h) = call.handlers.get(level).cloned() else {
-        return hooks::call_original(call.slot, &regs);
+fn run_hook_level(lua: &Lua, slot: usize, handlers: &Arc<[hooks::Hook]>, level: usize, regs: hooks::Regs) -> hooks::Ret {
+    let Some(h) = handlers.get(level) else {
+        return hooks::call_original(slot, &regs);
     };
     let Some(cb) = handler(lua, Handler::Hook(h.id)) else {
-        return run_hook_level(lua, call, level + 1, regs); // unhooked since the snapshot
+        return run_hook_level(lua, slot, handlers, level + 1, regs); // unhooked since the snapshot
     };
-    let alive = Arc::new(AtomicBool::new(true));
-    let forwarded: Arc<Mutex<Option<hooks::Ret>>> = Arc::new(Mutex::new(None));
-    let original = {
-        let (call, alive, forwarded, kinds, locs) = (call.clone(), alive.clone(), forwarded.clone(), h.kinds.clone(), h.locs.clone());
-        lua.create_function(move |lua, over: mlua::Variadic<Value>| {
-            if !alive.load(Ordering::Acquire) {
-                return Err(mlua::Error::external("original() is only valid while the hook handler runs"));
-            }
-            let mut merged = regs;
-            for (i, v) in over.iter().enumerate().take(locs.len()) {
-                if v.is_nil() {
-                    continue;
-                }
-                let kind = kinds.get(i).copied().unwrap_or(hooks::ArgKind::Int);
-                place_arg(&mut merged, i, locs[i], kind, v).map_err(|e| mlua::Error::external(format!("original(): {e}")))?;
-            }
-            let r = run_hook_level(lua, call.clone(), level + 1, merged);
-            *forwarded.lock().unwrap() = Some(r);
-            Ok(match h.ret {
-                hooks::ArgKind::Int => int(r.int as i64),
-                k => Value::Number(k.decode(r.fbits)),
-            })
-        })
-    };
-    let Ok(original) = original else {
-        return run_hook_level(lua, call, level + 1, regs);
+    let Some(original) = original_of(lua, h) else {
+        return run_hook_level(lua, slot, handlers, level + 1, regs);
     };
     let mut lua_args: Vec<Value> = Vec::with_capacity(1 + h.kinds.len());
     lua_args.push(Value::Function(original));
@@ -963,10 +1021,17 @@ fn run_hook_level(lua: &Lua, call: Arc<hooks::Call>, level: usize, regs: hooks::
         });
     }
     let site = crate::profile::Site::Address(h.id);
-    let result = crate::loader::with_mod_at(&h.owner, site, || format!("memory.hook 0x{:x}", h.addr), || cb.call::<Value>(mlua::MultiValue::from_vec(lua_args)));
-    alive.store(false, Ordering::Release);
-    let forwarded = *forwarded.lock().unwrap();
-    let pass_through = |lua: &Lua| forwarded.unwrap_or_else(|| run_hook_level(lua, call.clone(), level + 1, regs));
+    let (result, forwarded) = {
+        let at = HOOK_FRAMES.with(|f| {
+            let mut f = f.borrow_mut();
+            f.push(HookFrame { hook: h.id, slot, handlers: handlers.clone(), level, regs, forwarded: None });
+            f.len() - 1
+        });
+        let _frame = HookFrameGuard(at);
+        let result = crate::loader::with_mod_at(&h.owner, site, || format!("memory.hook 0x{:x}", h.addr), || cb.call::<Value>(mlua::MultiValue::from_vec(lua_args)));
+        (result, HOOK_FRAMES.with(|f| f.borrow().get(at).and_then(|fr| fr.forwarded)))
+    };
+    let pass_through = |lua: &Lua| forwarded.unwrap_or_else(|| run_hook_level(lua, slot, handlers, level + 1, regs));
     let tag = || if h.owner.is_empty() { String::new() } else { format!("[{}] ", h.owner) };
     match result {
         Ok(Value::Nil) => pass_through(lua),

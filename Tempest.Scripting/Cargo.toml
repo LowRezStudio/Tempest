@@ -11,6 +11,8 @@ retour = { path = "crates/retour" }
 [profile.release]
 opt-level = 3
 lto = true
+# One unit: the per-call hook paths inline across the whole crate.
+codegen-units = 1
 strip = true
 # panic = "unwind" (default) on purpose: the ProcessEvent hook wraps script
 # dispatch in catch_unwind so a Rust panic is logged instead of killing the game.

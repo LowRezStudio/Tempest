@@ -14,7 +14,7 @@
 
 use std::ffi::{c_char, c_void, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use mlua::Function;
 
@@ -60,6 +60,7 @@ extern "C" {
     fn tempest_overlay_get_scale() -> f32;
     fn tempest_overlay_run_handler(cb: extern "C" fn(*mut c_void) -> i32, ud: *mut c_void) -> i32;
     fn tempest_overlay_build_frame(draw: extern "C" fn(*mut c_void), ud: *mut c_void) -> i32;
+    fn tempest_overlay_idle(entering: i32);
     fn tempest_overlay_init_headless(w: f32, h: f32) -> i32;
     fn tempest_overlay_headless_upload() -> i32;
     fn tempest_overlay_set_ini(path: *const c_char);
@@ -219,11 +220,53 @@ pub fn free_texture(id: i32) {
 // ---------------------------------------------------------------------------
 
 static FRAME_WANTED: AtomicBool = AtomicBool::new(false);
+/// `ui.on_draw` handlers registered (ui.lua keeps it current).
+static DRAW_HANDLERS: AtomicUsize = AtomicUsize::new(0);
+/// Nothing draws: no frame is built and ImGui gets no window messages.
+/// Without it every Present cost the game thread an ImGui frame (new frame,
+/// render, a copy for the render thread) that showed nothing.
+static IDLE: AtomicBool = AtomicBool::new(false);
+/// Frames built since the last draw handler went.
+static EMPTY_FRAMES: AtomicU32 = AtomicU32::new(0);
+/// Empty frames built before going idle: ImGui closes the windows that are
+/// no longer drawn and lets go of the mouse and the keyboard in them.
+const SETTLE_FRAMES: u32 = 2;
 
-/// Game thread, every event: build one frame if a Present asked for one.
+pub fn set_draw_handlers(n: usize) {
+    DRAW_HANDLERS.store(n, Ordering::Release);
+}
+
+/// No frames are being built because nothing draws.
+pub fn idle() -> bool {
+    IDLE.load(Ordering::Acquire)
+}
+
+/// What a Present does: ask the game thread for a frame (tests have no Present).
+#[doc(hidden)]
+pub fn request_frame() {
+    FRAME_WANTED.store(true, Ordering::Release);
+}
+
+/// Game thread, every event: build one frame if a Present asked for one and
+/// anything draws (a handler, or the UI holding the mouse with its cursor).
 pub fn maybe_build_frame() {
     if !FRAME_WANTED.load(Ordering::Acquire) || !FRAME_WANTED.swap(false, Ordering::AcqRel) {
         return;
+    }
+    if DRAW_HANDLERS.load(Ordering::Acquire) == 0 && !capturing() {
+        if IDLE.load(Ordering::Acquire) {
+            return;
+        }
+        if EMPTY_FRAMES.fetch_add(1, Ordering::AcqRel) >= SETTLE_FRAMES && ready() {
+            IDLE.store(true, Ordering::Release);
+            unsafe { tempest_overlay_idle(1) };
+            return;
+        }
+    } else {
+        EMPTY_FRAMES.store(0, Ordering::Release);
+        if IDLE.swap(false, Ordering::AcqRel) {
+            unsafe { tempest_overlay_idle(0) };
+        }
     }
     build_frame();
 }
@@ -287,6 +330,10 @@ pub fn run_handler(f: &Function, owner: &str, id: u64) -> Option<String> {
 /// Window procedure hook: feed ImGui; `true` when the UI swallows the message.
 #[cfg(windows)]
 pub fn wndproc(hwnd: usize, msg: u32, wparam: usize, lparam: isize) -> bool {
+    // Nobody builds frames to consume the events: ImGui would only queue them.
+    if idle() {
+        return false;
+    }
     catch_unwind(|| unsafe { tempest_overlay_wndproc(hwnd as *mut c_void, msg, wparam, lparam) != 0 }).unwrap_or(false)
 }
 

@@ -363,7 +363,8 @@ static HOOKS: Mutex<Vec<Hook>> = Mutex::new(Vec::new());
 /// out for the stub entry, which may run on any thread for every call of a
 /// hooked function. Reading takes a shared lock and copies one pointer.
 /// Rebuilt under the `HOOKS` lock (always taken first) on every change.
-static CHAINS: RwLock<Option<HashMap<usize, Arc<[Hook]>>>> = RwLock::new(None);
+static CHAINS: RwLock<Option<Chains>> = RwLock::new(None);
+type Chains = HashMap<usize, Arc<[Hook]>, crate::unreal::FxBuild>;
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 fn rebuild_chains(hooks: &[Hook]) {

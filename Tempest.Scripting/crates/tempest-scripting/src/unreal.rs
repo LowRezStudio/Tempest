@@ -354,7 +354,7 @@ fn update_globals(change: impl FnOnce(&mut Globals)) {
 /// FxHash: lookups of pointers and short names on paths a game reaches every
 /// frame, where SipHash's resistance to crafted keys buys nothing.
 #[derive(Default, Clone, Copy)]
-struct Fx(u64);
+pub(crate) struct Fx(u64);
 
 impl Fx {
     fn add(&mut self, word: u64) {
@@ -380,7 +380,7 @@ impl std::hash::Hasher for Fx {
     }
 }
 
-type FxBuild = std::hash::BuildHasherDefault<Fx>;
+pub(crate) type FxBuild = std::hash::BuildHasherDefault<Fx>;
 /// Class → what a name means there, keyed as scripts spell the name, so a hit allocates nothing.
 type ByName<V> = HashMap<usize, HashMap<Box<str>, V, FxBuild>, FxBuild>;
 
@@ -1796,6 +1796,8 @@ pub struct Param {
     pub name: Arc<str>,
     pub prop: Prop,
     pub flags: u64,
+    /// The `UProperty` object itself: what an `FOutParmRec` names.
+    pub field: usize,
 }
 
 impl Param {
@@ -1831,6 +1833,7 @@ pub fn function_params(func: usize) -> Arc<[Param]> {
                 name: object_name(f)?.into(),
                 prop: prop_at(f)?,
                 flags,
+                field: f,
             })
         })
         .collect();
@@ -2089,12 +2092,26 @@ const CLASS_RETRY: Duration = Duration::from_secs(2);
 
 // Lock-free prefilter for the per-call hook paths, which run for every
 // ProcessEvent and every script function: bit `fname index % FILTER_BITS` is
-// set for each subscribed name, so a clear bit means no subscription can
-// match without touching `SUBS`. Rebuilt under the `SUBS` lock on every change.
+// set for each name subscribed by name, so a clear bit means no such
+// subscription can match without touching `SUBS`. Rebuilt under the `SUBS`
+// lock on every change.
 // Large enough that a few hundred subscribed names (many mods) leave nearly
 // every other function a clear bit: 8 KiB.
 const FILTER_BITS: usize = 1 << 16;
 static SUB_FILTER: [AtomicU64; FILTER_BITS / 64] = [const { AtomicU64::new(0) }; FILTER_BITS / 64];
+// The same for subscriptions bound to one `UFunction` (`Pkg.Class.Func`), by
+// its pointer: `TgPawn.Tick` then costs the `Tick` of every other class
+// nothing, where a name bit would send them all to the slow path.
+const PTR_FILTER_BITS: usize = 1 << 12;
+static PTR_FILTER: [AtomicU64; PTR_FILTER_BITS / 64] = [const { AtomicU64::new(0) }; PTR_FILTER_BITS / 64];
+/// Changes (under the `SUBS` lock) whenever the subscriptions or what they
+/// are bound to do: a match taken before a call still holds after it when
+/// this has not moved.
+static SUBS_GEN: AtomicU64 = AtomicU64::new(0);
+
+fn ptr_bit(function: usize) -> usize {
+    ((function as u64 >> 4).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - PTR_FILTER_BITS.trailing_zeros())) as usize
+}
 /// Lowest `names_checked` of the subscriptions whose name is not resolved
 /// yet; functions named at or above it take the slow path. `usize::MAX` = none.
 static LAZY_FROM: AtomicUsize = AtomicUsize::new(usize::MAX);
@@ -2104,52 +2121,49 @@ static LAZY_FROM: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// function's name, not every mod's. Rebuilt with the filter, under the
 /// `SUBS` lock (always taken first).
 struct SubIndex {
-    by_name: HashMap<i32, Vec<usize>>,
+    by_name: HashMap<i32, Vec<usize>, FxBuild>,
     lazy: Vec<usize>,
 }
 static SUB_INDEX: Mutex<Option<SubIndex>> = Mutex::new(None);
 
 fn rebuild_filter(subs: &[(u64, Sub)]) {
     let mut bits = vec![0u64; FILTER_BITS / 64];
+    let mut ptr_bits = [0u64; PTR_FILTER_BITS / 64];
     let mut lazy_from = usize::MAX;
-    let mut index = SubIndex { by_name: HashMap::new(), lazy: Vec::new() };
+    let mut index = SubIndex { by_name: HashMap::default(), lazy: Vec::new() };
     for (pos, (_, s)) in subs.iter().enumerate() {
-        match s.fname_index.or_else(|| s.func_ptr.and_then(object_fname).map(|(i, _)| i)) {
-            Some(i) if i >= 0 => {
+        let name = s.fname_index.or_else(|| s.func_ptr.and_then(object_fname).map(|(i, _)| i)).filter(|&i| i >= 0);
+        match name {
+            Some(i) => index.by_name.entry(i).or_default().push(pos),
+            None => index.lazy.push(pos),
+        }
+        match (s.func_ptr, name) {
+            (Some(f), _) => {
+                let b = ptr_bit(f);
+                ptr_bits[b / 64] |= 1 << (b % 64);
+            }
+            (None, Some(i)) => {
                 let b = i as usize % FILTER_BITS;
                 bits[b / 64] |= 1 << (b % 64);
-                index.by_name.entry(i).or_default().push(pos);
             }
-            _ => {
-                lazy_from = lazy_from.min(s.names_checked);
-                index.lazy.push(pos);
-            }
+            (None, None) => lazy_from = lazy_from.min(s.names_checked),
         }
     }
     for (slot, b) in SUB_FILTER.iter().zip(bits) {
         slot.store(b, Ordering::Relaxed);
     }
+    for (slot, b) in PTR_FILTER.iter().zip(ptr_bits) {
+        slot.store(b, Ordering::Relaxed);
+    }
     LAZY_FROM.store(lazy_from, Ordering::Relaxed);
     *SUB_INDEX.lock().unwrap() = Some(index);
-}
-
-/// Positions in `SUBS` that may match a function named by fname `index`, in
-/// subscription order. Call with the `SUBS` lock held.
-fn sub_candidates(index: i32) -> Vec<usize> {
-    let guard = SUB_INDEX.lock().unwrap();
-    let Some(ix) = guard.as_ref() else { return Vec::new() };
-    let named = ix.by_name.get(&index).map(Vec::as_slice).unwrap_or(&[]);
-    if ix.lazy.is_empty() {
-        return named.to_vec();
-    }
-    let mut all: Vec<usize> = named.iter().chain(&ix.lazy).copied().collect();
-    all.sort_unstable();
-    all
+    SUBS_GEN.fetch_add(1, Ordering::Release);
 }
 
 /// Could any subscription match `function`? `false` is definite.
 fn might_have_sub(function: usize) -> bool {
-    object_fname(function).is_some_and(|(index, _)| filter_admits(index))
+    let b = ptr_bit(function);
+    PTR_FILTER[b / 64].load(Ordering::Relaxed) & (1 << (b % 64)) != 0 || object_fname(function).is_some_and(|(index, _)| filter_admits(index))
 }
 
 fn filter_admits(index: i32) -> bool {
@@ -2352,28 +2366,6 @@ fn rescan_native_names() {
     }
 }
 
-/// Any subscription (either phase) for this function? Cheap gate for hooks.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn any_sub_for(function: usize) -> bool {
-    if !might_have_sub(function) {
-        return false;
-    }
-    let subs = SUBS.lock().unwrap();
-    let Some((index, _)) = object_fname(function) else { return false };
-    let mut fired_name: Option<Option<String>> = None;
-    sub_candidates(index).into_iter().filter_map(|pos| subs.get(pos)).any(|(_, s)| match (s.func_ptr, s.fname_index) {
-        (Some(f), _) => f == function,
-        (None, Some(i)) => i == index,
-        (None, None) => {
-            index as usize >= s.names_checked
-                && fired_name
-                    .get_or_insert_with(|| object_name(function))
-                    .as_deref()
-                    .is_some_and(|n| n.eq_ignore_ascii_case(&s.func_name))
-        }
-    })
-}
-
 pub fn unsubscribe(id: u64) {
     let mut subs = SUBS.lock().unwrap();
     subs.retain(|(i, _)| *i != id);
@@ -2484,80 +2476,110 @@ pub fn set_dispatcher(f: fn(Event) -> bool) {
     let _ = DISPATCHER.set(f);
 }
 
+/// The subscriptions one call is due to, both phases, in subscription order:
+/// matched once at the hook entry and used on either side of the original.
+#[derive(Default)]
+pub struct Matched {
+    due: Vec<(u64, Arc<str>, Phase)>,
+    /// `SUBS_GEN` when it was taken.
+    gen: u64,
+}
+
+impl Matched {
+    pub fn is_empty(&self) -> bool {
+        self.due.is_empty()
+    }
+}
+
 /// `inner`: this frame is a `Super.Func()` call inside an outer frame of the
 /// same name on the same object; name-matched subscriptions fire once per
 /// logical call (at the outermost frame), exact-function ones wherever that
 /// function body runs.
-fn matching_subs(object: usize, function: usize, phase: Phase, inner: bool) -> Vec<(u64, Arc<str>)> {
+fn matching_subs(object: usize, function: usize, inner: bool) -> Matched {
     if !might_have_sub(function) {
-        return Vec::new();
+        return Matched::default();
     }
-    let Some((index, _)) = object_fname(function) else { return Vec::new() };
+    let Some((index, _)) = object_fname(function) else { return Matched::default() };
     let mut subs = SUBS.lock().unwrap();
-    let mut fired_name: Option<Option<String>> = None;
     let mut due = Vec::new();
-    let mut resolved = false;
-    for pos in sub_candidates(index) {
-        let Some((id, s)) = subs.get_mut(pos) else { continue };
-        if s.phase != phase {
-            continue;
-        }
-        if let Some(f) = s.func_ptr {
-            if f == function {
-                due.push((*id, s.owner.clone()));
-            }
-            continue;
-        }
-        let same_name = match s.fname_index {
-            Some(i) => i == index,
-            None if (index as usize) < s.names_checked => false,
-            None => {
-                let name = fired_name.get_or_insert_with(|| object_name(function));
-                let hit = name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&s.func_name));
-                if hit {
-                    s.fname_index = Some(index);
-                    resolved = true;
-                }
-                hit
-            }
+    let mut changed = false;
+    {
+        let guard = SUB_INDEX.lock().unwrap();
+        let Some(ix) = guard.as_ref() else { return Matched::default() };
+        // Only the subscriptions of this name, and those whose name is not known yet.
+        let named = ix.by_name.get(&index).map(Vec::as_slice).unwrap_or(&[]);
+        let merged: Vec<usize>;
+        let candidates: &[usize] = if ix.lazy.is_empty() {
+            named
+        } else if named.is_empty() {
+            &ix.lazy
+        } else {
+            let mut all: Vec<usize> = named.iter().chain(&ix.lazy).copied().collect();
+            all.sort_unstable();
+            merged = all;
+            &merged
         };
-        if !same_name {
-            continue;
-        }
-        let hit = match s.class_path.as_deref() {
-            None => !inner,
-            Some(cp) => {
-                // The class may have loaded since subscribe: bind exactly
-                // once it has. A miss can cost an object-table walk, so it is
-                // not retried on every call.
-                if s.bind_tried.is_none_or(|t| t.elapsed() >= CLASS_RETRY) {
-                    s.bind_tried = Some(Instant::now());
-                    s.func_ptr = find_class(cp).and_then(|c| find_function(c, &s.func_name));
+        let mut fired_name: Option<Option<String>> = None;
+        for &pos in candidates {
+            let Some((id, s)) = subs.get_mut(pos) else { continue };
+            if let Some(f) = s.func_ptr {
+                if f == function {
+                    due.push((*id, s.owner.clone(), s.phase));
                 }
-                match s.func_ptr {
-                    Some(f) => f == function,
-                    None => !inner && is_a_path(object, cp),
-                }
+                continue;
             }
-        };
-        if hit {
-            due.push((*id, s.owner.clone()));
+            let same_name = match s.fname_index {
+                Some(i) => i == index,
+                None if (index as usize) < s.names_checked => false,
+                None => {
+                    let name = fired_name.get_or_insert_with(|| object_name(function));
+                    let hit = name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&s.func_name));
+                    if hit {
+                        s.fname_index = Some(index);
+                        changed = true;
+                    }
+                    hit
+                }
+            };
+            if !same_name {
+                continue;
+            }
+            let hit = match s.class_path.as_deref() {
+                None => !inner,
+                Some(cp) => {
+                    // The class may have loaded since subscribe: bind exactly
+                    // once it has. A miss can cost an object-table walk, so it is
+                    // not retried on every call.
+                    if s.bind_tried.is_none_or(|t| t.elapsed() >= CLASS_RETRY) {
+                        s.bind_tried = Some(Instant::now());
+                        s.func_ptr = find_class(cp).and_then(|c| find_function(c, &s.func_name));
+                        changed |= s.func_ptr.is_some();
+                    }
+                    match s.func_ptr {
+                        Some(f) => f == function,
+                        None => !inner && is_a_path(object, cp),
+                    }
+                }
+            };
+            if hit {
+                due.push((*id, s.owner.clone(), s.phase));
+            }
         }
     }
-    if resolved {
+    if changed {
         rebuild_filter(&subs);
     }
-    due
+    Matched { due, gen: SUBS_GEN.load(Ordering::Acquire) }
 }
 
 /// Hook entry, before the original. Returns `false` to skip it.
-pub fn on_process_event_before(object: usize, function: usize, parms: usize, inner: bool) -> bool {
+pub fn on_process_event_before(object: usize, function: usize, parms: usize, matched: &Matched) -> bool {
     let Some(dispatch) = DISPATCHER.get() else { return true };
     let mut proceed = true;
-    for (sub_id, owner) in matching_subs(object, function, Phase::Before, inner) {
+    for (sub_id, owner, _) in matched.due.iter().filter(|(_, _, phase)| *phase == Phase::Before) {
         if !dispatch(Event {
-            sub_id,
-            owner,
+            sub_id: *sub_id,
+            owner: owner.clone(),
             phase: Phase::Before,
             object,
             function,
@@ -2569,10 +2591,13 @@ pub fn on_process_event_before(object: usize, function: usize, parms: usize, inn
     proceed
 }
 
-/// Hook entry, after the original returned.
-pub fn on_process_event_after(object: usize, function: usize, parms: usize, inner: bool) {
+/// Hook entry, after the original returned. `matched` is what the entry
+/// took; it is taken again when a handler or the original itself changed the
+/// subscriptions in between.
+pub fn on_process_event_after(object: usize, function: usize, parms: usize, inner: bool, matched: Matched) {
     let Some(dispatch) = DISPATCHER.get() else { return };
-    for (sub_id, owner) in matching_subs(object, function, Phase::After, inner) {
+    let matched = if matched.gen == SUBS_GEN.load(Ordering::Acquire) { matched } else { matching_subs(object, function, inner) };
+    for (sub_id, owner, _) in matched.due.into_iter().filter(|(_, _, phase)| *phase == Phase::After) {
         dispatch(Event {
             sub_id,
             owner,
@@ -2992,23 +3017,26 @@ mod hook {
         let (o, f, p) = (this as usize, func as usize, parms as usize);
         // Script functions dispatch from the ProcessInternal detour and
         // hooked natives from their thunk; dispatching here too would double up.
-        let deliver = runtime(EventHook, || {
+        let matched = runtime(EventHook, || {
             let _ = catch_unwind(super::drain_queue);
-            super::might_have_sub(f) && !super::function_is_script(f) && !super::native::is_hooked(f)
+            if !super::might_have_sub(f) || super::function_is_script(f) || super::native::is_hooked(f) {
+                return None;
+            }
+            catch_unwind(|| super::matching_subs(o, f, false)).ok().filter(|m| !m.is_empty())
         });
-        if !deliver {
+        let Some(matched) = matched else {
             original(this, func, parms, result);
             return;
-        }
+        };
         // A script error is already a Lua error; a Rust panic must not take
         // the game thread down with it (and never cancels the call).
-        let proceed = runtime_more(EventHook, || catch_unwind(AssertUnwindSafe(|| super::on_process_event_before(o, f, p, false))).unwrap_or(true));
+        let proceed = runtime_more(EventHook, || catch_unwind(AssertUnwindSafe(|| super::on_process_event_before(o, f, p, &matched))).unwrap_or(true));
         if !proceed {
             return;
         }
         original(this, func, parms, result);
         runtime_more(EventHook, || {
-            let _ = catch_unwind(AssertUnwindSafe(|| super::on_process_event_after(o, f, p, false)));
+            let _ = catch_unwind(AssertUnwindSafe(|| super::on_process_event_after(o, f, p, false, matched)));
         });
     }
 
@@ -3082,21 +3110,13 @@ mod script_hook {
         use crate::profile::{runtime, runtime_more, Runtime::ScriptHook};
         let Some(h) = trampoline() else { return };
         let (o, s, r) = (this as usize, stack as usize, result as usize);
-        let (func, locals) = runtime(ScriptHook, || {
+        let found = runtime(ScriptHook, || {
             super::construct::capture_frame_header(s);
             let func = unsafe { memory::read::<usize>(s + FRAME_NODE) }.unwrap_or(0);
             let locals = unsafe { memory::read::<usize>(s + FRAME_LOCALS) }.unwrap_or(0);
-            if func == 0 || locals == 0 || !super::any_sub_for(func) {
-                (0, 0)
-            } else {
-                (func, locals)
+            if func == 0 || locals == 0 || !super::might_have_sub(func) {
+                return None;
             }
-        });
-        if func == 0 {
-            h(this, stack, result);
-            return;
-        }
-        let (proceed, inner) = runtime_more(ScriptHook, || {
             // `Super.Func()` runs as a nested frame whose caller is a same-named
             // function on the same object.
             let inner = unsafe { memory::read::<usize>(s + FRAME_PREVIOUS) }
@@ -3108,28 +3128,36 @@ mod script_hook {
                         .map(|(i, _)| i);
                     prev_object == Some(o) && prev_name == super::object_fname(func).map(|(i, _)| i)
                 });
+            let matched = super::matching_subs(o, func, inner);
+            (!matched.is_empty()).then_some((func, locals, inner, matched))
+        });
+        let Some((func, locals, inner, matched)) = found else {
+            h(this, stack, result);
+            return;
+        };
+        let proceed = runtime_more(ScriptHook, || {
             // `out` arguments live behind the frame's OutParms chain, not in
             // Locals: show handlers their incoming values, and copy a cancelling
             // handler's assignments back to the caller's variables.
             let params = super::function_params(func);
-            super::native::for_each_out_parm(s, func, &params, |p, addr| super::native::assign_logged(addr, locals + p.prop.offset, &p.prop));
-            let proceed = catch_unwind(AssertUnwindSafe(|| super::on_process_event_before(o, func, locals, inner)))
+            super::native::for_each_out_parm(s, &params, |p, addr| super::native::assign_logged(addr, locals + p.prop.offset, &p.prop));
+            let proceed = catch_unwind(AssertUnwindSafe(|| super::on_process_event_before(o, func, locals, &matched)))
                 .unwrap_or(true);
             if !proceed {
-                super::native::for_each_out_parm(s, func, &params, |p, addr| super::native::assign_logged(locals + p.prop.offset, addr, &p.prop));
+                super::native::for_each_out_parm(s, &params, |p, addr| super::native::assign_logged(locals + p.prop.offset, addr, &p.prop));
                 // The caller still expects its return slot filled.
                 super::copy_return(func, locals, true, r);
             } else if super::native::is_lua_native(func) {
                 super::native::warn_unimplemented(func);
             }
-            (proceed, inner)
+            proceed
         });
         if !proceed {
             return;
         }
         h(this, stack, result);
         runtime_more(ScriptHook, || {
-            let _ = catch_unwind(AssertUnwindSafe(|| super::on_process_event_after(o, func, locals, inner)));
+            let _ = catch_unwind(AssertUnwindSafe(|| super::on_process_event_after(o, func, locals, inner, matched)));
         });
     }
 
@@ -3187,7 +3215,7 @@ mod native {
     /// Hooked and Lua-bound functions → their slot. Every game call made from
     /// Lua and every hooked script call asks; with every `dllimport` bound
     /// the table holds hundreds of slots, too many to scan each time.
-    static BY_FUNC: Mutex<Option<std::collections::HashMap<usize, &'static Slot>>> = Mutex::new(None);
+    static BY_FUNC: Mutex<Option<std::collections::HashMap<usize, &'static Slot, super::FxBuild>>> = Mutex::new(None);
 
     fn slot_of(func: usize) -> Option<&'static Slot> {
         if func == 0 {
@@ -3276,11 +3304,12 @@ mod native {
             return;
         }
         let original: NativeFn = unsafe { std::mem::transmute(raw) };
-        if func == 0 || s == 0 || !super::any_sub_for(func) {
+        let matched = if func == 0 || s == 0 { super::Matched::default() } else { super::matching_subs(o, func, false) };
+        if matched.is_empty() {
             original(this, stack, result);
             return;
         }
-        if catch_unwind(AssertUnwindSafe(|| dispatch(func, original, o, s, r))).is_err() {
+        if catch_unwind(AssertUnwindSafe(|| dispatch(func, original, o, s, r, matched))).is_err() {
             crate::log::line("hook", "native thunk panicked; call skipped");
         }
     }
@@ -3334,11 +3363,11 @@ mod native {
         (frame, omitted, out_addrs)
     }
 
-    fn dispatch(func: usize, original: NativeFn, this: usize, stack: usize, result: usize) {
+    fn dispatch(func: usize, original: NativeFn, this: usize, stack: usize, result: usize, matched: super::Matched) {
         let params = function_params(func);
         let (mut frame, omitted, out_addrs) = evaluate_args(func, this, stack, &params);
         let buf = frame.as_mut_ptr() as usize;
-        run(func, original, this, stack, buf, result, &params, &omitted, &out_addrs);
+        run(func, original, this, stack, buf, result, &params, &omitted, &out_addrs, matched);
         release_frame(buf, &params);
     }
 
@@ -3379,9 +3408,9 @@ mod native {
                 return;
             }
             // Incoming values of `out` params are only behind OutParms: show them.
-            for_each_out_parm(stack, func, &params, |p, addr| assign_logged(addr, locals + p.prop.offset, &p.prop));
+            for_each_out_parm(stack, &params, |p, addr| assign_logged(addr, locals + p.prop.offset, &p.prop));
             run_lua_native(func, this, locals, result, &params);
-            for_each_out_parm(stack, func, &params, |p, addr| assign_logged(locals + p.prop.offset, addr, &p.prop));
+            for_each_out_parm(stack, &params, |p, addr| assign_logged(locals + p.prop.offset, addr, &p.prop));
             return;
         }
         let (mut frame, _omitted, out_addrs) = evaluate_args(func, this, stack, &params);
@@ -3428,7 +3457,7 @@ mod native {
     /// record's `NextOutParm`: its own lookups stop at the property they
     /// want. So this walks at most as many records as the function has
     /// `out` params and never trusts a pointer before checking it.
-    pub fn for_each_out_parm(stack: usize, func: usize, params: &[super::Param], mut f: impl FnMut(&super::Param, usize)) {
+    pub fn for_each_out_parm(stack: usize, params: &[super::Param], mut f: impl FnMut(&super::Param, usize)) {
         let n_out = params.iter().filter(|p| p.is_out() && !p.is_return()).count();
         if stack == 0 || n_out == 0 {
             return;
@@ -3441,7 +3470,7 @@ mod native {
             let prop = unsafe { memory::read::<usize>(rec + OUTPARM_PROPERTY) }.unwrap_or(0);
             let addr = unsafe { memory::read::<usize>(rec + OUTPARM_ADDR) }.unwrap_or(0);
             if valid(prop, PTR) && addr != 0 {
-                if let Some(p) = params.iter().find(|p| p.is_out() && !p.is_return() && super::find_property_object_in(func, &p.name) == Some(prop)) {
+                if let Some(p) = params.iter().find(|p| p.is_out() && !p.is_return() && p.field == prop) {
                     if is_copyable(p) && memory::probe(addr, p.prop.elem_size.max(1)) {
                         f(p, addr);
                     }
@@ -3455,7 +3484,8 @@ mod native {
     /// implementation (its `ReturnValue` goes to `result`); when none cancels
     /// the function is unimplemented and returns zero, logged once.
     fn run_lua_native(func: usize, this: usize, buf: usize, result: usize, params: &[super::Param]) {
-        if super::on_process_event_before(this, func, buf, false) {
+        let matched = super::matching_subs(this, func, false);
+        if super::on_process_event_before(this, func, buf, &matched) {
             warn_unimplemented(func);
         }
         if let Some(p) = params.iter().find(|p| p.is_return()) {
@@ -3463,7 +3493,7 @@ mod native {
                 super::copy_return(func, buf, true, result);
             }
         }
-        super::on_process_event_after(this, func, buf, false);
+        super::on_process_event_after(this, func, buf, false, matched);
     }
 
     /// Bind a `dllimport` (or otherwise unimplemented native) function to a
@@ -3517,8 +3547,8 @@ mod native {
     /// Handlers + the native itself, against an already-filled frame `buf`.
     /// `omitted[i]`: the caller did not pass param `i` (defaults apply).
     #[allow(clippy::too_many_arguments)]
-    fn run(func: usize, original: NativeFn, this: usize, stack: usize, buf: usize, result: usize, params: &[super::Param], omitted: &[bool], out_addrs: &[usize]) {
-        if !super::on_process_event_before(this, func, buf, false) {
+    fn run(func: usize, original: NativeFn, this: usize, stack: usize, buf: usize, result: usize, params: &[super::Param], omitted: &[bool], out_addrs: &[usize], matched: super::Matched) {
+        if !super::on_process_event_before(this, func, buf, &matched) {
             super::copy_return(func, buf, true, result);
             return;
         }
@@ -3543,9 +3573,8 @@ mod native {
         let mut head = 0usize;
         for (n, (_, p)) in out_params.iter().enumerate().rev() {
             let rec = recs_ptr + n * OUTPARM_SIZE;
-            let field = super::find_property_object_in(func, &p.name).unwrap_or(0);
             unsafe {
-                memory::write(rec + OUTPARM_PROPERTY, field);
+                memory::write(rec + OUTPARM_PROPERTY, p.field);
                 memory::write(rec + OUTPARM_ADDR, buf + p.prop.offset);
                 memory::write(rec + OUTPARM_NEXT, head);
             }
@@ -3605,7 +3634,7 @@ mod native {
                 assign_logged(result, buf + p.prop.offset, &p.prop);
             }
         }
-        super::on_process_event_after(this, func, buf, false);
+        super::on_process_event_after(this, func, buf, false, matched);
     }
 
     /// Lua-initiated call of a hooked native: `ProcessEvent` would run the
@@ -3632,7 +3661,7 @@ mod native {
             }
         }
         let out_addrs = vec![0usize; params.len()];
-        run(func, original, this, 0, buf, result, &params, &omitted, &out_addrs);
+        run(func, original, this, 0, buf, result, &params, &omitted, &out_addrs, super::matching_subs(this, func, false));
         true
     }
 
@@ -3941,5 +3970,16 @@ mod tests {
 
         rebuild_filter(&[]);
         assert!(!filter_admits(5) && !filter_admits(200_000));
+
+        // Bound to one function: admitted by its pointer, and its name stays
+        // clear for the same-named functions of other classes.
+        let (id, mut exact) = sub(Some(5), 0);
+        exact.func_ptr = Some(0x7ff6_1234_5600);
+        let before = SUBS_GEN.load(Ordering::Acquire);
+        rebuild_filter(&[(id, exact)]);
+        assert!(SUBS_GEN.load(Ordering::Acquire) != before);
+        assert!(might_have_sub(0x7ff6_1234_5600) && !might_have_sub(0x7ff6_1234_5700) && !filter_admits(5));
+        rebuild_filter(&[]);
+        assert!(!might_have_sub(0x7ff6_1234_5600));
     }
 }

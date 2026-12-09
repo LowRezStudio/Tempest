@@ -118,6 +118,15 @@ end
 local handlers, next_id = {}, 0
 -- Handler ids in run order, rebuilt only when the set changes.
 local order
+-- The runtime builds no frames while there is nothing to draw: tell it how
+-- many handlers there are whenever that changes (none, after a reload).
+local function handlers_changed()
+	order = nil
+	local n = 0
+	for _ in pairs(handlers) do n = n + 1 end
+	tempest._ui_handlers(n)
+end
+handlers_changed()
 
 -- ui.on_draw(fn) -> id: fn() runs every frame between NewFrame and Render.
 -- Errors are logged once per distinct message; ImGui recovers the window
@@ -126,13 +135,13 @@ function ui.on_draw(fn)
 	assert(type(fn) == "function", "ui.on_draw(fn)")
 	next_id = next_id + 1
 	handlers[next_id] = { fn = fn, mod = tempest.mod() }
-	order = nil
+	handlers_changed()
 	return next_id
 end
 
 function ui.off_draw(id)
 	handlers[id] = nil
-	order = nil
+	handlers_changed()
 end
 
 function ui._frame()
@@ -164,7 +173,7 @@ function ui._forget(mod)
 	for id, h in pairs(handlers) do
 		if h.mod == mod then handlers[id] = nil end
 	end
-	order = nil
+	handlers_changed()
 end
 
 -- ---------------------------------------------------------------------------
