@@ -182,6 +182,12 @@ internal static class DeltaResolver
         using (var json = new Utf8JsonWriter(stream))
         {
             json.WriteStartObject();
+            // How hard upk may push the machine: files rebuilt side by side, and decoded shared
+            // objects waiting for their turn. A big map needs a few GB per file rebuilt.
+            var ram = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+            const long GiB = 1L << 30;
+            json.WriteNumber("parallel", ram >= 24 * GiB ? 2 : 1);
+            json.WriteNumber("sharedBudget", ram >= 24 * GiB ? 4 * GiB : ram >= 12 * GiB ? 2 * GiB : 1 * GiB);
             json.WriteStartArray("jobs");
             foreach (var job in jobs)
             {

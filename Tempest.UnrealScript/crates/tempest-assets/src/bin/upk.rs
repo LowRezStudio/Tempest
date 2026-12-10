@@ -1755,8 +1755,9 @@ fn apply_deltas(db: &'static ClassDb, script_dir: &Path, target: &str, replaces:
 /// `job`, `stage`), `warning` / `drift` (`job`, `text`), then `done` or
 /// `error` per job; a failed job does not stop the others.
 fn cmd_delta_batch(plan_path: &str) -> Res {
-    use std::collections::{HashMap, HashSet};
-    use tempest_assets::delta::{Applied, Delta};
+    use std::collections::{BTreeMap, HashMap, HashSet};
+    use std::sync::{Condvar, Mutex};
+    use tempest_assets::delta::{Applied, Delta, SharedPrefetch};
     use tempest_assets::mcts::delta as mdelta;
     use tempest_assets::mcts::{parse_obscured, write_obscured, Tokens};
     // Shares of the plan: a job weighs its base file's size, a class database
@@ -1776,94 +1777,179 @@ fn cmd_delta_batch(plan_path: &str) -> Res {
     let db_dirs: HashSet<String> = jobs.iter().filter(|j| !is_dat(&field(j, "base")) && !is_pck(&field(j, "base"))).map(|j| field(j, "dir")).collect();
     let total = sizes.iter().sum::<f64>() + DB_WEIGHT * db_dirs.len() as f64;
     let emit = |v: serde_json::Value| println!("{v}");
-    let progress = |done: f64, job: usize, stage: &str| emit(serde_json::json!({"event": "progress", "fraction": (done / total).min(1.0), "job": job, "stage": stage}));
-    let mut dbs: HashMap<String, &'static ClassDb> = HashMap::new();
-    let mut done = 0.0;
-    for (i, job) in jobs.iter().enumerate() {
+    let delta_paths = |job: &serde_json::Value| -> Vec<String> { job["deltas"].as_array().map(|a| a.iter().filter_map(|d| d.as_str().map(String::from)).collect()).unwrap_or_default() };
+
+    // The plan from the deltas' headers: the shared object files each job
+    // reads, and the jobs that may add classes (they run alone: the jobs
+    // after them decode against the classes as written).
+    let headers: Vec<Vec<(String, Delta)>> = jobs.iter().map(|j| delta_paths(j).into_iter().filter_map(|p| Some((p.clone(), Delta::read_header(&p).ok()?))).collect()).collect();
+    let files: Vec<Vec<(String, PathBuf)>> = headers.iter().map(|hs| hs.iter().flat_map(|(p, d)| d.shared_files(p)).collect()).collect();
+    let alone: Vec<bool> = jobs.iter().zip(&headers).map(|(j, hs)| !is_dat(&field(j, "base")) && !is_pck(&field(j, "base")) && hs.iter().any(|(_, d)| !d.added_classes().is_empty())).collect();
+    drop(headers);
+
+    // Jobs run side by side (`parallel` in the plan, else 1): one applies its
+    // deltas while another compresses and writes. Shared object files are
+    // decoded on every core ahead of the ops applying them, once for the whole
+    // batch, at most `sharedBudget` bytes of them (else 1 GiB) waiting.
+    let parallel = plan["parallel"].as_u64().map(|n| n as usize).unwrap_or(1).clamp(1, 8);
+    let budget = plan["sharedBudget"].as_u64().map(|n| n as usize).unwrap_or(1 << 30);
+    let prefetch = std::sync::Arc::new(SharedPrefetch::new(&files, parallel, budget));
+
+    struct Sched {
+        next: usize,
+        running: HashSet<usize>,
+        alone_running: bool,
+        finished: Vec<bool>,
+        done: f64,
+        stages: BTreeMap<usize, f64>,
+    }
+    let sched = Mutex::new(Sched { next: 0, running: HashSet::new(), alone_running: false, finished: vec![false; jobs.len()], done: 0.0, stages: BTreeMap::new() });
+    let changed = Condvar::new();
+    let progress = |job: usize, share: f64, stage: &str| {
+        let mut s = sched.lock().unwrap();
+        s.stages.insert(job, share);
+        let fraction = (s.done + s.stages.values().sum::<f64>()) / total;
+        emit(serde_json::json!({"event": "progress", "fraction": fraction.min(1.0), "job": job, "stage": stage}));
+    };
+    let dbs: Mutex<HashMap<String, &'static ClassDb>> = Mutex::new(HashMap::new());
+
+    let run = |i: usize| -> Res2<Applied> {
+        let job = &jobs[i];
         let (base, out, dir, game) = (field(job, "base"), field(job, "out"), field(job, "dir"), field(job, "game"));
-        let paths: Vec<String> = job["deltas"].as_array().map(|a| a.iter().filter_map(|d| d.as_str().map(String::from)).collect()).unwrap_or_default();
-        let result: Res2<Applied> = (|| {
-            let deltas: Vec<Delta> = paths.iter().map(Delta::read).collect::<Result<_, _>>()?;
-            if is_dat(&base) {
-                progress(done, i, "open");
-                let tokens = Tokens::for_dir(Path::new(&dir));
-                let mut m = parse_obscured(&std::fs::read(&base)?, &tokens)?;
-                progress(done + stage_at("apply") * sizes[i], i, "apply");
-                let mut total = Applied::default();
-                for d in &deltas {
-                    let r = mdelta::apply(&tokens, &mut m, d)?;
-                    total.added += r.added;
-                    total.replaced += r.replaced;
-                    total.deleted += r.deleted;
-                    total.drift.extend(r.drift);
-                    total.warnings.extend(r.warnings);
-                }
-                progress(done + stage_at("save") * sizes[i], i, "save");
-                std::fs::write(&out, write_obscured(&m, &tokens))?;
-                return Ok(total);
+        let deltas: Vec<Delta> = delta_paths(job)
+            .iter()
+            .map(|p| {
+                let pf = prefetch.clone();
+                Delta::read_lazy(p, move |file, hash| pf.take(file, hash))
+            })
+            .collect::<Result<_, _>>()?;
+        let size = sizes[i];
+        if is_dat(&base) {
+            progress(i, 0.0, "open");
+            let tokens = Tokens::for_dir(Path::new(&dir));
+            let mut m = parse_obscured(&std::fs::read(&base)?, &tokens)?;
+            progress(i, stage_at("apply") * size, "apply");
+            let mut total = Applied::default();
+            for d in &deltas {
+                let r = mdelta::apply(&tokens, &mut m, d)?;
+                total.added += r.added;
+                total.replaced += r.replaced;
+                total.deleted += r.deleted;
+                total.drift.extend(r.drift);
+                total.warnings.extend(r.warnings);
             }
-            if is_pck(&base) {
-                use tempest_assets::wwise::{akpk::Package, delta as wdelta};
-                progress(done, i, "open");
-                let mut p = Package::parse(&std::fs::read(&base)?)?;
-                progress(done + stage_at("apply") * sizes[i], i, "apply");
-                let mut total = Applied::default();
-                for d in &deltas {
-                    let r = wdelta::apply(&mut p, d)?;
-                    total.added += r.added;
-                    total.replaced += r.replaced;
-                    total.deleted += r.deleted;
-                    total.drift.extend(r.drift);
-                    total.warnings.extend(r.warnings);
-                }
-                progress(done + stage_at("save") * sizes[i], i, "save");
-                std::fs::write(&out, p.to_bytes())?;
-                return Ok(total);
+            progress(i, stage_at("save") * size, "save");
+            std::fs::write(&out, write_obscured(&m, &tokens))?;
+            return Ok(total);
+        }
+        if is_pck(&base) {
+            use tempest_assets::wwise::{akpk::Package, delta as wdelta};
+            progress(i, 0.0, "open");
+            let mut p = Package::parse(&std::fs::read(&base)?)?;
+            progress(i, stage_at("apply") * size, "apply");
+            let mut total = Applied::default();
+            for d in &deltas {
+                let r = wdelta::apply(&mut p, d)?;
+                total.added += r.added;
+                total.replaced += r.replaced;
+                total.deleted += r.deleted;
+                total.drift.extend(r.drift);
+                total.warnings.extend(r.warnings);
             }
-            let db = match dbs.get(&dir) {
+            progress(i, stage_at("save") * size, "save");
+            std::fs::write(&out, p.to_bytes())?;
+            return Ok(total);
+        }
+        let db = {
+            let mut dbs = dbs.lock().unwrap();
+            match dbs.get(&dir) {
                 Some(&db) => db,
                 None => {
-                    progress(done, i, "classes");
+                    progress(i, 0.0, "classes");
                     let db: &'static ClassDb = Box::leak(Box::new(load_db(Path::new(&dir))?));
-                    done += DB_WEIGHT;
+                    sched.lock().unwrap().done += DB_WEIGHT;
                     dbs.insert(dir.clone(), db);
                     db
                 }
-            };
-            let adds_classes = deltas.iter().any(|d| d.added_classes().iter().any(|c| db.class(c).is_none()));
-            let start = done;
-            let applied = apply_deltas(db, Path::new(&dir), &base, (!game.is_empty()).then(|| Path::new(&game)), &deltas, &out, &mut |stage| progress(start + stage_at(stage) * sizes[i], i, stage))?;
-            if adds_classes {
-                // The next packages decode against the classes as written.
-                progress(start + sizes[i], i, "classes");
-                let game_abs = std::fs::canonicalize(&game).ok();
-                let mut files: Vec<PathBuf> = ClassDb::script_packages_in(&dir)?.into_iter().filter(|p| std::fs::canonicalize(p).ok() != game_abs).collect();
-                files.push(PathBuf::from(&out));
-                dbs.insert(dir.clone(), Box::leak(Box::new(ClassDb::load_files(&files)?)));
             }
-            Ok(applied)
-        })();
-        match result {
-            Ok(a) => {
-                for text in &a.warnings {
-                    emit(serde_json::json!({"event": "warning", "job": i, "text": text}));
-                }
-                for text in &a.drift {
-                    emit(serde_json::json!({"event": "drift", "job": i, "text": text}));
-                }
-                for text in &a.conflicts {
-                    emit(serde_json::json!({"event": "warning", "job": i, "text": format!("{text}: the later mod's version won")}));
-                }
-                for text in &a.merged {
-                    emit(serde_json::json!({"event": "merged", "job": i, "text": text}));
-                }
-                emit(serde_json::json!({"event": "done", "job": i, "added": a.added, "replaced": a.replaced, "deleted": a.deleted}));
-            }
-            Err(e) => emit(serde_json::json!({"event": "error", "job": i, "message": e.to_string()})),
+        };
+        let adds_classes = deltas.iter().any(|d| d.added_classes().iter().any(|c| db.class(c).is_none()));
+        let applied = apply_deltas(db, Path::new(&dir), &base, (!game.is_empty()).then(|| Path::new(&game)), &deltas, &out, &mut |stage| progress(i, stage_at(stage) * size, stage))?;
+        if adds_classes {
+            // The next packages decode against the classes as written.
+            progress(i, size, "classes");
+            let game_abs = std::fs::canonicalize(&game).ok();
+            let mut files: Vec<PathBuf> = ClassDb::script_packages_in(&dir)?.into_iter().filter(|p| std::fs::canonicalize(p).ok() != game_abs).collect();
+            files.push(PathBuf::from(&out));
+            dbs.lock().unwrap().insert(dir.clone(), Box::leak(Box::new(ClassDb::load_files(&files)?)));
         }
-        done += sizes[i];
-    }
-    progress(total, jobs.len(), "done");
+        Ok(applied)
+    };
+
+    let runner = || loop {
+        let i = {
+            let mut s = sched.lock().unwrap();
+            loop {
+                let i = s.next;
+                if i >= jobs.len() {
+                    return;
+                }
+                if !s.alone_running && (!alone[i] || s.running.is_empty()) {
+                    s.next += 1;
+                    s.running.insert(i);
+                    s.alone_running = alone[i];
+                    break i;
+                }
+                s = changed.wait(s).unwrap();
+            }
+        };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(i))).unwrap_or_else(|p| {
+            let what = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+            Err(format!("internal error: {what}").into())
+        });
+        {
+            // One job's events together.
+            let _out = std::io::stdout().lock();
+            match result {
+                Ok(a) => {
+                    for text in &a.warnings {
+                        emit(serde_json::json!({"event": "warning", "job": i, "text": text}));
+                    }
+                    for text in &a.drift {
+                        emit(serde_json::json!({"event": "drift", "job": i, "text": text}));
+                    }
+                    for text in &a.conflicts {
+                        emit(serde_json::json!({"event": "warning", "job": i, "text": format!("{text}: the later mod's version won")}));
+                    }
+                    for text in &a.merged {
+                        emit(serde_json::json!({"event": "merged", "job": i, "text": text}));
+                    }
+                    emit(serde_json::json!({"event": "done", "job": i, "added": a.added, "replaced": a.replaced, "deleted": a.deleted}));
+                }
+                Err(e) => emit(serde_json::json!({"event": "error", "job": i, "message": e.to_string()})),
+            }
+        }
+        let mut s = sched.lock().unwrap();
+        s.running.remove(&i);
+        s.finished[i] = true;
+        s.alone_running = false;
+        s.stages.remove(&i);
+        s.done += sizes[i];
+        prefetch.finished_before(s.finished.iter().position(|f| !f).unwrap_or(jobs.len()));
+        changed.notify_all();
+    };
+
+    std::thread::scope(|scope| {
+        for _ in 0..std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) {
+            scope.spawn(|| prefetch.work());
+        }
+        let runners: Vec<_> = (0..parallel.min(jobs.len()).max(1)).map(|_| scope.spawn(runner)).collect();
+        for r in runners {
+            let _ = r.join();
+        }
+        prefetch.stop();
+    });
+    progress(jobs.len(), 0.0, "done");
     Ok(())
 }
 

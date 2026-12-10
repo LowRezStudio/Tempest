@@ -125,7 +125,14 @@ fields. `basestore.rs` is the Studio's record of a file before its first in-plac
 <base.upk|digest.json> <edited> -o out [--target] [--shared <dir> | --share] [--share-min <bytes>]`,
 `apply <pkg> <d>... -o out [--strict]`, `info`, `digest`, `batch <plan.json>` (the launcher's
 resolver: jobs `{base, deltas, out, dir, game}` in one process, events as JSON lines on stdout:
-`progress` with the fraction of the plan, `warning`/`drift`, `done`/`error` per job), `verify <base>
+`progress` with the fraction of the plan, `warning`/`drift`, `done`/`error` per job; optional plan
+fields `parallel` (jobs side by side, default 1; a job whose delta adds classes runs alone) and
+`sharedBudget` (bytes of decoded shared objects waiting, default 1 GiB). Batch deltas are read with
+`Delta::read_lazy`: `SharedPrefetch` decodes every shared object once for the whole plan, on every
+core, in the order ops apply them, and each op takes its object and drops it after use. Jurassic
+Temple, 15 packages and 1.07 GB of xz objects (372 references, 278 unique): 107 s / 10.7 GB peak
+before, 15 s / 8 GB with `parallel` 2 and 4 GiB on a 10-core Mac, output images identical; it was
+single-threaded LZMA decode of every object for every package that used it), `verify <base>
 <edited>` (create + apply + canonical compare; the test, run on content, recompiled script packages,
 `assembly.dat` and `Lang_*.dat`). The class database must be the game's: `create` warns when an
 object's class is unknown (its references would be copied as indices), and the CLI picks the first

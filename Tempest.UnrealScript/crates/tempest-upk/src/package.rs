@@ -258,6 +258,13 @@ impl Package {
         Package::parse_image(bytes, true)
     }
 
+    /// [`Package::parse`] without copying the export payloads: `export_data`
+    /// stays empty, and a payload is `bytes[serial_offset..][..serial_size]`
+    /// when the package is not compressed (else see [`Package::parse`]).
+    pub fn parse_unloaded(bytes: &[u8]) -> Result<Package> {
+        Package::parse_image(bytes, false)
+    }
+
     /// Summary and header tables only: `export_data` stays empty and only the
     /// compressed chunks covering the header are expanded. For scanning a
     /// directory of packages without decompressing their content.
@@ -726,6 +733,25 @@ impl Package {
     /// Serialise the package. `compress` re-applies LZO (and the Hi-Rez XOR
     /// if `obscure` is set) the way the cooker does.
     pub fn to_bytes(&mut self, opts: &WriteOptions) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        self.write_to(&mut out, opts).expect("writing to memory does not fail");
+        out.into_inner()
+    }
+
+    pub fn save(&mut self, path: impl AsRef<Path>, opts: &WriteOptions) -> Result<()> {
+        let mut file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(path)?);
+        self.write_to(&mut file, opts)?;
+        std::io::Write::flush(&mut file)?;
+        Ok(())
+    }
+
+    /// Write the package to `out`: the bytes of [`Package::to_bytes`], made
+    /// without the file image in memory. Export payloads are written (or
+    /// compressed, chunk by chunk on every core) from where they are, and a
+    /// compressed package's chunks go out in order while the next ones are
+    /// compressed; its summary, which lists them, is written last over a
+    /// placeholder of the same size.
+    pub fn write_to<W: std::io::Write + std::io::Seek>(&mut self, out: &mut W, opts: &WriteOptions) -> Result<()> {
         self.summary.name_count = self.names.len() as i32;
         self.summary.import_count = self.imports.len() as i32;
         self.summary.export_count = self.exports.len() as i32;
@@ -734,7 +760,7 @@ impl Package {
         self.summary.file_version = self.summary.file_version.max(1);
         // The header is laid out without a chunk table: offsets of a compressed
         // package are in the coordinates of its uncompressed form (the cooker
-        // adds the chunk table afterwards, see `compress_image`).
+        // adds the chunk table afterwards, see `compress_ranges`).
         self.summary.compressed_chunks.clear();
         if !opts.compress {
             self.summary.compression_flags = 0;
@@ -746,23 +772,16 @@ impl Package {
         self.depends.truncate(self.exports.len());
 
         // Pass 1: lay out the header with placeholder offsets.
-        let (header, offsets) = self.write_header();
-        let mut body = Writer::new();
-        body.bytes(&header);
-        let header_len = body.tell();
+        let (header, _) = self.write_header();
+        let header_len = header.len();
 
-        // Export payloads.
-        let mut serial = Vec::with_capacity(self.exports.len());
-        for d in &self.export_data {
-            // `SavePackage` leaves `SerialOffset` 0 for exports without data
-            // (the cooker's placeholders).
-            serial.push((if d.is_empty() { 0 } else { body.tell() as i32 }, d.len() as i32));
-            body.bytes(d);
-        }
-        body.bytes(&self.trailing);
-        for (e, (off, size)) in self.exports.iter_mut().zip(serial) {
-            e.serial_offset = off;
-            e.serial_size = size;
+        // Export payloads follow the header in order. `SavePackage` leaves
+        // `SerialOffset` 0 for exports without data (the cooker's placeholders).
+        let mut at = header_len;
+        for (e, d) in self.exports.iter_mut().zip(&self.export_data) {
+            e.serial_offset = if d.is_empty() { 0 } else { at as i32 };
+            e.serial_size = d.len() as i32;
+            at += d.len();
         }
         self.summary.total_header_size = header_len as i32;
         if let Some(g) = self.summary.generations.last_mut() {
@@ -771,23 +790,62 @@ impl Package {
         }
 
         // Pass 2: real header (same size as pass 1).
-        let (header2, _) = self.write_header();
-        debug_assert_eq!(header2.len(), header_len);
-        let mut out = body.into_inner();
-        out[..header_len].copy_from_slice(&header2);
-        let _ = offsets;
+        let (header, _) = self.write_header();
+        debug_assert_eq!(header.len(), header_len);
 
-        if opts.compress {
-            let ranges: Vec<(i32, i32)> = self.exports.iter().map(|e| (e.serial_offset, e.serial_size)).collect();
-            compress_image(&out, &mut self.summary, opts.obscure, &ranges)
-        } else {
-            out
+        if !opts.compress {
+            out.write_all(&header)?;
+            for d in &self.export_data {
+                out.write_all(d)?;
+            }
+            out.write_all(&self.trailing)?;
+            return Ok(());
         }
-    }
 
-    pub fn save(&mut self, path: impl AsRef<Path>, opts: &WriteOptions) -> Result<()> {
-        let bytes = self.to_bytes(opts);
-        std::fs::write(path, bytes)?;
+        let start = self.summary.name_offset as usize;
+        let ranges = compress_ranges(start, header_len, &self.export_data);
+        let obscure = opts.obscure;
+        self.summary.compression_flags = compression::LZO | if obscure { compression::OBSCURED } else { 0 };
+        self.summary.package_flags |= pkg::STORE_COMPRESSED;
+        self.summary.compressed_chunks = vec![CompressedChunk::default(); ranges.len()];
+        let mut probe = Writer::new();
+        self.summary.write(&mut probe);
+        let summary_len = probe.tell();
+        let base = out.stream_position()?;
+        out.write_all(&probe.into_inner())?;
+
+        // A chunk's bytes: the header part and whole exports (one export alone is borrowed).
+        let data = &self.export_data;
+        let chunk_bytes = |r: &ChunkRange| -> std::borrow::Cow<'_, [u8]> {
+            if !r.header && r.exports.len() == 1 {
+                return std::borrow::Cow::Borrowed(&data[r.exports.start]);
+            }
+            let mut b = Vec::with_capacity(r.size);
+            if r.header {
+                b.extend_from_slice(&header[start..]);
+            }
+            for d in &data[r.exports.clone()] {
+                b.extend_from_slice(d);
+            }
+            std::borrow::Cow::Owned(b)
+        };
+        let mut comp_off = summary_len as i32;
+        let mut sizes = Vec::with_capacity(ranges.len());
+        par_ordered(ranges.len(), |i| write_compressed_chunk(&chunk_bytes(&ranges[i]), obscure), |c| {
+            sizes.push(c.len());
+            out.write_all(&c)
+        })?;
+        for (i, (r, size)) in ranges.iter().zip(sizes).enumerate() {
+            self.summary.compressed_chunks[i] = CompressedChunk { uncompressed_offset: r.offset as i32, uncompressed_size: r.size as i32, compressed_offset: comp_off, compressed_size: size as i32 };
+            comp_off += size as i32;
+        }
+        let end = out.stream_position()?;
+        let mut w = Writer::new();
+        self.summary.write(&mut w);
+        debug_assert_eq!(w.tell(), summary_len);
+        out.seek(std::io::SeekFrom::Start(base))?;
+        out.write_all(&w.into_inner())?;
+        out.seek(std::io::SeekFrom::Start(end))?;
         Ok(())
     }
 
@@ -992,15 +1050,6 @@ fn decompress_image(bytes: &[u8], summary: &Summary, limit: usize) -> Result<Vec
     Ok(image)
 }
 
-/// LZO every chunk; the chunks are independent, so they are spread over the
-/// cores (compression is three quarters of a package rewrite otherwise).
-fn compress_chunks(image: &[u8], ranges: &[(usize, usize)], obscure: bool) -> Vec<Vec<u8>> {
-    par_map(ranges.len(), |i| {
-        let (o, s) = ranges[i];
-        write_compressed_chunk(&image[o..o + s], obscure)
-    })
-}
-
 /// `f(0..n)` spread over the cores, results in order. Chunks are independent,
 /// so (de)compression scales with them.
 pub(crate) fn par_map<R: Send>(n: usize, f: impl Fn(usize) -> R + Sync) -> Vec<R> {
@@ -1025,55 +1074,115 @@ pub(crate) fn par_map<R: Send>(n: usize, f: impl Fn(usize) -> R + Sync) -> Vec<R
     slots.into_iter().map(|s| s.into_inner().unwrap_or_else(|e| e.into_inner()).expect("every slot is filled")).collect()
 }
 
-/// Compress the file image the way the cooker does: the header tables form one chunk,
-/// then whole export payloads are grouped into chunks of at most 1 MiB. Offsets in the
-/// summary stay in uncompressed-image coordinates (the summary there has no chunk table).
-fn compress_image(image: &[u8], summary: &mut Summary, obscure: bool, exports: &[(i32, i32)]) -> Vec<u8> {
+/// `f(0..n)` spread over the cores, each result given to `sink` in order as
+/// soon as it and the ones before it are done; at most a few results per core
+/// wait for their turn, so memory holds a window of them, not all.
+pub(crate) fn par_ordered<R: Send, E>(n: usize, f: impl Fn(usize) -> R + Sync, mut sink: impl FnMut(R) -> std::result::Result<(), E>) -> std::result::Result<(), E> {
+    use std::sync::{Condvar, Mutex};
+    let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(n).max(1);
+    let window = workers * 4;
+    struct State<R> {
+        next: usize,
+        written: usize,
+        done: std::collections::BTreeMap<usize, R>,
+        stop: bool,
+    }
+    let state = Mutex::new(State { next: 0, written: 0, done: std::collections::BTreeMap::new(), stop: false });
+    let changed = Condvar::new();
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+                loop {
+                    if s.stop || s.next >= n {
+                        return;
+                    }
+                    if s.next >= s.written + window {
+                        s = changed.wait(s).unwrap_or_else(|e| e.into_inner());
+                        continue;
+                    }
+                    let i = s.next;
+                    s.next += 1;
+                    drop(s);
+                    let r = f(i);
+                    s = state.lock().unwrap_or_else(|e| e.into_inner());
+                    s.done.insert(i, r);
+                    changed.notify_all();
+                }
+            });
+        }
+        let mut result = Ok(());
+        let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+        while s.written < n {
+            let w = s.written;
+            match s.done.remove(&w) {
+                Some(r) => {
+                    s.written += 1;
+                    changed.notify_all();
+                    drop(s);
+                    result = sink(r);
+                    s = state.lock().unwrap_or_else(|e| e.into_inner());
+                    if result.is_err() {
+                        break;
+                    }
+                }
+                None => s = changed.wait(s).unwrap_or_else(|e| e.into_inner()),
+            }
+        }
+        s.stop = true;
+        changed.notify_all();
+        result
+    })
+}
+
+/// A compressed chunk of the file image: `size` bytes at `offset`, made of the
+/// header tables (from the name table on) when `header`, then `exports`.
+struct ChunkRange {
+    offset: usize,
+    size: usize,
+    header: bool,
+    exports: std::ops::Range<usize>,
+}
+
+/// The chunks the cooker compresses a package into: the header tables form one
+/// chunk, then whole export payloads are grouped into chunks of at most 1 MiB.
+/// Offsets in the summary stay in uncompressed-image coordinates (the summary
+/// there has no chunk table).
+fn compress_ranges(start: usize, header_end: usize, exports: &[Vec<u8>]) -> Vec<ChunkRange> {
     // `FArchiveSaveCompressed::CompressArchive` + `AddToChunk` (SavePackage.cpp):
     // the first chunk starts as the header (name table to TotalHeaderSize);
     // each export is appended to the current chunk unless that would exceed
     // MAX_MERGED_COMPRESSION_CHUNKSIZE, in which case the chunk is finished
     // and the export opens the next one (which may therefore exceed the limit).
     const MAX_MERGED_COMPRESSION_CHUNKSIZE: usize = 1024 * 1024;
-    let start = summary.name_offset as usize;
-    let header_end = summary.total_header_size as usize;
-    let mut ranges: Vec<(usize, usize)> = Vec::new();
-    let mut cur: (usize, usize) = (start, header_end - start);
-    for &(_, size) in exports {
-        let size = size.max(0) as usize;
+    let mut ranges: Vec<ChunkRange> = Vec::new();
+    let mut cur = ChunkRange { offset: start, size: header_end - start, header: true, exports: 0..0 };
+    for (i, d) in exports.iter().enumerate() {
+        let size = d.len();
         // Data-less exports (stripped `Class none` placeholders) add nothing.
         // Letting one flush the chunk after an oversized export left an empty
         // chunk (size 0, same offset as the next): the cooker never writes
         // one, and on Windows packages with it crashed with heap corruption
         // (Facet's GameUI_SF, see mods/notes/facet-crash.md).
         if size == 0 {
+            if cur.exports.end == i {
+                cur.exports.end = i + 1;
+            }
             continue;
         }
-        if cur.1 > 0 && cur.1 + size > MAX_MERGED_COMPRESSION_CHUNKSIZE {
-            ranges.push(cur);
-            cur = (cur.0 + cur.1, size);
+        if cur.size > 0 && cur.size + size > MAX_MERGED_COMPRESSION_CHUNKSIZE {
+            let next = ChunkRange { offset: cur.offset + cur.size, size, header: false, exports: i..i + 1 };
+            ranges.push(std::mem::replace(&mut cur, next));
         } else {
-            cur.1 += size;
+            if cur.exports.is_empty() {
+                cur.exports = i..i;
+            }
+            cur.size += size;
+            cur.exports.end = i + 1;
         }
     }
     ranges.push(cur);
-    let comp_chunks = compress_chunks(image, &ranges, obscure);
-    summary.compression_flags = compression::LZO | if obscure { compression::OBSCURED } else { 0 };
-    summary.package_flags |= pkg::STORE_COMPRESSED;
-    summary.compressed_chunks = vec![CompressedChunk::default(); ranges.len()];
-    let mut probe = Writer::new();
-    summary.write(&mut probe);
-    let mut comp_off = probe.tell() as i32;
-    for (i, (&(o, s), c)) in ranges.iter().zip(&comp_chunks).enumerate() {
-        summary.compressed_chunks[i] = CompressedChunk { uncompressed_offset: o as i32, uncompressed_size: s as i32, compressed_offset: comp_off, compressed_size: c.len() as i32 };
-        comp_off += c.len() as i32;
-    }
-    let mut w = Writer::new();
-    summary.write(&mut w);
-    for c in &comp_chunks {
-        w.bytes(c);
-    }
-    w.into_inner()
+    ranges
 }
 
 impl fmt::Display for Summary {

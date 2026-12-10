@@ -445,6 +445,13 @@ pub fn parse_export(db: &ClassDb, pkg: &Package, layout: Layout, i: usize, data:
 
 /// Serialise an object back to an export payload.
 pub fn write_object(obj: &Object, none: FName) -> Vec<u8> {
+    write_object_sized(obj, none, 0)
+}
+
+/// [`write_object`] into a buffer of `capacity` bytes to start with (the size
+/// it was read from): a mesh or texture of hundreds of megabytes is not
+/// grown by doubling, which copied it each time and left it up to twice its size.
+pub fn write_object_sized(obj: &Object, none: FName, capacity: usize) -> Vec<u8> {
     let header = ObjectHeader {
         native_prefix: obj.native_prefix.clone(),
         state_frame: obj.state_frame.clone(),
@@ -452,15 +459,20 @@ pub fn write_object(obj: &Object, none: FName) -> Vec<u8> {
         net_index: obj.net_index,
         properties: encode_tagged(&obj.properties, none),
     };
-    let mut w = Writer::new();
+    let mut w = Writer { buf: Vec::with_capacity(capacity) };
     write_object_header(&mut w, &header, obj.is_class, none);
     obj.native.write(&mut w);
     w.into_inner()
 }
 
 pub fn write_parsed(p: &Parsed, layout: Layout, none: FName) -> Vec<u8> {
+    write_parsed_sized(p, layout, none, 0)
+}
+
+/// [`write_parsed`] with the size the object was read from (see [`write_object_sized`]).
+pub fn write_parsed_sized(p: &Parsed, layout: Layout, none: FName, capacity: usize) -> Vec<u8> {
     match p {
-        Parsed::Object(o) => write_object(o, none),
+        Parsed::Object(o) => write_object_sized(o, none, capacity),
         Parsed::Script(o) => objects::write_export(o, layout, none),
         Parsed::Empty => Vec::new(),
         Parsed::Raw { data, .. } => data.clone(),

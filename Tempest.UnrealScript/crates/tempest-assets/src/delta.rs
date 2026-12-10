@@ -54,7 +54,7 @@ use tempest_upk::io::{Error, FName, PackageIndex, Reader, Result, Writer};
 use tempest_upk::{ObjectExport, Package, WriteOptions};
 
 use crate::edit::Editor;
-use crate::object::{is_script_class, none_name, package_layout, parse_export, write_parsed, Parsed};
+use crate::object::{is_script_class, none_name, package_layout, parse_export, write_parsed, write_parsed_sized, Parsed};
 use crate::reflect::ClassDb;
 use crate::visit::{visit_parsed, Visitor};
 
@@ -245,9 +245,42 @@ pub fn unpack(bytes: &[u8]) -> Result<Vec<u8>> {
     if !bytes.starts_with(XZ_MAGIC) {
         return Ok(bytes.to_vec());
     }
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(xz_size(bytes).unwrap_or(0).min(1 << 32));
     xz2::read::XzDecoder::new_multi_decoder(bytes).read_to_end(&mut out).map_err(|e| Error::Format(format!("compressed delta data: {e}")))?;
     Ok(out)
+}
+
+/// The uncompressed size an `.xz` file's index gives (its last stream's):
+/// the output is allocated once instead of grown by doubling.
+fn xz_size(bytes: &[u8]) -> Option<usize> {
+    let n = bytes.len();
+    if n < 24 || &bytes[n - 2..] != b"YZ" {
+        return None;
+    }
+    let backward = (u32::from_le_bytes(bytes[n - 8..n - 4].try_into().ok()?) as usize + 1) * 4;
+    let mut index = bytes.get(n.checked_sub(12 + backward)?..n - 12)?;
+    let mut varint = || {
+        let mut v = 0u64;
+        for i in 0..9 {
+            let (&b, rest) = index.split_first()?;
+            index = rest;
+            v |= u64::from(b & 0x7F) << (7 * i);
+            if b & 0x80 == 0 {
+                return Some(v);
+            }
+        }
+        None
+    };
+    if varint()? != 0 {
+        return None;
+    }
+    let records = varint()?;
+    let mut total = 0u64;
+    for _ in 0..records {
+        varint()?;
+        total = total.checked_add(varint()?)?;
+    }
+    usize::try_from(total).ok()
 }
 
 /// Compress `bytes` with zstd at its strongest level, using `dict` (the base
@@ -300,6 +333,9 @@ pub struct Delta {
     pub header: Value,
     pub image: Vec<u8>,
     pub shared: BTreeMap<String, Vec<u8>>,
+    /// Where the shared object files not in `shared` come from, one at a time
+    /// as the ops applying them run ([`Delta::read_lazy`]).
+    pub source: Option<SharedSource>,
     /// Payloads compressed against the base object (by mini export): see [`pack_from`].
     pub from: BTreeMap<usize, Vec<u8>>,
     /// Large payloads grouped by kind ([`stream_key`]), each compressed on its
@@ -307,6 +343,35 @@ pub struct Delta {
     pub streams: Vec<Vec<u8>>,
     /// How the file is compressed when written (not stored: readers detect it).
     pub compression: Compression,
+}
+
+/// A shared object file's bytes: held by its delta, or loaded for one op.
+pub enum SharedBytes<'d> {
+    Held(&'d [u8]),
+    Loaded(std::sync::Arc<Vec<u8>>),
+}
+
+impl std::ops::Deref for SharedBytes<'_> {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            SharedBytes::Held(b) => b,
+            SharedBytes::Loaded(b) => b,
+        }
+    }
+}
+
+/// A shared object file's bytes by hash, for [`Delta::source`].
+#[derive(Clone)]
+pub struct SharedSource(pub std::sync::Arc<SharedLoad>);
+
+/// Loads a shared object file by hash.
+pub type SharedLoad = dyn Fn(&str) -> Result<std::sync::Arc<Vec<u8>>> + Send + Sync;
+
+impl std::fmt::Debug for SharedSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SharedSource")
+    }
 }
 
 /// How [`create_with`] builds a delta.
@@ -541,25 +606,80 @@ impl Delta {
             }
         }
         let streams = parallel_map(&packed_streams, |b| unpack(b)).into_iter().collect::<Result<Vec<_>>>()?;
-        Ok(Delta { header, image, shared, from, streams, compression: Compression::Small })
+        Ok(Delta { header, image, shared, source: None, from, streams, compression: Compression::Small })
     }
 
     /// Read a delta and the shared object files it uses: embedded ones, else
     /// `shared/<hash>.tobj` in the delta's folder or any folder above it (a
     /// mod's `deltas/…` tree keeps them at the mod root).
     pub fn read(path: impl AsRef<Path>) -> Result<Delta> {
+        Delta::read_with(path, &load_shared)
+    }
+
+    /// [`Delta::read`] with the shared object files from `load` (file, hash),
+    /// on every core.
+    pub fn read_with(path: impl AsRef<Path>, load: &(dyn Fn(&Path, &str) -> Result<Vec<u8>> + Sync)) -> Result<Delta> {
         let path = path.as_ref();
         let mut d = Delta::from_bytes(&std::fs::read(path)?)?;
         let missing: Vec<String> = d.shared_hashes().into_iter().filter(|h| !d.shared.contains_key(h)).collect();
-        for hash in missing {
-            let file = shared_file_for(path, &hash).ok_or_else(|| Error::Format(format!("{}: shared object {hash}.{SHARED_EXT} not found (expected in a shared/ folder of the mod)", path.display())))?;
-            let bytes = unpack(&std::fs::read(&file)?)?;
-            if hex(&Sha256::digest(&bytes)) != hash {
-                return Err(Error::Format(format!("{}: {} does not match its hash", path.display(), file.display())));
-            }
-            d.shared.insert(hash, bytes);
+        let loaded = parallel_map(&missing, |hash| {
+            let file = shared_file_for(path, hash).ok_or_else(|| Error::Format(format!("{}: shared object {hash}.{SHARED_EXT} not found (expected in a shared/ folder of the mod)", path.display())))?;
+            load(&file, hash).map_err(|e| Error::Format(format!("{}: {e}", path.display())))
+        });
+        for (hash, bytes) in missing.into_iter().zip(loaded) {
+            d.shared.insert(hash, bytes?);
         }
         Ok(d)
+    }
+
+    /// A delta file's header alone (no payloads): what a batch plans with.
+    pub fn read_header(path: impl AsRef<Path>) -> Result<Delta> {
+        let bytes = std::fs::read(path)?;
+        let mut r = Reader::new(&bytes);
+        if r.take(4)? != MAGIC {
+            return Err(Error::Format("not a Tempest delta (bad magic)".into()));
+        }
+        r.u32()?;
+        let n = r.u32()? as usize;
+        let header: Value = serde_json::from_slice(r.take(n)?).map_err(|e| Error::Format(format!("delta header: {e}")))?;
+        Ok(Delta { header, ..Default::default() })
+    }
+
+    /// The shared object files the delta at `path` uses that have a file
+    /// (hash, file), in the order its ops apply them: what [`SharedPrefetch`]
+    /// decodes ahead. Embedded ones and missing ones are left to [`Delta::read`].
+    pub fn shared_files(&self, path: impl AsRef<Path>) -> Vec<(String, PathBuf)> {
+        let mut seen = HashSet::new();
+        self.ops().into_iter().filter_map(|o| o.shared).filter(|h| seen.insert(h.clone())).filter_map(|h| Some((h.clone(), shared_file_for(path.as_ref(), &h)?))).collect()
+    }
+
+    /// [`Delta::read`] that leaves the shared object files out: each comes
+    /// from `load` (file, hash) when the op applying it runs, and is dropped
+    /// after, so memory holds one at a time instead of all of them.
+    pub fn read_lazy(path: impl AsRef<Path>, load: impl Fn(&Path, &str) -> Result<std::sync::Arc<Vec<u8>>> + Send + Sync + 'static) -> Result<Delta> {
+        let path = path.as_ref().to_path_buf();
+        let mut d = Delta::from_bytes(&std::fs::read(&path)?)?;
+        for hash in d.shared_hashes().into_iter().filter(|h| !d.shared.contains_key(h)) {
+            if shared_file_for(&path, &hash).is_none() {
+                return Err(Error::Format(format!("{}: shared object {hash}.{SHARED_EXT} not found (expected in a shared/ folder of the mod)", path.display())));
+            }
+        }
+        d.source = Some(SharedSource(std::sync::Arc::new(move |hash: &str| {
+            let file = shared_file_for(&path, hash).ok_or_else(|| Error::Format(format!("{}: shared object {hash}.{SHARED_EXT} not found", path.display())))?;
+            load(&file, hash).map_err(|e| Error::Format(format!("{}: {e}", path.display())))
+        })));
+        Ok(d)
+    }
+
+    /// A shared object file's bytes: held by the delta, else from its source.
+    pub fn shared_object(&self, hash: &str) -> Result<SharedBytes<'_>> {
+        if let Some(b) = self.shared.get(hash) {
+            return Ok(SharedBytes::Held(b));
+        }
+        match &self.source {
+            Some(src) => Ok(SharedBytes::Loaded((src.0)(hash)?)),
+            None => Err(Error::Format(format!("shared object {hash} is missing"))),
+        }
     }
 
     /// Write the delta as one self-contained file.
@@ -583,6 +703,176 @@ impl Delta {
         }
         std::fs::write(path, self.to_bytes_external())?;
         Ok(())
+    }
+}
+
+/// A shared object file's bytes, checked against its hash.
+pub fn load_shared(file: &Path, hash: &str) -> Result<Vec<u8>> {
+    let bytes = unpack(&std::fs::read(file)?)?;
+    if hex(&Sha256::digest(&bytes)) != hash {
+        return Err(Error::Format(format!("{} does not match its hash", file.display())));
+    }
+    Ok(bytes)
+}
+
+/// Shared object files of a run of jobs (a batch), decoded on every core
+/// ahead of the ops that apply them, each once however many jobs use it:
+/// what [`Delta::read_lazy`] loads from. Decoding follows the order the jobs
+/// apply them in, within `ahead` jobs of the oldest unfinished one, and stops
+/// while the decoded objects waiting for their op weigh `budget` bytes; an
+/// object a job waits for is decoded whatever the budget.
+pub struct SharedPrefetch {
+    state: std::sync::Mutex<PrefetchState>,
+    changed: std::sync::Condvar,
+}
+
+struct PrefetchState {
+    /// (first job, hash, file, decoded size estimate), in decoding order.
+    queue: Vec<(usize, String, PathBuf, usize)>,
+    /// Queue entries started (or decoded on demand).
+    started: Vec<bool>,
+    position: HashMap<String, usize>,
+    next: usize,
+    /// The oldest job not finished.
+    job: usize,
+    ahead: usize,
+    budget: usize,
+    /// Bytes decoded or decoding, not yet given to their last op.
+    held: usize,
+    /// Objects a job waits for that no worker has started.
+    wanted: Vec<usize>,
+    stop: bool,
+    slots: HashMap<String, Slot>,
+}
+
+struct Slot {
+    /// `None` while decoding.
+    bytes: Option<std::result::Result<std::sync::Arc<Vec<u8>>, String>>,
+    /// Ops still to come ([`SharedPrefetch::take`]).
+    uses: usize,
+    last_job: usize,
+    size: usize,
+}
+
+impl SharedPrefetch {
+    /// The plan: each job's shared object files (hash, file), in job order
+    /// and in the order its ops apply them.
+    pub fn new(jobs: &[Vec<(String, PathBuf)>], ahead: usize, budget: usize) -> SharedPrefetch {
+        let mut queue: Vec<(usize, String, PathBuf, usize)> = Vec::new();
+        let mut slots: HashMap<String, Slot> = HashMap::new();
+        for (j, files) in jobs.iter().enumerate() {
+            for (hash, file) in files {
+                match slots.get_mut(hash) {
+                    Some(s) => {
+                        s.uses += 1;
+                        s.last_job = j;
+                    }
+                    None => {
+                        let size = std::fs::read(file).ok().and_then(|b| xz_size(&b)).unwrap_or_else(|| std::fs::metadata(file).map(|m| m.len() as usize * 4).unwrap_or(0));
+                        slots.insert(hash.clone(), Slot { bytes: None, uses: 1, last_job: j, size });
+                        queue.push((j, hash.clone(), file.clone(), size));
+                    }
+                }
+            }
+        }
+        let position = queue.iter().enumerate().map(|(i, q)| (q.1.clone(), i)).collect();
+        let started = vec![false; queue.len()];
+        SharedPrefetch { state: std::sync::Mutex::new(PrefetchState { queue, started, position, next: 0, job: 0, ahead, budget, held: 0, wanted: Vec::new(), stop: false, slots }), changed: std::sync::Condvar::new() }
+    }
+
+    /// Decode until [`SharedPrefetch::stop`]: run on as many threads as there are cores.
+    pub fn work(&self) {
+        let mut s = self.state.lock().unwrap();
+        loop {
+            if s.stop {
+                return;
+            }
+            while s.next < s.queue.len() && s.started[s.next] {
+                s.next += 1;
+            }
+            let pick = match s.wanted.pop() {
+                Some(i) => Some(i),
+                None if s.next < s.queue.len() && s.queue[s.next].0 <= s.job + s.ahead && (s.held == 0 || s.held + s.queue[s.next].3 <= s.budget) => Some(s.next),
+                None if s.next >= s.queue.len() => return,
+                None => None,
+            };
+            let Some(i) = pick else {
+                s = self.changed.wait(s).unwrap();
+                continue;
+            };
+            if s.started[i] {
+                continue;
+            }
+            s.started[i] = true;
+            s.held += s.queue[i].3;
+            let (_, hash, file, _) = s.queue[i].clone();
+            drop(s);
+            let bytes = load_shared(&file, &hash).map(std::sync::Arc::new).map_err(|e| e.to_string());
+            s = self.state.lock().unwrap();
+            if let Some(slot) = s.slots.get_mut(&hash) {
+                slot.bytes = Some(bytes);
+            }
+            self.changed.notify_all();
+        }
+    }
+
+    /// Every job before `job` is finished: decoding moves on, and the objects
+    /// only those jobs used (ones that failed before applying them) are dropped.
+    pub fn finished_before(&self, job: usize) {
+        let mut s = self.state.lock().unwrap();
+        s.job = job;
+        let gone: Vec<String> = s.slots.iter().filter(|(_, slot)| slot.last_job < job).map(|(h, _)| h.clone()).collect();
+        for h in gone {
+            self.release(&mut s, &h);
+        }
+        self.changed.notify_all();
+    }
+
+    fn release(&self, s: &mut PrefetchState, hash: &str) {
+        if let Some(slot) = s.slots.remove(hash) {
+            if s.position.get(hash).is_some_and(|&i| s.started[i]) {
+                s.held = s.held.saturating_sub(slot.size);
+            }
+        }
+    }
+
+    pub fn stop(&self) {
+        self.state.lock().unwrap().stop = true;
+        self.changed.notify_all();
+    }
+
+    /// A shared object file's bytes for an op, waiting while it is decoded
+    /// (first, if no worker has started it); one the plan does not have is
+    /// decoded here.
+    pub fn take(&self, file: &Path, hash: &str) -> Result<std::sync::Arc<Vec<u8>>> {
+        let mut s = self.state.lock().unwrap();
+        loop {
+            let Some(slot) = s.slots.get_mut(hash) else {
+                drop(s);
+                return load_shared(file, hash).map(std::sync::Arc::new);
+            };
+            match &slot.bytes {
+                None => {
+                    if let Some(&i) = s.position.get(hash) {
+                        if !s.started[i] && !s.wanted.contains(&i) {
+                            s.wanted.push(i);
+                            self.changed.notify_all();
+                        }
+                    }
+                    s = self.changed.wait(s).unwrap();
+                }
+                Some(Err(e)) => return Err(Error::Format(e.clone())),
+                Some(Ok(b)) => {
+                    let b = b.clone();
+                    slot.uses -= 1;
+                    if slot.uses == 0 {
+                        self.release(&mut s, hash);
+                        self.changed.notify_all();
+                    }
+                    return Ok(b);
+                }
+            }
+        }
     }
 }
 
@@ -1260,7 +1550,7 @@ pub fn create_with(db: &ClassDb, base: Base, edited: &Package, target: &str, opt
         "refs": refs,
         "ops": ops,
     });
-    Ok((Delta { header, image, shared, from, streams, compression: opts.compression }, warnings))
+    Ok((Delta { header, image, shared, source: None, from, streams, compression: opts.compression }, warnings))
 }
 
 // ----------------------------------------------------------------------------
@@ -1618,14 +1908,18 @@ pub fn apply_with(db: &ClassDb, ed: &mut Editor, delta: &Delta, phase: Phase, or
         // A shared payload: its own one-export package and reference list.
         let shared_unit = match &op.shared {
             Some(hash) => {
-                let bytes = delta.shared.get(hash).ok_or_else(|| Error::Format(format!("{}: shared object {hash} is missing", op.path)))?;
-                let tiny = Package::parse(bytes)?;
+                let bytes = delta.shared_object(hash).map_err(|e| Error::Format(format!("{}: {e}", op.path)))?;
+                // The payload is read where it is, not copied out first.
+                let mut tiny = Package::parse_unloaded(&bytes)?;
+                if tiny.was_compressed {
+                    tiny = Package::parse(&bytes)?;
+                }
                 let trefs: Vec<Value> = delta.header["ops"]
                     .as_array()
                     .and_then(|a| a.iter().find(|o| o["shared"]["hash"].as_str() == Some(hash.as_str())))
                     .and_then(|o| o["shared"]["refs"].as_array().cloned())
                     .unwrap_or_default();
-                Some((tiny, trefs))
+                Some((tiny, trefs, bytes))
             }
             None => None,
         };
@@ -1646,10 +1940,13 @@ pub fn apply_with(db: &ClassDb, ed: &mut Editor, delta: &Delta, phase: Phase, or
             }
         }
         let bytes = match &shared_unit {
-            Some((tiny, trefs)) => {
+            Some((tiny, trefs, bytes)) => {
                 let self_of: HashMap<usize, usize> = HashMap::from([(0, t)]);
                 let mut tres = Resolver { mini: tiny, refs: trefs, target_of: &self_of, memo: HashMap::new(), warnings: Vec::new() };
-                let data = tiny.export_data.first().map(|d| d.as_slice()).unwrap_or(&[]);
+                let data = match tiny.export_data.first() {
+                    Some(d) => d.as_slice(),
+                    None => tiny.exports.first().and_then(|e| bytes.get(e.serial_offset.max(0) as usize..)?.get(..e.serial_size.max(0) as usize)).unwrap_or(&[]),
+                };
                 let mut p = parse_export(db, tiny, mini_layout, 0, data);
                 if !cache_names {
                     cache_as_raw(&mut p);
@@ -1660,7 +1957,7 @@ pub fn apply_with(db: &ClassDb, ed: &mut Editor, delta: &Delta, phase: Phase, or
                     out.warnings.push(format!("{}: {problem}", op.path));
                 }
                 out.warnings.append(&mut tres.warnings);
-                write_parsed(&p, target_layout, target_none)
+                write_parsed_sized(&p, target_layout, target_none, data.len() + 64)
             }
             None => {
                 let streamed = op.stream.and_then(|(s, o, n)| delta.streams.get(s)?.get(o..o + n));
@@ -1674,7 +1971,7 @@ pub fn apply_with(db: &ClassDb, ed: &mut Editor, delta: &Delta, phase: Phase, or
                 for problem in visit_parsed(&mut p, Some(mini_none.index), &mut remap) {
                     out.warnings.push(format!("{}: {problem}", op.path));
                 }
-                write_parsed(&p, target_layout, target_none)
+                write_parsed_sized(&p, target_layout, target_none, data.len() + 64)
             }
         };
         ed.set_raw(t, bytes)?;

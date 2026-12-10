@@ -180,6 +180,22 @@ pub fn decompress(input: &[u8], out_len: usize) -> Result<Vec<u8>> {
     }
 }
 
+/// How many bytes `input[a..]` and `input[b..]` have in common, up to `max`.
+fn common_prefix(input: &[u8], a: usize, b: usize, max: usize) -> usize {
+    let mut l = 0;
+    while l + 8 <= max {
+        let x = u64::from_le_bytes(input[a + l..a + l + 8].try_into().unwrap()) ^ u64::from_le_bytes(input[b + l..b + l + 8].try_into().unwrap());
+        if x != 0 {
+            return l + (x.trailing_zeros() / 8) as usize;
+        }
+        l += 8;
+    }
+    while l < max && input[a + l] == input[b + l] {
+        l += 1;
+    }
+    l
+}
+
 /// Minimal LZO1X-1 compatible compressor (greedy hash matching).
 ///
 /// Output is a valid LZO1X stream decodable by `lzo1x_decompress_safe`. It
@@ -194,11 +210,9 @@ pub fn compress(input: &[u8]) -> Vec<u8> {
     }
 
     const HASH_BITS: usize = 14;
-    let mut table = vec![usize::MAX; 1 << HASH_BITS];
-    let hash = |p: &[u8]| -> usize {
-        let v = u32::from_le_bytes([p[0], p[1], p[2], 0]).wrapping_mul(0x9E37_79B1);
-        (v >> (32 - HASH_BITS)) as usize
-    };
+    let mut table = vec![u32::MAX; 1 << HASH_BITS];
+    let word = |p: usize| u32::from_le_bytes(input[p..p + 4].try_into().unwrap());
+    let hash = |v: u32| -> usize { (v.wrapping_mul(0x9E37_79B1) >> (32 - HASH_BITS)) as usize };
 
     let mut lit_start = 0usize;
     let mut ip = 0usize;
@@ -256,16 +270,16 @@ pub fn compress(input: &[u8]) -> Vec<u8> {
         *trailer = None;
     };
 
-    while ip + 3 <= n {
-        let h = hash(&input[ip..ip + 3]);
-        let cand = table[h];
-        table[h] = ip;
-        if cand != usize::MAX && ip - cand <= 0xBFFF && input[cand..cand + 3] == input[ip..ip + 3] {
-            // extend match
-            let mut len = 3;
-            while ip + len < n && len < 0x1000 && input[cand + len] == input[ip + len] {
-                len += 1;
-            }
+    // Matches of 4 bytes or more, found through a hash of the next 4 bytes;
+    // the longer a run of literals, the further each probe skips (what
+    // LZO1X-1 does), so incompressible data goes by quickly.
+    while ip + 4 <= n {
+        let v = word(ip);
+        let h = hash(v);
+        let cand = table[h] as usize;
+        table[h] = ip as u32;
+        if cand != u32::MAX as usize && ip - cand <= 0xBFFF && word(cand) == v {
+            let len = 4 + common_prefix(input, cand + 4, ip + 4, (n - ip).min(0x1000) - 4);
             let dist = ip - cand;
             // literals preceding the match
             flush_literals(
@@ -318,17 +332,16 @@ pub fn compress(input: &[u8]) -> Vec<u8> {
                 out.push((d >> 6) as u8);
                 last_match_lit_trailer = Some(out.len() - 2);
             }
-            // insert hashes for the matched region
-            let mut k = ip + 1;
-            while k + 3 <= ip + len && k + 3 <= n {
-                let hh = hash(&input[k..k + 3]);
-                table[hh] = k;
-                k += 1;
+            // The match's last positions, for a following match close by.
+            for k in [ip + len - 2, ip + len - 1] {
+                if k + 4 <= n {
+                    table[hash(word(k))] = k as u32;
+                }
             }
             ip += len;
             lit_start = ip;
         } else {
-            ip += 1;
+            ip += 1 + ((ip - lit_start) >> 5);
         }
     }
     flush_literals(&mut out, input, lit_start, n, &mut first_literal, &mut last_match_lit_trailer);
@@ -375,3 +388,4 @@ mod tests {
         assert_eq!(d, data);
     }
 }
+
