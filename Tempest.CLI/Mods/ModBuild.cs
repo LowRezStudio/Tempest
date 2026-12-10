@@ -18,12 +18,6 @@ public sealed class ModBuild
     /// <summary>The mod format a package with a <c>[build]</c> table is. 1: a bare game file; 2: a <c>.tempest</c> package without one.</summary>
     public const int CurrentFormat = 3;
 
-    /// <summary>
-    /// From this day, installing an outdated mod is refused unless the user allows it
-    /// (<c>--allow-outdated</c>); before it, the install goes through with a warning.
-    /// </summary>
-    public static readonly DateTime RefuseOutdatedFrom = new(2027, 1, 11, 0, 0, 0, DateTimeKind.Utc);
-
     /// <summary>Game file kinds <c>upk</c> makes deltas of: shipping one whole replaces the game's copy and conflicts with every other mod changing it.</summary>
     public static readonly string[] DeltaKinds = [".upk", ".u", ".umap", ".pck", ".dat"];
 

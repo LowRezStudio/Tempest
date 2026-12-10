@@ -97,13 +97,11 @@ Readers never trust the declared facts: `ModBuild.Inspect` derives them from the
 `ModBuild.Check(game)` calls a mod **outdated** when it is format 1 or 2, or when it replaces game
 files whole (only files the given game folder has count, so new packages are fine; `mod upgrade`
 output is exempt, since it keeps a file whole only when no delta works or is smaller). `tempest mod
-check <pkg|folder> [--game <dir>] [--json]` prints this (exit 0 current, 1 outdated, 2 error); the
-mod repository should run it with a game folder on every upload and on its catalog. Install
-(`InstallOneAsync`, every installer): an outdated mod installs with `Outdated`, `OutdatedReasons`
-and `OutdatedRefusedFrom` in the result until `ModBuild.RefuseOutdatedFrom` (2027-01-11), and is
-refused after it unless `--allow-outdated`. Not done yet: the launcher shows neither the notice nor
-an "upgrade" action, its converter still makes whole-file packages instead of calling `mod upgrade`,
-and installed mods are not re-checked.
+check <pkg|folder> [--game <dir>] [--json]` prints this (exit 0 current, 1 outdated, 2 error), for
+authors and the team. Only the mod repository enforces the format (mods.lowrezstudio.com: outdated
+uploads are refused, from its own reading of the package since it has no game; on 2027-01-11 the
+team upgrades or hides what is still listed). Installs never check it: a local file installs
+whatever its format.
 
 ## Mod signing
 

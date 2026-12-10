@@ -203,8 +203,7 @@ internal class ModCommands
     /// <param name="ignoreTempestVersion">Install even when the package needs a newer Tempest than this one</param>
     /// <param name="tempestVersion">The Tempest version to check "tempest" requirements against (the launcher passes its own; default: the version this CLI was built with)</param>
     /// <param name="defer">Run every check and stop before writing anything, reporting Deferred (the launcher queues installs this way while the game runs)</param>
-    /// <param name="allowOutdated">Install a mod of an older format (whole game files, no build information) after the date such mods are refused from</param>
-    public async Task Install([Argument] string path, [Argument] string modFile, bool replace = false, bool allowUntrusted = false, bool json = false, string? patch = null, bool noDeps = false, bool ignoreTempestVersion = false, string? tempestVersion = null, bool defer = false, bool allowOutdated = false)
+    public async Task Install([Argument] string path, [Argument] string modFile, bool replace = false, bool allowUntrusted = false, bool json = false, string? patch = null, bool noDeps = false, bool ignoreTempestVersion = false, string? tempestVersion = null, bool defer = false)
     {
         if (!string.IsNullOrWhiteSpace(tempestVersion)) Environment.SetEnvironmentVariable("TEMPEST_VERSION", tempestVersion);
         try
@@ -247,7 +246,7 @@ internal class ModCommands
                 }
             }
 
-            var result = await InstallOneAsync(path, modFile, replace, allowUntrusted, ignoreTempestVersion, modLock, defer, allowOutdated);
+            var result = await InstallOneAsync(path, modFile, replace, allowUntrusted, ignoreTempestVersion, modLock, defer);
             if (installedDeps.Count > 0) result.InstalledDependencies = installedDeps;
 
             PrintResult(result, json);
@@ -261,32 +260,12 @@ internal class ModCommands
     }
 
     /// <summary>Installs one package under <paramref name="modLock"/> and records it; the install result is returned as is.</summary>
-    private static async Task<ModInstallResult> InstallOneAsync(string path, string modFile, bool replace, bool allowUntrusted, bool ignoreTempestVersion, ModLock modLock, bool defer = false, bool allowOutdated = false)
+    private static async Task<ModInstallResult> InstallOneAsync(string path, string modFile, bool replace, bool allowUntrusted, bool ignoreTempestVersion, ModLock modLock, bool defer = false)
     {
-        // Mods older than today's format (a whole game file, no build information) are phased out:
-        // a notice until the cut-off date, then refused unless the user allows them.
-        var (current, reasons) = ModBuild.InspectFile(modFile).Check(GameFolderResolver.Resolve(path));
-        if (!current && !allowOutdated && DateTime.UtcNow >= ModBuild.RefuseOutdatedFrom)
-            return new ModInstallResult
-            {
-                Success = false,
-                Outdated = true,
-                OutdatedReasons = reasons,
-                OutdatedRefusedFrom = ModBuild.RefuseOutdatedFrom,
-                Message = $"'{Path.GetFileName(modFile)}' is outdated: {string.Join("; ", reasons)}. Get its latest version, or upgrade it with `tempest mod upgrade`; pass --allow-outdated to install it anyway.",
-            };
-        var outdated = (ModInstallResult r) =>
-        {
-            if (current) return r;
-            r.Outdated = true;
-            r.OutdatedReasons = reasons;
-            r.OutdatedRefusedFrom = ModBuild.RefuseOutdatedFrom;
-            return r;
-        };
         var installer = ModInstallerFactory.CreateForFile(modFile);
         // Legacy packages have no checks to run ahead; deferring them only reports so.
         if (defer && installer is not ModV2Installer)
-            return outdated(new ModInstallResult { Success = false, Deferred = true, Message = $"'{Path.GetFileName(modFile)}' was not installed (--defer)." });
+            return new ModInstallResult { Success = false, Deferred = true, Message = $"'{Path.GetFileName(modFile)}' was not installed (--defer)." };
         // Mods an install replaces give their files back, which the running game must accept again too.
         var filesBefore = ModGameFiles(LoadMetadata(path)).ToList();
         var result = installer is ModV2Installer v2
@@ -305,7 +284,7 @@ internal class ModCommands
             var changed = filesBefore.Except(filesAfter, StringComparer.OrdinalIgnoreCase).Concat(ModGameFiles([result.Mod]));
             Launcher.PackageHashes.ApplyToRunning(path, changed);
         }
-        return outdated(result);
+        return result;
     }
 
     /// <summary>The game files the mods replace or rebuild from deltas, enabled or not.</summary>
@@ -1003,8 +982,6 @@ internal class ModCommands
             if (result.Success)
             {
                 Console.WriteLine($"Success: {result.Message}");
-                if (result.Outdated)
-                    Console.WriteLine($"Outdated: {string.Join("; ", result.OutdatedReasons ?? [])}. Ask its author for an update or run `tempest mod upgrade`: from {ModBuild.RefuseOutdatedFrom:yyyy-MM-dd} such mods are refused.");
             }
             else if (result.Unverified)
             {
@@ -1037,7 +1014,7 @@ internal class ModCommands
             else
                 throw new Exception($"{package} does not exist");
             var (current, reasons) = build.Check(game == null ? null : GameFolderResolver.Resolve(game));
-            var result = new ModCheckResult { Success = true, Current = current, Reasons = reasons, Build = build, RefusedFrom = ModBuild.RefuseOutdatedFrom };
+            var result = new ModCheckResult { Success = true, Current = current, Reasons = reasons, Build = build };
             if (json)
                 Console.WriteLine(JsonSerializer.Serialize(result, ModSourceGenerationContext.Default.ModCheckResult));
             else
