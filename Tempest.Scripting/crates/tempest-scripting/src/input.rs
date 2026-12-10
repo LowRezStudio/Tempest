@@ -7,11 +7,21 @@
 //! window procedure when it runs on the game thread (UE3 pumps messages on
 //! the thread that ticks the game), otherwise through the game-thread queue.
 
-use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
 
 static HWND: AtomicUsize = AtomicUsize::new(0);
 #[cfg_attr(not(windows), allow(dead_code))]
 static ORIGINAL: AtomicIsize = AtomicIsize::new(0);
+
+/// A registered message posted to the window while another procedure is on
+/// top of ours: it reaches `wndproc` only while that procedure still forwards
+/// to ours (see [`chain_lost`]).
+#[cfg_attr(not(windows), allow(dead_code))]
+static PROBE_MESSAGE: AtomicU32 = AtomicU32::new(0);
+#[cfg_attr(not(windows), allow(dead_code))]
+static PROBE_RECEIVED: AtomicBool = AtomicBool::new(false);
+#[cfg_attr(not(windows), allow(dead_code))]
+static PROBE_PENDING: AtomicBool = AtomicBool::new(false);
 
 pub fn installed() -> bool {
     HWND.load(Ordering::Acquire) != 0
@@ -43,8 +53,8 @@ pub fn install() -> Result<(), String> {
 }
 
 /// Called on the game thread (throttled): hook the game window if wanted
-/// and not yet hooked, or re-hook when the window changed or the game put
-/// its own procedure back.
+/// and not yet hooked, or re-hook when the window changed or our procedure
+/// is no longer in its chain (the game put its own back).
 pub fn maintain(force: bool) {
     #[cfg(windows)]
     {
@@ -72,6 +82,10 @@ pub fn maintain(force: bool) {
         let ours = wndproc as *const () as isize;
         let live = unsafe { GetWindowLongPtrW(hwnd, GWLP_WNDPROC) };
         if current == hwnd && live == ours {
+            PROBE_PENDING.store(false, Ordering::Release);
+            return;
+        }
+        if current == hwnd && !chain_lost(hwnd) {
             return;
         }
         unsafe {
@@ -88,6 +102,7 @@ pub fn maintain(force: bool) {
                 ORIGINAL.store(prev, Ordering::Release);
             }
         }
+        PROBE_PENDING.store(false, Ordering::Release);
         HWND.store(hwnd, Ordering::Release);
         crate::log::line(
             "input",
@@ -96,6 +111,38 @@ pub fn maintain(force: bool) {
     }
     #[cfg(not(windows))]
     let _ = force;
+}
+
+/// Another procedure is on top of ours. One that still forwards to ours
+/// (DirectInput's, Direct3D's, another mod's hook) must not be hooked over:
+/// we would forward to it while it forwards to us, and every message would
+/// go round until the stack overflows. So each call posts a probe, and the
+/// chain only counts as lost when the probe neither reached `wndproc` nor
+/// waits in the queue (a long load can keep the game from pumping it).
+/// Game thread, which owns the window and its queue.
+#[cfg(windows)]
+fn chain_lost(hwnd: usize) -> bool {
+    if PROBE_PENDING.swap(false, Ordering::AcqRel) && !PROBE_RECEIVED.load(Ordering::Acquire) {
+        let queued = unsafe { GetQueueStatus(QS_POSTMESSAGE) } >> 16 & QS_POSTMESSAGE != 0;
+        if !queued {
+            return true;
+        }
+        PROBE_PENDING.store(true, Ordering::Release);
+        return false;
+    }
+    let mut probe = PROBE_MESSAGE.load(Ordering::Acquire);
+    if probe == 0 {
+        let name: Vec<u16> = "TempestScriptingChainProbe\0".encode_utf16().collect();
+        probe = unsafe { RegisterWindowMessageW(name.as_ptr()) };
+        if probe == 0 {
+            return false;
+        }
+        PROBE_MESSAGE.store(probe, Ordering::Release);
+    }
+    PROBE_RECEIVED.store(false, Ordering::Release);
+    let posted = unsafe { PostMessageW(hwnd, probe, 0, 0) } != 0;
+    PROBE_PENDING.store(posted, Ordering::Release);
+    false
 }
 
 #[cfg(windows)]
@@ -159,9 +206,17 @@ unsafe extern "system" fn each_window(hwnd: usize, lparam: isize) -> i32 {
 
 #[cfg(windows)]
 const GWLP_WNDPROC: i32 = -4;
+#[cfg(windows)]
+const QS_POSTMESSAGE: u32 = 0x0008;
 
 #[cfg(windows)]
 unsafe extern "system" fn wndproc(hwnd: usize, msg: u32, wparam: usize, lparam: isize) -> isize {
+    // Our own probe (see `chain_lost`): it proves the chain still reaches us and goes no further.
+    let probe = PROBE_MESSAGE.load(Ordering::Acquire);
+    if probe != 0 && msg == probe {
+        PROBE_RECEIVED.store(true, Ordering::Release);
+        return 0;
+    }
     // ImGui sees every message first (hover works while the game plays);
     // key bindings still run even when the UI swallows the message, so a
     // toggle key keeps working while a menu holds the mouse.
@@ -240,6 +295,9 @@ extern "system" {
     fn GetWindowThreadProcessId(hwnd: usize, pid: *mut u32) -> u32;
     fn IsWindowVisible(hwnd: usize) -> i32;
     fn GetWindowRect(hwnd: usize, rect: *mut i32) -> i32;
+    fn RegisterWindowMessageW(name: *const u16) -> u32;
+    fn PostMessageW(hwnd: usize, msg: u32, wparam: usize, lparam: isize) -> i32;
+    fn GetQueueStatus(flags: u32) -> u32;
 }
 
 #[cfg(windows)]
