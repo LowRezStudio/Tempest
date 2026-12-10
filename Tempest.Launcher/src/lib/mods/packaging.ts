@@ -248,6 +248,8 @@ export type PackageMeta = {
 	icon?: PackageIcon | null;
 	/** "id<requirement>" entries, e.g. "tempest-scripting>=1.0.0"; blanks are dropped */
 	dependencies?: string[];
+	/** The launcher's version, written as the package's build tool_version */
+	toolVersion?: string;
 };
 
 export function buildManifest(meta: PackageMeta): string {
@@ -272,6 +274,12 @@ export function buildManifest(meta: PackageMeta): string {
 		if (author.link.trim()) lines.push(`link = ${tomlEscape(author.link.trim())}`);
 		lines.push("");
 	}
+	// Who made the package (mod format 3); readers derive how its files ship from the files.
+	lines.push("[build]");
+	lines.push("format = 3");
+	lines.push(`tool = "tempest-launcher"`);
+	if (meta.toolVersion) lines.push(`tool_version = ${tomlEscape(meta.toolVersion)}`);
+	lines.push("");
 	return lines.join("\n");
 }
 

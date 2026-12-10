@@ -339,3 +339,57 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+/// `manifest` with its `[build]` table (mod format 3) saying the mod was made
+/// by `mod upgrade`, and from what: the tool the old table named, else the mod
+/// format it was (1: a bare game file, 2: a package without the table). The
+/// rest of the manifest is kept as written; `tempest mod pack` adds how the
+/// files ship.
+pub fn stamp_upgrade(manifest: &str, legacy: bool) -> String {
+    let is_header = |l: &str| {
+        let t = l.trim();
+        t.starts_with('[') && t.split('#').next().unwrap_or("").trim_end().ends_with(']')
+    };
+    let lines: Vec<&str> = manifest.lines().collect();
+    let start = lines.iter().position(|l| l.split('#').next().unwrap_or("").trim() == "[build]");
+    let (mut kept, mut table): (Vec<&str>, Vec<&str>) = (lines.clone(), Vec::new());
+    if let Some(start) = start {
+        let end = lines[start + 1..].iter().position(|l| is_header(l)).map(|e| start + 1 + e).unwrap_or(lines.len());
+        table = lines[start + 1..end].to_vec();
+        kept = lines[..start].iter().chain(&lines[end..]).copied().collect();
+    }
+    let value = |key: &str| {
+        table.iter().find_map(|l| {
+            let (k, v) = l.split_once('=')?;
+            (k.trim() == key).then(|| v.split('#').next().unwrap_or("").trim().trim_matches('"').to_string())
+        })
+    };
+    let from = match (legacy, value("tool")) {
+        (true, _) => "format 1".to_string(),
+        (false, Some(tool)) => match value("tool_version") {
+            Some(v) => format!("{tool} {v}"),
+            None => tool,
+        },
+        (false, None) => "format 2".to_string(),
+    };
+    let esc = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+    let mut out = kept.join("\n").trim_end().to_string();
+    out.push_str(&format!("\n\n[build]\nformat = 3\ntool = \"tempest-upgrade\"\nupgraded_from = {}\n", esc(&from)));
+    out
+}
+
+#[cfg(test)]
+mod stamp_tests {
+    use super::stamp_upgrade;
+
+    #[test]
+    fn replaces_the_build_table_and_keeps_the_rest() {
+        let m = "[mod]\nid = \"a\"\n\n[build]\nformat = 3\ntool = \"tempest-studio\"\ntool_version = \"1.0\"\n\n[[mod.authors]]\nname = \"x\"\n";
+        let out = stamp_upgrade(m, false);
+        assert!(out.contains("[[mod.authors]]\nname = \"x\""));
+        assert_eq!(out.matches("[build]").count(), 1);
+        assert!(out.ends_with("tool = \"tempest-upgrade\"\nupgraded_from = \"tempest-studio 1.0\"\n"));
+        assert!(stamp_upgrade("[mod]\nid = \"a\"\n", false).contains("upgraded_from = \"format 2\""));
+        assert!(stamp_upgrade("[mod]\nid = \"a\"\n", true).contains("upgraded_from = \"format 1\""));
+    }
+}

@@ -7,6 +7,7 @@ namespace Tempest.CLI.Mods;
 [JsonSerializable(typeof(List<ModAuthor>))]
 [JsonSerializable(typeof(ModInstallResult))]
 [JsonSerializable(typeof(ModUpgradeResult))]
+[JsonSerializable(typeof(ModCheckResult))]
 [JsonSerializable(typeof(ModConflictInfo))]
 [JsonSerializable(typeof(List<ModConflictInfo>))]
 [JsonSerializable(typeof(ModListResult))]

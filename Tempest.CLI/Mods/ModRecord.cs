@@ -41,6 +41,18 @@ public class ModConflictInfo
 }
 
 /// <summary>What <c>mod upgrade --json</c> prints.</summary>
+/// <summary>`tempest mod check`: what made a mod and whether it is of today's format.</summary>
+public class ModCheckResult
+{
+    public bool Success { get; set; }
+    public string? Error { get; set; }
+    public bool Current { get; set; }
+    public List<string> Reasons { get; set; } = [];
+    public ModBuild? Build { get; set; }
+    /// <summary>From when the launcher refuses an outdated mod (UTC).</summary>
+    public DateTime RefusedFrom { get; set; }
+}
+
 public class ModUpgradeResult
 {
     public bool Success { get; set; }
@@ -86,6 +98,16 @@ public class ModInstallResult
     public bool Deferred { get; set; }
     /// <summary>A <see cref="Deferred"/> mod that only needs the game's scripting runtime to reload it, so it can install while the game runs.</summary>
     public bool HotReloadable { get; set; }
+    /// <summary>
+    /// The mod is not of today's format (<see cref="ModBuild.Check"/>): installed with this notice until
+    /// <see cref="ModBuild.RefuseOutdatedFrom"/>, refused after it unless allowOutdated. The launcher
+    /// asks the user to get an updated version, or to upgrade the file (<c>tempest mod upgrade</c>).
+    /// </summary>
+    public bool Outdated { get; set; }
+    /// <summary>Why an <see cref="Outdated"/> mod is.</summary>
+    public List<string>? OutdatedReasons { get; set; }
+    /// <summary>From when an outdated mod is refused (UTC).</summary>
+    public DateTime? OutdatedRefusedFrom { get; set; }
 }
 
 public class ModListResult

@@ -869,7 +869,7 @@ impl Cooker {
             deps.push("tempest-scripting>=1.0.0".into());
         }
         let authors = if author.is_empty() { json!([]) } else { json!([{ "name": author, "link": link }]) };
-        (count, json!({ "dir": staging.to_string_lossy(), "id": id, "name": name, "version": version, "authors": authors, "readme": readme, "icon": icon, "dependencies": deps, "items": items, "compression": compression, "extras": extras }))
+        (count, json!({ "dir": staging.to_string_lossy(), "id": id, "name": name, "version": version, "authors": authors, "readme": readme, "icon": icon, "dependencies": deps, "items": items, "compression": compression, "extras": extras, "tool": "tempest-studio", "toolVersion": env!("CARGO_PKG_VERSION") }))
     }
 
     fn build_inner(&mut self, install_after: bool, fast_override: bool, cx: &mut Context<Self>) {

@@ -203,7 +203,8 @@ internal class ModCommands
     /// <param name="ignoreTempestVersion">Install even when the package needs a newer Tempest than this one</param>
     /// <param name="tempestVersion">The Tempest version to check "tempest" requirements against (the launcher passes its own; default: the version this CLI was built with)</param>
     /// <param name="defer">Run every check and stop before writing anything, reporting Deferred (the launcher queues installs this way while the game runs)</param>
-    public async Task Install([Argument] string path, [Argument] string modFile, bool replace = false, bool allowUntrusted = false, bool json = false, string? patch = null, bool noDeps = false, bool ignoreTempestVersion = false, string? tempestVersion = null, bool defer = false)
+    /// <param name="allowOutdated">Install a mod of an older format (whole game files, no build information) after the date such mods are refused from</param>
+    public async Task Install([Argument] string path, [Argument] string modFile, bool replace = false, bool allowUntrusted = false, bool json = false, string? patch = null, bool noDeps = false, bool ignoreTempestVersion = false, string? tempestVersion = null, bool defer = false, bool allowOutdated = false)
     {
         if (!string.IsNullOrWhiteSpace(tempestVersion)) Environment.SetEnvironmentVariable("TEMPEST_VERSION", tempestVersion);
         try
@@ -246,7 +247,7 @@ internal class ModCommands
                 }
             }
 
-            var result = await InstallOneAsync(path, modFile, replace, allowUntrusted, ignoreTempestVersion, modLock, defer);
+            var result = await InstallOneAsync(path, modFile, replace, allowUntrusted, ignoreTempestVersion, modLock, defer, allowOutdated);
             if (installedDeps.Count > 0) result.InstalledDependencies = installedDeps;
 
             PrintResult(result, json);
@@ -260,12 +261,32 @@ internal class ModCommands
     }
 
     /// <summary>Installs one package under <paramref name="modLock"/> and records it; the install result is returned as is.</summary>
-    private static async Task<ModInstallResult> InstallOneAsync(string path, string modFile, bool replace, bool allowUntrusted, bool ignoreTempestVersion, ModLock modLock, bool defer = false)
+    private static async Task<ModInstallResult> InstallOneAsync(string path, string modFile, bool replace, bool allowUntrusted, bool ignoreTempestVersion, ModLock modLock, bool defer = false, bool allowOutdated = false)
     {
+        // Mods older than today's format (a whole game file, no build information) are phased out:
+        // a notice until the cut-off date, then refused unless the user allows them.
+        var (current, reasons) = ModBuild.InspectFile(modFile).Check(GameFolderResolver.Resolve(path));
+        if (!current && !allowOutdated && DateTime.UtcNow >= ModBuild.RefuseOutdatedFrom)
+            return new ModInstallResult
+            {
+                Success = false,
+                Outdated = true,
+                OutdatedReasons = reasons,
+                OutdatedRefusedFrom = ModBuild.RefuseOutdatedFrom,
+                Message = $"'{Path.GetFileName(modFile)}' is outdated: {string.Join("; ", reasons)}. Get its latest version, or upgrade it with `tempest mod upgrade`; pass --allow-outdated to install it anyway.",
+            };
+        var outdated = (ModInstallResult r) =>
+        {
+            if (current) return r;
+            r.Outdated = true;
+            r.OutdatedReasons = reasons;
+            r.OutdatedRefusedFrom = ModBuild.RefuseOutdatedFrom;
+            return r;
+        };
         var installer = ModInstallerFactory.CreateForFile(modFile);
         // Legacy packages have no checks to run ahead; deferring them only reports so.
         if (defer && installer is not ModV2Installer)
-            return new ModInstallResult { Success = false, Deferred = true, Message = $"'{Path.GetFileName(modFile)}' was not installed (--defer)." };
+            return outdated(new ModInstallResult { Success = false, Deferred = true, Message = $"'{Path.GetFileName(modFile)}' was not installed (--defer)." });
         // Mods an install replaces give their files back, which the running game must accept again too.
         var filesBefore = ModGameFiles(LoadMetadata(path)).ToList();
         var result = installer is ModV2Installer v2
@@ -284,7 +305,7 @@ internal class ModCommands
             var changed = filesBefore.Except(filesAfter, StringComparer.OrdinalIgnoreCase).Concat(ModGameFiles([result.Mod]));
             Launcher.PackageHashes.ApplyToRunning(path, changed);
         }
-        return result;
+        return outdated(result);
     }
 
     /// <summary>The game files the mods replace or rebuild from deltas, enabled or not.</summary>
@@ -501,19 +522,20 @@ internal class ModCommands
     /// <param name="patch">Compatible patch, repeatable (e.g. --patch 0.56 --patch 0.57)</param>
     /// <param name="from">Start of a compatible patch range (inclusive)</param>
     /// <param name="to">End of a compatible patch range (inclusive); omit for "and later"</param>
+    /// <param name="anyPatch">Compatible with every patch (an open range)</param>
     /// <param name="summary">One-line summary; required for a new mod</param>
     /// <param name="tags">Comma-separated tags</param>
     /// <param name="changelog">What changed in this version</param>
     /// <param name="repository">Source repository URL</param>
     /// <param name="json">Output as JSON</param>
-    public async Task<int> Publish([Argument] string package, string[]? patch = null, string? from = null, string? to = null, string? summary = null, string? tags = null, string? changelog = null, string? repository = null, bool json = false)
+    public async Task<int> Publish([Argument] string package, string[]? patch = null, string? from = null, string? to = null, bool anyPatch = false, string? summary = null, string? tags = null, string? changelog = null, string? repository = null, bool json = false)
     {
         try
         {
             if (!File.Exists(package)) throw new FileNotFoundException("package not found", package);
             var compat = new RepoCompat { Patches = [.. patch ?? []] };
-            if (from != null || to != null) compat.Ranges.Add(new RepoCompatRange { From = from, To = to });
-            if (compat.Patches.Count == 0 && compat.Ranges.Count == 0) throw new Exception("declare compatibility: --patch <version> (repeatable), or --from <version> [--to <version>]");
+            if (from != null || to != null || anyPatch) compat.Ranges.Add(new RepoCompatRange { From = from, To = to });
+            if (compat.Patches.Count == 0 && compat.Ranges.Count == 0) throw new Exception("declare compatibility: --patch <version> (repeatable), --from <version> [--to <version>], or --any-patch");
             var listing = new RepoListing
             {
                 Compat = compat,
@@ -981,6 +1003,8 @@ internal class ModCommands
             if (result.Success)
             {
                 Console.WriteLine($"Success: {result.Message}");
+                if (result.Outdated)
+                    Console.WriteLine($"Outdated: {string.Join("; ", result.OutdatedReasons ?? [])}. Ask its author for an update or run `tempest mod upgrade`: from {ModBuild.RefuseOutdatedFrom:yyyy-MM-dd} such mods are refused.");
             }
             else if (result.Unverified)
             {
@@ -994,6 +1018,42 @@ internal class ModCommands
             {
                 Console.WriteLine($"Error: {result.Message}");
             }
+        }
+    }
+
+    /// <summary>Tells what made a mod and whether it is of today's format (deltas, build information); exits 1 when it is outdated</summary>
+    /// <param name="package">The mod: a .tempest or .zip package, a mod folder, or a game file of the first mod format</param>
+    /// <param name="game">A game folder: only files it has count as replaced whole (without it, files shipped whole are listed but not judged)</param>
+    /// <param name="json">Output as JSON</param>
+    public async Task<int> Check([Argument] string package, string? game = null, bool json = false)
+    {
+        try
+        {
+            ModBuild build;
+            if (Directory.Exists(package))
+                build = ModBuild.Inspect(await File.ReadAllTextAsync(Path.Combine(package, "manifest.toml")), ModBuild.EntriesOf(package));
+            else if (File.Exists(package))
+                build = ModBuild.InspectFile(package);
+            else
+                throw new Exception($"{package} does not exist");
+            var (current, reasons) = build.Check(game == null ? null : GameFolderResolver.Resolve(game));
+            var result = new ModCheckResult { Success = true, Current = current, Reasons = reasons, Build = build, RefusedFrom = ModBuild.RefuseOutdatedFrom };
+            if (json)
+                Console.WriteLine(JsonSerializer.Serialize(result, ModSourceGenerationContext.Default.ModCheckResult));
+            else
+            {
+                Console.WriteLine($"Format {build.Format}, made by {build.Tool}{(build.ToolVersion is { } v ? " " + v : "")}{(build.UpgradedFrom is { } u ? $" (upgraded from {u})" : "")}");
+                Console.WriteLine($"  {build.Deltas} delta(s), version {build.DeltaVersion}, {build.Compression}; {build.SharedObjects} shared object(s); {build.WholeFiles.Count} game-format file(s) whole");
+                foreach (var f in build.WholeFiles.Take(10)) Console.WriteLine($"    whole: {f}");
+                Console.WriteLine(current ? "Up to date." : $"Outdated: {string.Join("; ", reasons)}.");
+            }
+            return current ? 0 : 1;
+        }
+        catch (Exception ex)
+        {
+            if (json) Console.WriteLine(JsonSerializer.Serialize(new ModCheckResult { Success = false, Error = ex.Message }, ModSourceGenerationContext.Default.ModCheckResult));
+            else await Console.Error.WriteLineAsync($"Failed to check the mod: {ex.Message}");
+            return 2;
         }
     }
 
@@ -1027,17 +1087,31 @@ internal class ModCommands
         }
     }
 
-    /// <summary>Zips a mod folder into a package and seals it (CHECKSUMS, and a signature when <paramref name="secretKey"/> is given).</summary>
-    private static void PackDirectory(string sourceDir, string outputZip, PgpSecretKey? secretKey)
+    /// <summary>
+    /// Zips a mod folder into a package and seals it (CHECKSUMS, and a signature when
+    /// <paramref name="secretKey"/> is given). The package's manifest gets the <c>[build]</c> table
+    /// (<see cref="ModBuild"/>): the tool the folder's manifest names, as <paramref name="adjust"/>
+    /// changes it, and what the files are; the folder itself is left as it is.
+    /// </summary>
+    private static ModBuild PackDirectory(string sourceDir, string outputZip, PgpSecretKey? secretKey, Action<ModBuild>? adjust = null)
     {
+        var manifest = File.ReadAllText(Path.Combine(sourceDir, "manifest.toml"));
+        var build = ModBuild.Inspect(manifest, ModBuild.EntriesOf(sourceDir));
+        build.PackedBy = $"tempest {ModDependencies.TempestVersion ?? "dev"}";
+        adjust?.Invoke(build);
         if (File.Exists(outputZip)) File.Delete(outputZip);
         using (var archive = ZipFile.Open(outputZip, ZipArchiveMode.Create))
         {
             foreach (var file in Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories))
             {
                 var relativePath = Path.GetRelativePath(sourceDir, file).Replace('\\', '/');
-                if (!ModSigning.IsSealEntry(relativePath))
-                    archive.CreateEntryFromFile(file, relativePath);
+                if (ModSigning.IsSealEntry(relativePath)) continue;
+                if (relativePath == "manifest.toml")
+                {
+                    using var w = new StreamWriter(archive.CreateEntry(relativePath).Open(), new System.Text.UTF8Encoding(false));
+                    w.Write(build.WriteInto(manifest));
+                }
+                else archive.CreateEntryFromFile(file, relativePath);
             }
         }
         // Sealing reads the entries back, which a Create-mode archive cannot do.
@@ -1045,6 +1119,7 @@ internal class ModCommands
         {
             ModSigning.Seal(archive, secretKey);
         }
+        return build;
     }
 
     /// <summary>Rewrites a mod so that every game file it changes ships as a delta of today's format: whole files and older deltas are made again, smaller, and combine with other mods. The result is a new package next to the old one</summary>
@@ -1088,9 +1163,15 @@ internal class ModCommands
             if (process.ExitCode != 0)
                 throw new Exception(errors.LastOrDefault(l => l.Contains("error", StringComparison.OrdinalIgnoreCase))?.Trim() ?? $"upk exited {process.ExitCode}");
             using var report = JsonDocument.Parse(stdout);
-            PackDirectory(modDir, output, secretKey);
+            var upgradedFrom = await DescribeBuildAsync(input);
+            PackDirectory(modDir, output, secretKey, b =>
+            {
+                b.UpgradedFrom = upgradedFrom;
+                b.Tool = "tempest-upgrade";
+                b.ToolVersion = ModDependencies.TempestVersion;
+            });
 
-            var before = File.Exists(input) ? new FileInfo(input).Length : Directory.GetFiles(input, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length);
+            var beforeSize = File.Exists(input) ? new FileInfo(input).Length : Directory.GetFiles(input, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length);
             var after = new FileInfo(output).Length;
             if (json)
             {
@@ -1099,7 +1180,7 @@ internal class ModCommands
                 {
                     Success = true,
                     Output = output,
-                    Before = before,
+                    Before = beforeSize,
                     After = after,
                     Signed = secretKey != null,
                     Files = root.GetProperty("files").Clone(),
@@ -1120,7 +1201,7 @@ internal class ModCommands
                 };
                 Console.WriteLine(line);
             }
-            Console.WriteLine($"Upgraded '{Path.GetFileName(input)}' → '{output}': {Human(before)} → {Human(after)}");
+            Console.WriteLine($"Upgraded '{Path.GetFileName(input)}' → '{output}': {Human(beforeSize)} → {Human(after)}");
             if (secretKey != null)
                 Console.WriteLine($"Signed by {ModSigning.Describe(secretKey.PublicKey)}");
             else
@@ -1137,6 +1218,36 @@ internal class ModCommands
         {
             try { Directory.Delete(work, true); } catch { }
         }
+    }
+
+    /// <summary>What made a mod (a package, folder or bare game file), for <c>upgraded_from</c>: its tool and version, or its mod format when older than 3.</summary>
+    private static async Task<string> DescribeBuildAsync(string input)
+    {
+        string? manifest = null;
+        if (Directory.Exists(input))
+        {
+            var file = Path.Combine(input, "manifest.toml");
+            manifest = File.Exists(file) ? await File.ReadAllTextAsync(file) : null;
+        }
+        else
+        {
+            try
+            {
+                using var zip = ZipFile.OpenRead(input);
+                if (zip.GetEntry("manifest.toml") is { } entry)
+                {
+                    using var r = new StreamReader(entry.Open());
+                    manifest = await r.ReadToEndAsync();
+                }
+            }
+            catch (InvalidDataException)
+            {
+                // A bare .upk / .pck / .dat: the first mod format.
+            }
+        }
+        if (manifest == null) return "format 1";
+        var b = ModBuild.Declared(manifest);
+        return b.Format < ModBuild.CurrentFormat ? $"format {b.Format}" : b.Tool + (b.ToolVersion is { } v ? $" {v}" : "");
     }
 
     private static string Human(long bytes) => bytes switch

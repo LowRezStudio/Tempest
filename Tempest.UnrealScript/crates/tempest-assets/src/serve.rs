@@ -5519,7 +5519,8 @@ impl Server {
     }
 
     /// `mod.cook {dir, id, name, version, authors, readme, dependencies, icon,
-    /// items: [{source, target, kind, mode}], extras: [{src, dest}]}`: write
+    /// items: [{source, target, kind, mode}], extras: [{src, dest}], tool,
+    /// toolVersion}`: write
     /// a launcher mod folder (what `tempest mod pack` packages):
     /// `manifest.toml` (the launcher cooker's format), `README.md`,
     /// `icon.png`, every item as `deltas/<game path>.tdelta` or
@@ -5561,6 +5562,11 @@ impl Server {
                 m.push_str(&format!("link = {}\n", esc(link)));
             }
             m.push('\n');
+        }
+        // Who made the mod (mod format 3): `tempest mod pack` adds how its files ship.
+        m.push_str(&format!("[build]\nformat = 3\ntool = {}\n", esc(&opt_s(p, "tool").unwrap_or_else(|| "tempest-studio".into()))));
+        if let Some(v) = opt_s(p, "toolVersion").filter(|v| !v.is_empty()) {
+            m.push_str(&format!("tool_version = {}\n", esc(&v)));
         }
         std::fs::write(dir.join("manifest.toml"), m)?;
 
@@ -5782,7 +5788,7 @@ impl Server {
         let items: Vec<J> = cook.iter().map(|(_, e, t)| item(e, t)).collect();
         let compression = opt_s(p, "compression").unwrap_or_else(|| "small".into());
         self.mod_cook(&json!({ "dir": out.to_string_lossy(), "id": "upgrade", "items": items, "compression": compression }))?;
-        std::fs::write(out.join("manifest.toml"), &src.manifest)?;
+        std::fs::write(out.join("manifest.toml"), crate::upgrade::stamp_upgrade(&src.manifest, src.legacy))?;
 
         // Every new delta, checked against the file it stands for (in parallel).
         let made: Vec<(&(String, PathBuf, PathBuf), PathBuf)> = cook

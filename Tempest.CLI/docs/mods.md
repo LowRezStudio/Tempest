@@ -79,6 +79,32 @@ mod as `<name>-upgraded.tempest` by default, and signs it with `--key` (the auth
 not cover the new contents: an upgraded package with DLLs or Lua needs signing again to install).
 Clean HUD 7.5 MB → 0.94 MB, Golden Seris 38 MB → 2.2 MB, both install to byte-identical game files.
 
+## Mod format 3: build information
+
+Format 1 is a bare game file, format 2 a `.tempest` package; format 3 is a package whose
+`manifest.toml` has a `[build]` table (`Mods/ModBuild.cs`). The tool that made the mod folder writes
+`format = 3`, `tool` and `tool_version`: the Studio's cooker (`mod.cook {tool, toolVersion}`,
+`tempest-studio`), `mod upgrade` (`tempest-upgrade`, with `upgraded_from`: the old tool, or `format
+1` / `format 2`; `upgrade::stamp_upgrade` in Rust, the CLI sets it again when it packs), the
+launcher's converter (`tempest-launcher`, `packaging.ts`). `tempest mod pack` (and so every Studio
+build) rewrites the table in the package, never in the folder: the declared tool kept (`unknown`
+when none: packed by hand), plus `packed_by`, `deltas`, `whole_files` (`files/` entries of a kind
+deltas exist for: `.upk .u .umap .pck .dat`), `delta_version`, `compression` (`lzma`, `zstd`,
+`mixed`, `none`, from the magic of every delta's mini package and shared object) and
+`shared_objects`. Older launchers ignore the table.
+
+Readers never trust the declared facts: `ModBuild.Inspect` derives them from the files again, and
+`ModBuild.Check(game)` calls a mod **outdated** when it is format 1 or 2, or when it replaces game
+files whole (only files the given game folder has count, so new packages are fine; `mod upgrade`
+output is exempt, since it keeps a file whole only when no delta works or is smaller). `tempest mod
+check <pkg|folder> [--game <dir>] [--json]` prints this (exit 0 current, 1 outdated, 2 error); the
+mod repository should run it with a game folder on every upload and on its catalog. Install
+(`InstallOneAsync`, every installer): an outdated mod installs with `Outdated`, `OutdatedReasons`
+and `OutdatedRefusedFrom` in the result until `ModBuild.RefuseOutdatedFrom` (2027-01-11), and is
+refused after it unless `--allow-outdated`. Not done yet: the launcher shows neither the notice nor
+an "upgrade" action, its converter still makes whole-file packages instead of calling `mod upgrade`,
+and installed mods are not re-checked.
+
 ## Mod signing
 
 `.tempest` packages carry `CHECKSUMS` (sha256 per file), `CHECKSUMS.asc` (OpenPGP signature over it)

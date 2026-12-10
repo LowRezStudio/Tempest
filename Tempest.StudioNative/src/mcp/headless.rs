@@ -550,7 +550,7 @@ impl Inner {
             .join(id);
         let req = json!({
             "dir": staging.to_string_lossy(), "id": id, "name": a["name"].as_str().unwrap_or(id), "version": a["version"].as_str().unwrap_or("1.0.0"),
-            "compression": a["compression"].as_str().unwrap_or("small"), "items": items,
+            "compression": a["compression"].as_str().unwrap_or("small"), "items": items, "tool": "tempest-studio", "toolVersion": env!("CARGO_PKG_VERSION"),
         });
         let cooked = self.call("mod.cook", req).await?;
         if let Some(parent) = std::path::Path::new(out).parent() {
