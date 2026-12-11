@@ -1,16 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The native Studio's Windows bundle (studio-native-release.yml): the outer zip is the GitHub
-     artifact, the inner one is the release zip made by scripts/bundle.sh.
-     Slug in SignPath: studio-native -->
+     artifact, the inner one is the release zip made by scripts/bundle.sh. Slug in SignPath:
+     studio-native. Only files built from this repository are signed (not e_sqlite3.dll, SQLite's),
+     and each must carry its product name and the Studio's version (parameter "version"). -->
 <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+	<parameters>
+		<parameter name="version" required="true" />
+	</parameters>
 	<zip-file>
 		<zip-file path="Tempest-Studio-Native-*-windows-*.zip">
 			<directory path="tempest-studio-native">
-				<pe-file-set>
-					<include path="*.exe" max-matches="unbounded" />
-					<include path="*.dll" min-matches="0" max-matches="unbounded" />
+				<pe-file path="tempest-studio.exe" product-name="Tempest Studio Native" product-version="${version}">
+					<authenticode-sign />
+				</pe-file>
+				<pe-file-set product-name="Tempest" product-version="${version}">
+					<include path="tempest.exe" />
+					<include path="upk.exe" />
 					<for-each>
-						<authenticode-sign description="Tempest Studio Native" description-url="https://github.com/LowRezStudio/Tempest" />
+						<authenticode-sign />
 					</for-each>
 				</pe-file-set>
 			</directory>

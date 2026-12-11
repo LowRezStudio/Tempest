@@ -7734,6 +7734,7 @@ dependencies = [
  "ttf-parser",
  "usvg 0.48.1",
  "vorbis_rs",
+ "winresource",
  "xz2",
  "zip",
  "zstd",

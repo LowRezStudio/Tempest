@@ -6,6 +6,12 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <PublishAot>true</PublishAot>
+        <!-- The Windows exe's version resource; signing (.signpath) requires its product name and
+             version. The version is the app's this CLI ships with (-p:Version=, set by the launcher's
+             build-cli.js and the Studio's bundle.sh), without a commit hash appended. -->
+        <Product>Tempest</Product>
+        <Company>LowRezStudio</Company>
+        <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     </PropertyGroup>
 
     <ItemGroup Condition="$([MSBuild]::IsOSUnixLike()) And '$(PublishAot)' != 'true'">

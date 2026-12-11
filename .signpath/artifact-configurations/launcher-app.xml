@@ -1,17 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The launcher's own binaries, taken from electron-builder's win-unpacked folder before the
-     installer is built from it (release.yml). Slug in SignPath: launcher-app -->
+     installer is built from it (release.yml). Slug in SignPath: launcher-app.
+     Only files built from this repository are signed (e_sqlite3.dll, SQLite's, is not sent), and
+     each must carry its product name and the launcher's version (parameter "version"). -->
 <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+	<parameters>
+		<parameter name="version" required="true" />
+	</parameters>
 	<zip-file>
-		<pe-file path="Tempest Launcher.exe">
-			<authenticode-sign description="Tempest Launcher" description-url="https://github.com/LowRezStudio/Tempest" />
+		<pe-file path="Tempest Launcher.exe" product-name="Tempest Launcher" product-version="${version}">
+			<authenticode-sign />
 		</pe-file>
 		<directory path="resources/binaries">
-			<pe-file-set>
-				<include path="*.exe" max-matches="unbounded" />
-				<include path="*.dll" min-matches="0" max-matches="unbounded" />
+			<pe-file-set product-name="Tempest" product-version="${version}">
+				<include path="tempest.exe" />
+				<include path="upk.exe" />
+				<include path="faststart-windows_x86_64.dll" />
 				<for-each>
-					<authenticode-sign description="Tempest" description-url="https://github.com/LowRezStudio/Tempest" />
+					<authenticode-sign />
 				</for-each>
 			</pe-file-set>
 		</directory>

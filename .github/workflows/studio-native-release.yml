@@ -15,7 +15,8 @@ run-name: Studio Native release ${{ github.ref_name }}
 # variables SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG and
 # SIGNPATH_SIGNING_POLICY_SLUG and the secret SIGNPATH_API_TOKEN; without them
 # the bundle is unsigned. The artifact configuration is
-# .signpath/artifact-configurations/studio-native.xml.
+# .signpath/artifact-configurations/studio-native.xml; the code signing policy
+# is in the README.
 on:
   push:
     tags:
@@ -24,6 +25,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   release:
@@ -41,6 +43,8 @@ jobs:
           git fetch --force --depth=1 origin "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME" 2>/dev/null || true
           notes=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME" 2>/dev/null || echo "")
           version="${GITHUB_REF_NAME#studio-native-v}"
+          # Code signing policy: SignPath Foundation's terms want it on every release page.
+          notes="$notes"$'\n\n'"[Code signing policy](https://github.com/$GITHUB_REPOSITORY#code-signing-policy): free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)."
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release edit "$GITHUB_REF_NAME" --draft --notes "$notes"
           else
@@ -129,19 +133,45 @@ jobs:
         shell: bash
         run: Tempest.StudioNative/scripts/bundle.sh dist
 
-      # SignPath signs the exes and DLLs inside the bundle zip and hands the
-      # zip back; its checksum is written again for the updater.
+      # SignPath signs the exes inside the bundle zip, uploaded as a GitHub
+      # artifact so it can check the zip comes from this repository's build,
+      # and hands the zip back after an approver allows it; its checksum is
+      # written again for the updater.
+      - name: Read the Studio version
+        if: env.SIGN == 'true'
+        id: version
+        shell: bash
+        run: echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' Tempest.StudioNative/Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the bundle to sign
+        if: env.SIGN == 'true'
+        id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-studio-native
+          path: dist/Tempest-Studio-Native-*-windows-*.zip
+          if-no-files-found: error
+
       - name: Sign the Windows bundle
         if: env.SIGN == 'true'
-        shell: pwsh
-        env:
-          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
-          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          SIGNPATH_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-        run: >
-          ./.github/scripts/signpath-sign.ps1 -Configuration studio-native
-          -Root dist -Paths 'Tempest-Studio-Native-*-windows-*.zip'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: studio-native
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.version.outputs.version }}"
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: ${{ runner.temp }}/signed
+
+      - name: Put the signed bundle back
+        if: env.SIGN == 'true'
+        shell: bash
+        run: cp -R "$RUNNER_TEMP/signed/." dist/
 
       - name: Write the signed bundle's checksum
         if: env.SIGN == 'true'

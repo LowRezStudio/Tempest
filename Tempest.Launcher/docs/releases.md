@@ -29,15 +29,23 @@ Signing is on when the repository has the variables `SIGNPATH_ORGANIZATION_ID`,
 `SIGNPATH_PROJECT_SLUG` and `SIGNPATH_SIGNING_POLICY_SLUG` and the secret `SIGNPATH_API_TOKEN`;
 without them the Windows build is unsigned and published by electron-builder as before.
 
-SignPath signs files sent to it, so electron-builder cannot sign during its build. The Windows job
-runs `electron-builder --dir`, has `Tempest Launcher.exe` and `resources/binaries/*.{exe,dll}`
-signed (`launcher-app`), builds the NSIS installer with `--prepackaged`, has it signed
-(`launcher-installer`), then `electron/scripts/refresh-update-info.js` rebuilds `latest.yml` and the
-blockmap for the signed installer and the job attaches the three files to the draft release itself.
-`.github/scripts/signpath-sign.ps1` does the submitting (SignPath's PowerShell module, files zipped
-with their paths, signed copies unpacked in place). The artifact configurations are kept in
-`.signpath/artifact-configurations/`; SignPath does not read them from the repository, paste a
-changed one into the project there.
+SignPath signs files the workflow uploads as GitHub artifacts (its action,
+`signpath/github-action-submit-signing-request`, lets it verify they come from this repository's
+build), so electron-builder cannot sign during its build. The Windows job runs
+`electron-builder --dir`, has `Tempest Launcher.exe` and our own `resources/binaries` files
+(`tempest.exe`, `upk.exe`, the faststart DLL; not SQLite's `e_sqlite3.dll`) signed (`launcher-app`),
+builds the NSIS installer with `--prepackaged`, has it signed (`launcher-installer`), then
+`electron/scripts/refresh-update-info.js` rebuilds `latest.yml` and the blockmap for the signed
+installer and the job attaches the three files to the draft release itself. Each request waits for
+an approver in SignPath.
+
+The artifact configurations are kept in `.signpath/artifact-configurations/`; SignPath does not read
+them from the repository, paste a changed one into the project there. They require every signed
+file's product name and version (the launcher's, parameter `version`): `build-cli.js` passes it to
+the CLI (`-p:Version`), upk (`TEMPEST_VERSION`, `crates/tempest-assets/build.rs`) and faststart
+(`-Dversion`, `Tempest.Utils/build.zig`). The terms of the SignPath Foundation certificate
+(https://signpath.org/terms) also want the README's "Code signing policy" kept current and a link to
+it on every release page, which the release job adds under the tag notes.
 
 ## Releasing
 

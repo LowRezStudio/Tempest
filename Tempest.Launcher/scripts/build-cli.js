@@ -12,7 +12,8 @@ const binariesDir = path.join(root, "electron", "resources", "binaries");
 fs.rmSync(binariesDir, { recursive: true, force: true });
 fs.mkdirSync(binariesDir, { recursive: true });
 
-// The CLI checks mods' "tempest" version requirements against the launcher version it ships with.
+// The CLI checks mods' "tempest" version requirements against the launcher version it ships with,
+// and every sidecar carries it as its product version (code signing requires one per build).
 const version = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
 
 // Copies the outputs a zig build installed, failing when it produced none.
@@ -40,7 +41,7 @@ const zig =
 // Win64 client, cross-compiled whatever the host is.
 const buildFastStart = async () => {
 	const pkg = path.join(repo, "Tempest.Utils");
-	await $`${zig} build -Doptimize=ReleaseSafe`.cwd(pkg);
+	await $`${zig} build -Doptimize=ReleaseSafe -Dversion=${version}`.cwd(pkg);
 	installFrom(
 		path.join(pkg, "zig-out", "bin"),
 		(f) => f.startsWith("faststart") && !f.toLowerCase().endsWith(".pdb"),
@@ -53,16 +54,17 @@ const buildFastStart = async () => {
 // sum.
 await Promise.all([
 	// AOT publish, with the zig injector it ships for Wine (BuildZigInject).
-	$`dotnet publish ../Tempest.CLI -c Release -o ${binariesDir} -p:TempestVersion=${version}`.cwd(
+	$`dotnet publish ../Tempest.CLI -c Release -o ${binariesDir} -p:TempestVersion=${version} -p:Version=${version}`.cwd(
 		root,
 	),
 	// The upk tool applies mod deltas (deltas/<game path>.tdelta package entries)
 	// for the CLI, which looks for it next to its own executable, and
 	// LZO-compresses packages for the launcher's cooker.
 	(async () => {
-		await $`cargo build --release -p tempest-assets`.cwd(
-			path.join(repo, "Tempest.UnrealScript"),
-		);
+		// TEMPEST_VERSION: the version upk.exe's resources carry (crates/tempest-assets/build.rs).
+		await $`cargo build --release -p tempest-assets`
+			.cwd(path.join(repo, "Tempest.UnrealScript"))
+			.env("TEMPEST_VERSION", version);
 		const upkName = process.platform === "win32" ? "upk.exe" : "upk";
 		fs.copyFileSync(
 			path.join(repo, "Tempest.UnrealScript", "target", "release", upkName),

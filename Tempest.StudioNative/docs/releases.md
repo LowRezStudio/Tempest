@@ -33,7 +33,9 @@ Windows have no console (`windows_subsystem`) and carry the icon (`build.rs`, wi
 
 **Windows code signing** (SignPath): with the repository variables `SIGNPATH_ORGANIZATION_ID`,
 `SIGNPATH_PROJECT_SLUG` and `SIGNPATH_SIGNING_POLICY_SLUG` and the secret `SIGNPATH_API_TOKEN`, the
-release workflow sends the Windows zip to SignPath (`.github/scripts/signpath-sign.ps1`), which
-signs the exes and DLLs inside it (artifact configuration `studio-native`, kept in
-`.signpath/artifact-configurations/studio-native.xml` and pasted into the SignPath project), and
-writes the `.sha256` again. Without the variables the bundle is unsigned.
+release workflow uploads the Windows zip as an artifact and sends it to SignPath with its GitHub
+action, which, once an approver allows it, signs the exes inside it (`tempest-studio.exe`,
+`tempest.exe`, `upk.exe`; artifact configuration `studio-native`, kept in
+`.signpath/artifact-configurations/studio-native.xml` and pasted into the SignPath project; each must
+carry its product name and the Studio's version, which `bundle.sh` passes to the CLI and upk), and
+writes the `.sha256` again. The release notes get a link to the README's code signing policy. Without the variables the bundle is unsigned.

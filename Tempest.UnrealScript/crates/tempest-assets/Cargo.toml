@@ -12,6 +12,9 @@ name = "tempest_assets"
 name = "upk"
 path = "src/bin/upk.rs"
 
+[build-dependencies]
+winresource = "0.1"
+
 [dependencies]
 tempest-upk = { path = "../tempest-upk" }
 tempest-unrealscript = { path = "../tempest-unrealscript" }

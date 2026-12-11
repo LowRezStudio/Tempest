@@ -49,13 +49,14 @@ if [[ -z ${STUDIO_BIN:-} ]]; then
 	STUDIO_BIN=$here/target/release/tempest-studio$exe
 fi
 if [[ -z ${UPK:-} ]]; then
-	(cd "$repo/Tempest.UnrealScript" && cargo build --release -p tempest-assets --bin upk)
+	# TEMPEST_VERSION / -p:Version: the product version upk and tempest carry on Windows (code signing).
+	(cd "$repo/Tempest.UnrealScript" && TEMPEST_VERSION=$version cargo build --release -p tempest-assets --bin upk)
 	UPK=$repo/Tempest.UnrealScript/target/release/upk$exe
 fi
 if [[ -z ${CLI_DIR:-} ]]; then
 	CLI_DIR=$out/cli-publish
 	rm -rf "$CLI_DIR"
-	dotnet publish "$repo/Tempest.CLI" -c Release -o "$CLI_DIR"
+	dotnet publish "$repo/Tempest.CLI" -c Release -o "$CLI_DIR" -p:Version="$version"
 fi
 
 stage=$out/stage

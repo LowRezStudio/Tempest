@@ -43,10 +43,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NOTES: ${{ steps.notes.outputs.notes }}
         run: |
+          # Code signing policy: SignPath Foundation's terms want it on every release page.
+          body="$NOTES"$'\n\n'"[Code signing policy](https://github.com/$GITHUB_REPOSITORY#code-signing-policy): free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)."
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" --draft --notes "$NOTES"
+            gh release edit "$GITHUB_REF_NAME" --draft --notes "$body"
           else
-            gh release create "$GITHUB_REF_NAME" --draft --title "Tempest Launcher $GITHUB_REF_NAME" --notes "$NOTES"
+            gh release create "$GITHUB_REF_NAME" --draft --title "Tempest Launcher $GITHUB_REF_NAME" --notes "$body"
           fi
 
   build:
@@ -73,7 +75,8 @@ jobs:
       # variables SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG and
       # SIGNPATH_SIGNING_POLICY_SLUG and the secret SIGNPATH_API_TOKEN;
       # without them the build is unsigned. The artifact configurations are in
-      # .signpath/artifact-configurations.
+      # .signpath/artifact-configurations; the code signing policy is in the
+      # README.
       SIGN: ${{ matrix.platform == 'windows-latest' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
       SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
       SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
@@ -163,38 +166,92 @@ jobs:
         # workflow_dispatch has no tag, so just build the artifacts.
         run: npx electron-builder --publish ${{ startsWith(github.ref, 'refs/tags/') && 'always' || 'never' }}
 
-      # Signed Windows build. SignPath signs files the workflow sends it, so
-      # electron-builder cannot sign while it builds: the app is packaged, its
-      # binaries are signed, the installer is built from them and signed in
-      # turn, then attached to the release by hand.
+      # Signed Windows build. SignPath signs files the workflow uploads as
+      # GitHub artifacts (so it can check they come from this repository's
+      # build), so electron-builder cannot sign while it builds: the app is
+      # packaged, its binaries are signed, the installer is built from them and
+      # signed in turn, then attached to the release by hand. Each signing
+      # request waits for an approver in SignPath.
       - name: Package the app (unsigned)
         if: env.SIGN == 'true'
         working-directory: Tempest.Launcher/electron
         run: npx electron-builder --dir --publish never
 
+      - name: Read the launcher version
+        if: env.SIGN == 'true'
+        id: version
+        shell: bash
+        run: echo "version=$(node -p "require('./Tempest.Launcher/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      # Only files built from this repository: not e_sqlite3.dll (SQLite's).
+      - name: Upload the binaries to sign
+        if: env.SIGN == 'true'
+        id: unsigned-app
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-launcher-app
+          path: |
+            Tempest.Launcher/dist/win-unpacked/Tempest Launcher.exe
+            Tempest.Launcher/dist/win-unpacked/resources/binaries/tempest.exe
+            Tempest.Launcher/dist/win-unpacked/resources/binaries/upk.exe
+            Tempest.Launcher/dist/win-unpacked/resources/binaries/faststart-windows_x86_64.dll
+          if-no-files-found: error
+
       - name: Sign the binaries
         if: env.SIGN == 'true'
-        shell: pwsh
-        env:
-          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
-        run: >
-          ./.github/scripts/signpath-sign.ps1 -Configuration launcher-app
-          -Root Tempest.Launcher/dist/win-unpacked
-          -Paths 'Tempest Launcher.exe','resources/binaries/*.exe','resources/binaries/*.dll'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          artifact-configuration-slug: launcher-app
+          github-artifact-id: ${{ steps.unsigned-app.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.version.outputs.version }}"
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: ${{ runner.temp }}/signed-app
+
+      - name: Put the signed binaries back
+        if: env.SIGN == 'true'
+        shell: bash
+        run: cp -R "$RUNNER_TEMP/signed-app/." Tempest.Launcher/dist/win-unpacked/
 
       - name: Build the installer from the signed binaries
         if: env.SIGN == 'true'
         working-directory: Tempest.Launcher/electron
         run: npx electron-builder --prepackaged ../dist/win-unpacked --publish never
 
+      - name: Upload the installer to sign
+        if: env.SIGN == 'true'
+        id: unsigned-installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-launcher-installer
+          path: Tempest.Launcher/dist/Tempest Launcher Setup *.exe
+          if-no-files-found: error
+
       - name: Sign the installer
         if: env.SIGN == 'true'
-        shell: pwsh
-        env:
-          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
-        run: >
-          ./.github/scripts/signpath-sign.ps1 -Configuration launcher-installer
-          -Root Tempest.Launcher/dist -Paths 'Tempest Launcher Setup *.exe'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          artifact-configuration-slug: launcher-installer
+          github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.version.outputs.version }}"
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: ${{ runner.temp }}/signed-installer
+
+      - name: Put the signed installer back
+        if: env.SIGN == 'true'
+        shell: bash
+        run: cp -R "$RUNNER_TEMP/signed-installer/." Tempest.Launcher/dist/
 
       # The signature changed the installer: latest.yml and the blockmap are
       # rebuilt for it. The release gets the names electron-builder publishes
