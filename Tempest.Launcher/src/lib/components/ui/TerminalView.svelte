@@ -30,6 +30,7 @@
 
 	const scrollback = new Scrollback();
 	let pinned = true;
+	let previousScrollTop = 0;
 	let frame = 0;
 
 	function prefixOf(source: string): string {
@@ -43,12 +44,14 @@
 	async function scrollToBottom(): Promise<void> {
 		await tick();
 		const element = viewport;
-		if (!element) return;
+		if (!element || !pinned) return;
 		element.scrollTop = element.scrollHeight;
-		pinned = true;
+		previousScrollTop = element.scrollTop;
 		// Offscreen lines are laid out lazily, so the real height settles a frame later.
 		requestAnimationFrame(() => {
-			if (pinned) element.scrollTop = element.scrollHeight;
+			if (!pinned || viewport !== element) return;
+			element.scrollTop = element.scrollHeight;
+			previousScrollTop = element.scrollTop;
 		});
 	}
 
@@ -66,7 +69,13 @@
 	function handleScroll(): void {
 		const element = viewport;
 		if (!element) return;
-		pinned = element.scrollHeight - element.scrollTop - element.clientHeight <= PIN_SLACK;
+		const scrollTop = element.scrollTop;
+		const atBottom = element.scrollHeight - scrollTop - element.clientHeight <= PIN_SLACK;
+		// Content changes can move the bottom without the user scrolling. Only an
+		// upward scroll pauses following; returning to the bottom resumes it.
+		if (scrollTop < previousScrollTop) pinned = false;
+		else if (scrollTop > previousScrollTop && atBottom) pinned = true;
+		previousScrollTop = scrollTop;
 	}
 
 	async function handleContextMenu(event: MouseEvent): Promise<void> {
@@ -92,7 +101,10 @@
 
 	$effect(() => {
 		// A stream that is gone (cleared or filtered) restarts the follow state.
-		if (scrollback.sync(logs)) pinned = true;
+		if (scrollback.sync(logs)) {
+			pinned = true;
+			previousScrollTop = 0;
+		}
 		requestFrame();
 	});
 
