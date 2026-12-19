@@ -19,7 +19,6 @@
 	import { createRepoUpdatesQuery, updatableMods } from "$lib/queries/repo";
 	import { instanceMap } from "$lib/stores/instance.svelte";
 	import { processesList } from "$lib/stores/processes.svelte";
-	import { modDeveloper } from "$lib/stores/settings.svelte";
 	import { addToast } from "$lib/stores/ui.svelte";
 	import type { ModRecord } from "$lib/core/mods";
 
@@ -30,9 +29,7 @@
 	$effect(() => {
 		const tab = page.url.searchParams.get("tab");
 		activeTab =
-			tab === "settings" || tab === "browse" || (tab === "presets" && modDeveloper.value)
-				? tab
-				: "content";
+			tab === "settings" || tab === "browse" || tab === "presets" ? tab : "content";
 	});
 
 	const instance = $derived(instanceMap.value[page.params.id!]);
@@ -131,15 +128,12 @@
 			tabs={[
 				{ name: m.instance_content(), value: "content", count: modsQuery.data?.length },
 				{ name: m.instance_browse(), value: "browse" },
-				...(modDeveloper.value
-					? [{ name: m.instance_presets(), value: "presets" as const }]
-					: []),
+				{ name: m.instance_presets(), value: "presets" },
 				{ name: m.settings_title(), value: "settings" },
 			]}
 			bind:activeTab
 			{updateCount}
 			onShowUpdates={() => openModUpdates(instance.path)}
-			onManagePresets={() => (activeTab = "presets")}
 			actions={activeTab === "content" && modsList.length > 0 ? modActions : undefined}
 		/>
 	{/if}
@@ -193,7 +187,7 @@
 					{/if}
 				</div>
 			</div>
-		{:else if activeTab === "presets" && modDeveloper.value}
+		{:else if activeTab === "presets"}
 			{#if instance}
 				<InstancePresetsTab {instance} />
 			{/if}

@@ -1,28 +1,22 @@
 <script lang="ts" generics="T extends string">
 	import {
-		Check,
-		ChevronDown,
 		CircleArrowUp,
 		Clock,
 		CloudDownload,
 		Cpu,
 		FolderOpen,
 		Play,
-		SlidersHorizontal,
 		Square,
 		Terminal,
 	} from "@lucide/svelte";
 	import { Tabs } from "bits-ui";
-	import PopoverMenu from "$lib/components/ui/PopoverMenu.svelte";
-	import PopoverMenuItem from "$lib/components/ui/PopoverMenuItem.svelte";
-	import { activePreset, applyLaunchPreset, launchArgs, launchPresets } from "$lib/core/presets";
+	import { activePreset, launchArgs } from "$lib/core/presets";
 	import { cancelScheduledLaunch, isLaunchScheduled } from "$lib/mods/launch.svelte";
 	import { relativeDate } from "$lib/mods/listing";
 	import { m } from "$lib/paraglide/messages";
 	import { openPath } from "$lib/platform/api";
 	import { createKillGameMutation, createLaunchGameMutation } from "$lib/queries/core";
 	import { processesList } from "$lib/stores/processes.svelte";
-	import { modDeveloper } from "$lib/stores/settings.svelte";
 	import { addToast } from "$lib/stores/ui.svelte";
 	import { getInstanceColor } from "$lib/utils/color";
 	import { loadingScreensOf, patchSummary } from "$lib/utils/versions";
@@ -39,7 +33,6 @@
 		/** Mod updates the repository has for it */
 		updateCount?: number;
 		onShowUpdates?: () => void;
-		onManagePresets?: () => void;
 		/** The open tab's own controls, on the tabs' row */
 		actions?: Snippet;
 	}
@@ -50,7 +43,6 @@
 		activeTab = $bindable(),
 		updateCount = 0,
 		onShowUpdates,
-		onManagePresets,
 		actions,
 	}: Props<T> = $props();
 
@@ -208,67 +200,26 @@
 		</div>
 		<div class="flex shrink-0 items-center gap-2">
 			<InstanceSessionControls {instance} {busy} variant="header" />
-			<div class="join">
-				<button
-					class="btn join-item min-w-32"
-					class:btn-success={!running}
-					class:btn-error={running}
-					disabled={!scheduled && (busy || (!running && phase !== "prepared"))}
-					aria-busy={busy || phase === "setup"}
-					title={scheduled ? m.common_cancel_scheduled_launch() : undefined}
-					onclick={toggle}
-				>
-					{#if scheduled}
-						<Square size={16} />
-					{:else if busy || phase === "setup"}
-						<span class="loading loading-spinner loading-xs"></span>
-					{:else if running}
-						<Square size={16} />
-					{:else}
-						<Play size={16} />
-					{/if}
-					<span class="max-w-40 truncate">{playLabel}</span>
-				</button>
-				{#if modDeveloper.value}
-					<PopoverMenu
-						triggerClass="btn join-item btn-square {running
-							? 'btn-error'
-							: 'btn-success'}"
-						triggerLabel={m.instance_presets()}
-					>
-						{#snippet trigger()}
-							<ChevronDown size={16} />
-						{/snippet}
-						{#snippet children()}
-							{#each launchPresets.value as preset (preset.id)}
-								<PopoverMenuItem
-									onclick={() => applyLaunchPreset(instance, preset)}
-									title={preset.args.join(" ")}
-								>
-									<span class="flex w-4 shrink-0 justify-center">
-										{#if selectedPreset?.id === preset.id}
-											<Check size={14} />
-										{/if}
-									</span>
-									<span class="flex-1 truncate">
-										{preset.title || m.instance_preset_untitled()}
-									</span>
-								</PopoverMenuItem>
-							{/each}
-							{#if launchPresets.value.length > 0}
-								<li
-									role="separator"
-									class="border-base-content/10 my-1 border-t"
-								></li>
-							{/if}
-							<PopoverMenuItem onclick={onManagePresets}>
-								<SlidersHorizontal size={16} />
-								{m.instance_preset_manage()}
-							</PopoverMenuItem>
-						{/snippet}
-					</PopoverMenu>
+			<button
+				class="btn min-w-32"
+				class:btn-success={!running}
+				class:btn-error={running}
+				disabled={!scheduled && (busy || (!running && phase !== "prepared"))}
+				aria-busy={busy || phase === "setup"}
+				title={scheduled ? m.common_cancel_scheduled_launch() : undefined}
+				onclick={toggle}
+			>
+				{#if scheduled}
+					<Square size={16} />
+				{:else if busy || phase === "setup"}
+					<span class="loading loading-spinner loading-xs"></span>
+				{:else if running}
+					<Square size={16} />
+				{:else}
+					<Play size={16} />
 				{/if}
-			</div>
+				<span class="max-w-40 truncate">{playLabel}</span>
+			</button>
 			<button
 				class="{secondary} btn-square"
 				title={m.instancemenu_browse_folder()}
