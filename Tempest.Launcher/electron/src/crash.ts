@@ -89,8 +89,9 @@ handle("crash:inspect", async (_event, { folders, startedAt, exitCode }) => {
 			};
 	included.push(...dev.files, ...modules.files);
 	const diagnosticWarnings = [...dev.warnings, ...modules.warnings];
-	if (diagnosticWarnings.length)
+	if (diagnosticWarnings.length) {
 		included.push({ name: "diagnostics-warnings.txt", text: diagnosticWarnings.join("\n") });
+	}
 
 	const summary: CrashSummary = {
 		id: crypto.randomUUID(),
@@ -148,8 +149,9 @@ async function buildReport(
 	if (includeDump && crash.dumpPath) {
 		entries.push({ path: "crash.dmp", data: await fs.readFile(crash.dumpPath) });
 	}
-	if (includeSystemInfo)
+	if (includeSystemInfo) {
 		entries.push({ path: "system-information.txt", data: collectSystemInfo() });
+	}
 	return { crash, zip: buildZip(entries) };
 }
 

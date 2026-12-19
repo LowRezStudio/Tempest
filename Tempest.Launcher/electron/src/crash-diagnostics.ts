@@ -29,8 +29,9 @@ async function readLimited(file: string, limit: number): Promise<Buffer> {
 			length += bytesRead;
 		}
 		if (length > limit) throw new Error(`Diagnostic file exceeds its ${limit}-byte limit.`);
-		if (length > info.size)
+		if (length > info.size) {
 			throw new Error("Diagnostic file grew while it was being collected.");
+		}
 		return buffer.subarray(0, length);
 	} finally {
 		await opened.close();
@@ -73,14 +74,16 @@ export async function collectDevMods(
 		const resolved = await fs.realpath(folder);
 		const root = await fs.realpath(directory);
 		const within = path.relative(root, resolved);
-		if (within.startsWith("..") || path.isAbsolute(within))
+		if (within.startsWith("..") || path.isAbsolute(within)) {
 			throw new Error("Dev-mod directory escapes its root.");
+		}
 		const entries = await fs.readdir(folder, { withFileTypes: true });
 		for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
 			if (entry.name.startsWith(".")) continue;
 			if (++visited > MAX_DEV_FILES) {
-				if (visited === MAX_DEV_FILES + 1)
+				if (visited === MAX_DEV_FILES + 1) {
 					warn(`Dev-mod collection stopped at ${MAX_DEV_FILES} entries.`);
+				}
 				return;
 			}
 			const file = path.join(folder, entry.name);
@@ -104,8 +107,9 @@ export async function collectDevMods(
 				}
 				const realFile = await fs.realpath(file);
 				const within = path.relative(root, realFile);
-				if (within.startsWith("..") || path.isAbsolute(within))
+				if (within.startsWith("..") || path.isAbsolute(within)) {
 					throw new Error("Dev-mod file escapes its root.");
+				}
 				const data = await readLimited(realFile, MAX_FILE_BYTES);
 				if (data.length > MAX_FILE_BYTES || bytes + data.length > MAX_DEV_BYTES) {
 					warn(`Skipped ${name}: file grew beyond the source/config attachment limit.`);
@@ -178,13 +182,15 @@ export async function collectModuleSnapshot(
 		) {
 			throw new Error("Invalid module snapshot format.");
 		}
-		if (snapshot.complete !== true)
+		if (snapshot.complete !== true) {
 			result.warnings.push("Loaded-module collection was incomplete.");
+		}
 		for (const error of snapshot.errors) {
 			if (typeof error === "string") result.warnings.push(redactDiagnostics(error));
 		}
-		if (!snapshot.modules.length)
+		if (!snapshot.modules.length) {
 			result.warnings.push("No loaded modules could be observed for this session.");
+		}
 		const modules = snapshot.modules.map((module: unknown) => {
 			if (!isRecord(module) || typeof module.path !== "string" || !module.path.trim()) {
 				throw new Error("Invalid module path in snapshot.");
@@ -205,10 +211,11 @@ export async function collectModuleSnapshot(
 			};
 		});
 		const failed = modules.filter((module) => module.error).length;
-		if (failed)
+		if (failed) {
 			result.warnings.push(
 				`SHA-256 could not be collected for ${failed} module(s); see loaded-modules.json.`,
 			);
+		}
 		result.files.push({
 			name: "loaded-modules.json",
 			text: JSON.stringify(

@@ -27,8 +27,8 @@ const manifest = path.join(dist, "latest.yml");
 let replaced = 0;
 const text = fs
 	.readFileSync(manifest, "utf8")
-	.replace(/^(\s*(?:- )?sha512: ).*$/gm, (_, key) => (replaced++, `${key}${sha512}`))
-	.replace(/^(\s*(?:- )?size: ).*$/gm, (_, key) => (replaced++, `${key}${size}`));
+	.replaceAll(/^(\s*(?:- )?sha512: ).*$/gm, (_, key) => (replaced++, `${key}${sha512}`))
+	.replaceAll(/^(\s*(?:- )?size: ).*$/gm, (_, key) => (replaced++, `${key}${size}`));
 // One file entry (sha512 and size) and the top-level sha512.
 if (replaced !== 3) throw new Error(`${manifest}: unexpected layout, ${replaced} fields replaced`);
 fs.writeFileSync(manifest, text);

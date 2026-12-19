@@ -24,13 +24,14 @@ export function watchGameLogFolders(
 		if (match) {
 			command.stderr.removeListener("data", onData);
 			const [logs, temp, modules, devMods] = match[1].split("\t");
-			if (logs && temp)
+			if (logs && temp) {
 				onFolders({
 					logs,
 					temp,
 					modules: modules || undefined,
 					devMods: devMods || undefined,
 				});
+			}
 		} else {
 			buffer = buffer.slice(buffer.lastIndexOf("\n") + 1);
 		}

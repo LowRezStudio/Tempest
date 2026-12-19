@@ -70,7 +70,7 @@ async function loadInstallationId(): Promise<string> {
 		process.platform === "darwin"
 			? path.join(os.homedir(), "Library", "Application Support")
 			: path.join(os.homedir(), ".local", "share");
-	return fileInstallationId(
+	return await fileInstallationId(
 		path.join(directory, "LowRezStudio", "TempestCrashReports", "installation-id"),
 	);
 }
