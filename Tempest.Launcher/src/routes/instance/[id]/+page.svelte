@@ -194,13 +194,9 @@
 				</div>
 			</div>
 		{:else if activeTab === "presets" && modDeveloper.value}
-			<div class="flex-1 overflow-y-auto">
-				<div class="p-6">
-					{#if instance}
-						<InstancePresetsTab {instance} />
-					{/if}
-				</div>
-			</div>
+			{#if instance}
+				<InstancePresetsTab {instance} />
+			{/if}
 		{:else if activeTab === "settings" && instance}
 			{#key instance.id}
 				<InstanceSettings {instance} {isRunning} />
