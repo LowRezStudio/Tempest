@@ -123,6 +123,10 @@ export function crashSummary(text: string, scripting = ""): { message: string[];
 
 const SECRET_ASSIGNMENT =
 	/((?:["']?)\b[\w.-]{0,64}(?:token|auth|key|password|secret|ticket|credential)[\w.-]{0,64}(?:["']?\s*[:=]\s*))(?:"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|[^&\s,;#}\]]+)/gi;
+// -user= and -pass= sign the game straight into the account. The CLI quotes an argument with a
+// space in it, so the game's command line can hold "-pass=two words".
+const LOGIN_ARGUMENT =
+	/(?<![\w-])(?:"-(user|pass|epicuserid)=(?:\\.|[^"\\\r\n])*"|-(user|pass|epicuserid)=(?:"(?:\\.|[^"\\\r\n])*"|\S+))/gi;
 
 /**
  * Removes credentials and identifiers while keeping player, account, and machine names.
@@ -131,8 +135,10 @@ const SECRET_ASSIGNMENT =
  */
 export function redactLog(text: string): string {
 	return text
+		.replaceAll(LOGIN_ARGUMENT, (_, quoted?: string, bare?: string) =>
+			quoted ? `"-${quoted}=<removed>"` : `-${bare}=<removed>`,
+		)
 		.replaceAll(SECRET_ASSIGNMENT, '$1"<removed>"')
-		.replaceAll(/-epicuserid=("[^"]*"|\S+)/gi, "-epicuserid=<removed>")
 		.replaceAll(/\b(token|bearer)([ :=]+)[^\s,;"'<]+/gi, "$1$2<removed>")
 		.replaceAll(/\beyJ[\w-]{8,}\.[\w-]+\.[\w-]*/g, "<removed>")
 		.replaceAll(/\b7656119\d{10}\b/g, "<removed>")

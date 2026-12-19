@@ -58,12 +58,13 @@ const loginServerArgs = (instance: Instance): string[] => {
 };
 
 /**
- * The exchange code is single-use and short-lived, but it has no place in a log or a report.
+ * -user= and -pass= sign straight into the account. The exchange code is single-use and
+ * short-lived, but it has no place in a log or a report either.
  * @param args - The game's arguments, as they are handed to the CLI.
- * @returns The same arguments with the exchange code masked.
+ * @returns The same arguments with the sign-in values masked.
  */
 const redactArgs = (args: string[]): string[] =>
-	args.map((arg) => (/^-auth_password=/i.test(arg) ? "-auth_password=***" : arg));
+	args.map((arg) => arg.replace(/^-(auth_password|user|pass)=.*$/is, "-$1=***"));
 
 const nextSessionNumber = (instanceId: string) => {
 	const next = (sessionNumbers.get(instanceId) ?? 0) + 1;
