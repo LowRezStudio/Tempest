@@ -2974,7 +2974,7 @@
 	"crash_file_launcher": "The launcher's log for this launch",
 	"crash_include_dump": "Crash dump ({size})",
 	"crash_include_system_info": "Include system information",
-	"crash_diagnostics_privacy": "May contain information like in-game names or file paths. Sensitive information is removed. If dev mods are in use, their logs, source and configuration will also be sent.",
+	"crash_diagnostics_privacy": "Passwords, tokens and account IDs we recognize are removed. In-game names and file paths stay. To see exactly what gets sent, save a copy first. If dev mods are in use, their logs, source and configuration are sent too.",
 	"crash_report": "Report logs",
 	"crash_sending": "Sending…",
 	"crash_not_now": "Not now",
