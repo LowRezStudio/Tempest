@@ -125,6 +125,9 @@ const rva = struct {
     const array_add_zeroed = 0x173400;
     const app_realloc = 0x154a20;
     const frame_counter = 0x3866208;
+    const load_scene_call = 0x16b5c57;
+    const scene_shown = 0x16bb270;
+    const show_scene = 0x16bb2c0;
 };
 
 var base: usize = 0;
@@ -1859,6 +1862,7 @@ const GetMaxTickRate = *const fn (engine: *anyopaque, delta: f32, allow_smoothin
 fn hookMaxTickRate(engine: *anyopaque, delta: f32, allow_smoothing: u32) callconv(.c) f32 {
     const frames: *const volatile u64 = @ptrFromInt(base + rva.frame_counter);
     if (frames.* < login_ready_frame) return 0;
+    scenesTick(frames.*);
     if (!login_reported) {
         login_reported = true;
         var creation: u64 = 0;
@@ -2125,6 +2129,212 @@ fn hookTraced(a: usize, b: usize, c: usize, d: usize) callconv(.c) usize {
 }
 
 // ---------------------------------------------------------------------------
+// scenes: before the login screen is up the HUD loads every menu scene there is (72 Flash
+// movies: store, leaderboard, champions, battle pass, ...), and their initialisation is
+// most of the time between "Initial startup" and the login screen being ready. Every scene
+// the login screen is not made of is held back: each is loaded shortly after the login
+// screen is ready, one a frame, or at once when the HUD asks for it by name. A request to
+// show a scene that is still on its way is made again once the scene is there.
+//
+// The load itself is the game's own call with the same three arguments, only later.
+// `TEMPEST_FASTSTART_SCENES=few` holds back only the scenes of `held_scenes` instead.
+
+const LoadScene = *const fn (manager: *anyopaque, name: *const FString, path: *const FString, flags: i32) callconv(.c) ?*anyopaque;
+const SceneShown = *const fn (hud: *anyopaque, name: u64) callconv(.c) usize;
+const ShowScene = *const fn (hud: *anyopaque, text: *const FString) callconv(.c) usize;
+const FindScene = *const fn (manager: *anyopaque, name: *const u64) callconv(.c) ?*anyopaque;
+
+var original_load_scene: LoadScene = undefined;
+var original_scene_shown: SceneShown = undefined;
+var scenes_on = false;
+var scenes_all = true;
+var original_show_scene: ShowScene = undefined;
+var show_scene_on = false;
+
+const held_scenes = [_][]const u8{
+    "UIStore",           "UIStoreDetail",         "UIStoreLanding",    "UIStoreAccessories", "UIStoreFilterPopup",
+    "UIStoreRentSprayPopup", "UIItemPreview",     "UILeaderboard",     "UICompetitive",      "UIChampion",
+    "UIChampionMastery", "UIEditLoadouts",        "UISkills",          "UITalents",          "UIBattlePass",
+    "UIBattlePassPurchase", "UIBattlePassXPPurchase", "UIChallengeSystem", "UIAccessories",  "UISendGift",
+    "UICredits",         "UISimulMedia",          "UIProfile",
+};
+
+/// With `TEMPEST_FASTSTART_SCENES=few`: the only scenes held back.
+/// What the login screen itself is made of: never held back.
+const kept_scenes = [_][]const u8{
+    "UILogin",     "UIBackground",        "UIFade",             "UISafeFrame",    "UIPopup",    "UIInputPopup",
+    "UISettings",  "UIWebBrowser",        "UIHeader",           "UIFooter",       "UIFooterGamepad",
+    "UINotificationPopup", "UIAccountLinkPopup", "UIKeybindPopup", "UIGameMenu", "UIFullScreen", "UINotificationCenter",
+};
+
+const HeldScene = struct {
+    pending: bool = false,
+    fname: u64 = 0,
+    manager: *anyopaque = undefined,
+    name: [64]u16 = undefined,
+    name_num: i32 = 0,
+    path: [520]u16 = undefined,
+    path_num: i32 = 0,
+    flags: i32 = 0,
+};
+
+var held: [80]HeldScene = @splat(.{});
+var held_count: usize = 0;
+var held_next: usize = 0;
+var held_frame: u64 = 0;
+var held_asked: u32 = 0;
+
+fn sceneNameIn(list: []const []const u8, name: *const FString) bool {
+    const data = name.data orelse return false;
+    if (name.num < 2) return false;
+    const len: usize = @intCast(name.num - 1);
+    for (list) |entry| {
+        if (entry.len != len) continue;
+        var same = true;
+        for (entry, 0..) |c, i| {
+            if (lower(data[i]) != lower(c)) {
+                same = false;
+                break;
+            }
+        }
+        if (same) return true;
+    }
+    return false;
+}
+
+fn hookLoadScene(manager: *anyopaque, name: *const FString, path: *const FString, flags: i32) callconv(.c) ?*anyopaque {
+    const wanted = scenes_on and starting() and
+        (if (scenes_all) !sceneNameIn(&kept_scenes, name) else sceneNameIn(&held_scenes, name));
+    if (!wanted or held_count == held.len or name.num > 64 or path.num < 0 or path.num > 520) {
+        return original_load_scene(manager, name, path, flags);
+    }
+    const entry = &held[held_count];
+    held_count += 1;
+    // The caller's list entry: flags, name (FName), path (FString).
+    entry.fname = @as(*align(1) const u64, @ptrFromInt(@intFromPtr(path) - 8)).*;
+    entry.manager = manager;
+    entry.name_num = name.num;
+    @memcpy(entry.name[0..@intCast(name.num)], name.data.?[0..@intCast(name.num)]);
+    entry.path_num = if (path.data == null) 0 else path.num;
+    if (entry.path_num != 0) @memcpy(entry.path[0..@intCast(path.num)], path.data.?[0..@intCast(path.num)]);
+    entry.flags = flags;
+    entry.pending = true;
+    return null;
+}
+
+fn loadHeldScene(entry: *HeldScene) void {
+    entry.pending = false;
+    var name: FString = .{ .data = &entry.name, .num = entry.name_num, .max = entry.name_num };
+    var path: FString = .{ .data = if (entry.path_num != 0) &entry.path else null, .num = entry.path_num, .max = entry.path_num };
+    _ = original_load_scene(entry.manager, &name, &path, entry.flags);
+}
+
+/// True until the engine loop has run the frames after which the login screen is ready.
+fn starting() bool {
+    const frames: *const volatile u64 = @ptrFromInt(base + rva.frame_counter);
+    return frames.* < login_ready_frame;
+}
+
+/// On the game thread, once per frame after the login screen is ready.
+fn scenesTick(frame: u64) void {
+    showAgain();
+    if (held_next >= held_count) return;
+    if (held_frame == 0) {
+        held_frame = frame + 20;
+        log("scenes: {d} held back until the login screen was ready", .{held_count});
+    }
+    if (frame < held_frame) return;
+    held_frame = frame + 1;
+    while (held_next < held_count) {
+        const entry = &held[held_next];
+        held_next += 1;
+        if (!entry.pending) continue;
+        loadHeldScene(entry);
+        break;
+    }
+    if (held_next >= held_count) log("scenes: all loaded, {d} of them when asked for, {d} shown again", .{ held_asked, show_again_count });
+}
+
+fn sceneExists(entry: *const HeldScene) bool {
+    const vtable: *const [*]const FindScene = @ptrCast(@alignCast(entry.manager));
+    return vtable.*[0x5e8 / 8](entry.manager, &entry.fname) != null;
+}
+
+/// A request to show a scene ("UIStore" or "UIStore.Page") that came while the scene was
+/// held back or still loading: made again, once, when the scene exists.
+const ShowAgain = struct {
+    active: bool = false,
+    hud: *anyopaque = undefined,
+    scene: usize = 0,
+    text: [128]u16 = undefined,
+    num: i32 = 0,
+};
+
+var show_again: [8]ShowAgain = @splat(.{});
+var show_again_count: u32 = 0;
+
+fn showAgain() void {
+    for (&show_again) |*request| {
+        if (!request.active or !sceneExists(&held[request.scene])) continue;
+        request.active = false;
+        show_again_count += 1;
+        var text: FString = .{ .data = &request.text, .num = request.num, .max = request.num };
+        _ = original_show_scene(request.hud, &text);
+    }
+}
+
+fn hookShowScene(hud: *anyopaque, text: *const FString) callconv(.c) usize {
+    const data = text.data orelse return original_show_scene(hud, text);
+    if (held_count == 0 or text.num < 2 or text.num > 128) return original_show_scene(hud, text);
+    var len: usize = 0;
+    while (len < text.num - 1 and data[len] != '.') len += 1;
+    for (held[0..held_count], 0..) |*entry, index| {
+        if (entry.name_num - 1 != len) continue;
+        var same = true;
+        for (0..len) |i| {
+            if (lower(data[i]) != lower(entry.name[i])) {
+                same = false;
+                break;
+            }
+        }
+        if (!same) continue;
+        if (entry.pending) {
+            held_asked += 1;
+            loadHeldScene(entry);
+        }
+        if (!sceneExists(entry)) {
+            // The newest request for a scene replaces an older one.
+            var slot: ?*ShowAgain = null;
+            for (&show_again) |*request| {
+                if (request.active and request.scene == index) slot = request;
+            }
+            if (slot == null) {
+                for (&show_again) |*request| {
+                    if (!request.active) slot = request;
+                }
+            }
+            if (slot) |request| {
+                request.* = .{ .active = true, .hud = hud, .scene = index, .num = text.num };
+                @memcpy(request.text[0..@intCast(text.num)], data[0..@intCast(text.num)]);
+            }
+        }
+        break;
+    }
+    return original_show_scene(hud, text);
+}
+
+fn hookSceneShown(hud: *anyopaque, name: u64) callconv(.c) usize {
+    for (held[0..held_count]) |*entry| {
+        if (entry.pending and entry.fname == name) {
+            held_asked += 1;
+            loadHeldScene(entry);
+            break;
+        }
+    }
+    return original_scene_shown(hud, name);
+}
+
+// ---------------------------------------------------------------------------
 
 fn attach(comptime name: []const u8, original: anytype, hook: anytype) bool {
     detourz.attach(@ptrCast(original), @constCast(hook)) catch {
@@ -2158,8 +2368,21 @@ fn install() void {
     }
 
     // call [rax+0x2a0] (GEngine->GetMaxTickRate), in the frame limiter
+    var has_login_frames = false;
     if (enabled("login_frames")) {
-        _ = replaceWithCall("login_frames", rva.max_tick_rate_call, &.{ 0xff, 0x90, 0xa0, 0x02, 0x00, 0x00 }, @intFromPtr(&hookMaxTickRate));
+        has_login_frames = replaceWithCall("login_frames", rva.max_tick_rate_call, &.{ 0xff, 0x90, 0xa0, 0x02, 0x00, 0x00 }, @intFromPtr(&hookMaxTickRate));
+    }
+    // The held scenes are loaded from the frame limiter's hook, so they need it.
+    var want_scenes = enabled("scenes") and has_login_frames and
+        matches(rva.scene_shown, &.{ 0x48, 0x89, 0x54, 0x24, 0x10, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xd9, 0x48, 0x8b, 0x89 });
+    if (want_scenes) {
+        var previous: usize = 0;
+        // call LoadScene, in the HUD's loop over its scene list
+        want_scenes = redirectCall("scenes", rva.load_scene_call, &.{ 0xe8, 0xd4, 0x57, 0x01, 0x00 }, @intFromPtr(&hookLoadScene), &previous);
+        if (want_scenes) original_load_scene = @ptrFromInt(previous);
+        var mode: [8]u8 = undefined;
+        const mode_len = GetEnvironmentVariableA("TEMPEST_FASTSTART_SCENES", &mode, mode.len);
+        scenes_all = !(mode_len == 3 and std.ascii.eqlIgnoreCase(mode[0..3], "few"));
     }
 
     const want_rand = enabled("rand") and
@@ -2204,6 +2427,14 @@ fn install() void {
     const has_chunks = want_chunks and attach("chunks", &original_read_compressed, &hookReadCompressed);
     const has_crc = want_crc and attach("crc", &original_crc32, &hookCrc32);
     const has_byte_arrays = want_byte_arrays and attach("byte_arrays", &original_array_serialize, &hookArraySerialize);
+    if (want_scenes) {
+        original_scene_shown = at(SceneShown, rva.scene_shown);
+        original_show_scene = at(ShowScene, rva.show_scene);
+        // Without both ways a scene is asked for by name, nothing is held back.
+        scenes_on = matches(rva.show_scene, &.{ 0x48, 0x8b, 0xc4, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8b, 0xec, 0x48, 0x83, 0xec, 0x70, 0x48 }) and
+            attach("scenes: asked for", &original_scene_shown, &hookSceneShown) and
+            attach("scenes: shown", &original_show_scene, &hookShowScene);
+    }
     if (enabled("discovery")) {
         if (matches(rva.http_get, &.{ 0x40, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8d, 0xac, 0x24, 0xf0, 0xfd, 0xff, 0xff }) and
             matches(rva.vector_insert, &.{ 0x48, 0x89, 0x54, 0x24, 0x10, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57 }))

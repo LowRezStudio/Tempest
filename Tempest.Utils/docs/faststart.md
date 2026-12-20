@@ -6,7 +6,7 @@
 the login screen. The CLI injects it right after the process starts (`launch`, client only);
 `--no-fast-startup` leaves it out, and so does `--no-dlls`.
 
-Nothing in it changes what the game computes. Every patch either answers a question the game
+Nothing in it changes what the game computes. Every patch but `scenes` either answers a question the game
 asks again and again with the answer it already got, or does the same work on more threads.
 
 ## Build gating
@@ -41,10 +41,13 @@ Each has a name that `TEMPEST_FASTSTART_DISABLE` accepts (comma-separated, or `a
 | `sounds` | Part of `opens`: a few threads open the sound packages (`.pck`) ahead and read their index; the loader is handed the open handle, for the same full path only. Unused handles are closed after 60 s. |
 | `crc` | Slicing-by-8 version of the engine's memory CRC, compared against the original before it is used. |
 | `byte_arrays` | An array property is read one element at a time through its inner property; for an array of plain bytes (the Flash file of every UI movie: 583 arrays, 46 MiB in a start) that is two virtual calls and a one-byte copy per byte. A byte array is read with one call: same count, same allocation through the engine's routines, same bytes from the same archive. Only while loading, only for the stock byte property without an enum, never for a byte-swapping archive. |
+| `scenes` | Before the login screen is up the HUD loads all 72 menu scenes, about 2 s of Flash initialisation. Every scene the login screen is not made of (55 on a stock client: lobby pages, store, champions, battle pass, popups, ...) is held back and loaded with the game's own call and arguments from 20 frames after the login screen is ready, one a frame, or at once when the HUD asks for it by name; a request to show a scene that is still loading is made again when the scene exists. This one changes order, not results. Needs `login_frames`. |
 
 ## Environment
 
 - `TEMPEST_FASTSTART_DISABLE=<names>`: skip those patches (for bisecting a problem).
+- `TEMPEST_FASTSTART_SCENES=few`: `scenes` holds back only 23 scenes that neither the login
+  screen nor the first lobby page shows (store, leaderboard, champions, battle pass, ...).
 - `TEMPEST_FASTSTART_PROFILE=<seconds>`: sample the main thread every millisecond for that
   long and log counts per window (2 s, or `TEMPEST_FASTSTART_PROFILE_WINDOW=<ms>`):
   `incl`/`self` per game function (RVA); for samples outside the game, `in <module>`, `out <rva>`
