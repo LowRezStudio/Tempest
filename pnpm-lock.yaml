@@ -29,6 +29,9 @@ importers:
       husky:
         specifier: 'catalog:'
         version: 9.1.7
+      oxfmt:
+        specifier: 'catalog:'
+        version: 0.74.0(svelte@5.57.3)
 
   Tempest.Launcher:
     devDependencies:
