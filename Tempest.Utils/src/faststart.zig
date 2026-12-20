@@ -398,8 +398,73 @@ fn memoizedSize(comptime query: fn (?*anyopaque, [*:0]const u16) i64, seed: u64,
     return size;
 }
 
+// A bare name is looked for in the working directory (Binaries\Win64), where the packages
+// the tables name never are: most of these questions are about a file that does not exist.
+// While the game starts they are answered from one listing of that directory; a name that
+// is in the listing goes to the file system as before.
+
+extern "kernel32" fn GetCurrentDirectoryW(len: u32, buffer: [*]u16) callconv(.winapi) u32;
+
+const working_max_names = 2048;
+var working_names: [working_max_names]u64 = undefined;
+var working_count: usize = 0;
+/// 0: not listed yet, 1: listed, 2: cannot be used
+var working_state = std.atomic.Value(u32).init(0);
+var working_mutex: std.Thread.Mutex = .{};
+var working_answers = std.atomic.Value(u32).init(0);
+
+fn workingList() void {
+    working_mutex.lock();
+    defer working_mutex.unlock();
+    if (working_state.load(.acquire) != 0) return;
+    var state: u32 = 2;
+    defer working_state.store(state, .release);
+    var pattern: [300]u16 = undefined;
+    const n = GetCurrentDirectoryW(290, &pattern);
+    if (n == 0 or n > 290) return;
+    var len: usize = n;
+    if (pattern[len - 1] != '\\') {
+        pattern[len] = '\\';
+        len += 1;
+    }
+    pattern[len] = '*';
+    pattern[len + 1] = 0;
+    var data: WIN32_FIND_DATAW = undefined;
+    const find = FindFirstFileW(@ptrCast(&pattern), &data);
+    if (find == invalid_handle) return;
+    defer _ = FindClose(find);
+    while (true) {
+        if (working_count == working_names.len) return;
+        working_names[working_count] = pathHash(std.mem.sliceTo(&data.name, 0));
+        working_count += 1;
+        if (FindNextFileW(find, &data) == 0) break;
+    }
+    state = 1;
+}
+
+/// True when `path` is a bare name that the working directory does not have.
+fn missingInWorkingDirectory(path: [*:0]const u16) bool {
+    if (!starting()) return false;
+    var len: usize = 0;
+    while (path[len] != 0) : (len += 1) {
+        const c = path[len];
+        // Anything but a plain file name is not ours to judge (wildcards, streams, dots only).
+        if (c == '\\' or c == '/' or c == ':' or c == '*' or c == '?' or c == '"' or c == '<' or c == '>' or c == '|') return false;
+    }
+    if (len == 0 or path[len - 1] == '.' or path[len - 1] == ' ') return false;
+    if (working_state.load(.acquire) == 0) workingList();
+    if (working_state.load(.acquire) != 1) return false;
+    const hash = pathHash(path[0..len]);
+    for (working_names[0..working_count]) |name| {
+        if (name == hash) return false;
+    }
+    _ = working_answers.fetchAdd(1, .monotonic);
+    return true;
+}
+
 fn hookFileSize(this: ?*anyopaque, name: ?[*:0]const u16) callconv(.c) i64 {
     const path = name orelse return original_file_size(this, name);
+    if (missingInWorkingDirectory(path)) return -1;
     if (!isFastPath(path)) return original_file_size(this, name);
     return memoizedSize(queryFileSize, 0xcbf29ce484222325, this, path);
 }
@@ -416,6 +481,7 @@ fn queryFileSizeByName(this: ?*anyopaque, path: [*:0]const u16) i64 {
 
 fn hookFileSizeByName(this: ?*anyopaque, name: ?[*:0]const u16) callconv(.c) i64 {
     const path = name orelse return original_file_size_by_name(this, name);
+    if (missingInWorkingDirectory(path)) return -1;
     if (!isFastPath(path)) return original_file_size_by_name(this, name);
     return memoizedSize(queryFileSizeByName, 0x9ae16a3b2f90404f, this, path);
 }
@@ -861,7 +927,7 @@ fn chunkJanitor(_: ?*anyopaque) callconv(.winapi) u32 {
         if (chunk_bytes != 0 and GetTickCount() -% chunk_last_use_ms > chunk_idle_ms) {
             for (&chunks) |*chunk| chunkRelease(chunk);
             log("packages: {d} repeated misses answered", .{package_miss_hits.load(.monotonic)});
-            log("file_size: {d} asked, {d} answered from the last answer", .{ size_memo_misses.load(.monotonic), size_memo_hits.load(.monotonic) });
+            log("file_size: {d} asked, {d} answered from the last answer, {d} from the working directory's listing", .{ size_memo_misses.load(.monotonic), size_memo_hits.load(.monotonic), working_answers.load(.monotonic) });
             log("byte_arrays: {d} arrays read whole, {d} KiB", .{ byte_array_reads.load(.monotonic), byte_array_bytes.load(.monotonic) >> 10 });
             if (inflate_mutex.tryLock()) {
                 defer inflate_mutex.unlock();
