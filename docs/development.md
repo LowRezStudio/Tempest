@@ -12,7 +12,9 @@ current sources.
 ## Required tooling
 
 - .NET SDK `10.0.100` (see `global.json`, `rollForward: latestFeature`)
-- Zig `0.16.0` (the CLI's `inject` DLLs)
+- Zig `0.16.0` (the CLI's `inject` DLLs) and `0.15.2` (`Tempest.Utils`). With
+  [anyzig](https://github.com/marler8997/anyzig) as `zig`, each package gets the version its
+  `build.zig.zon` names (`minimum_zig_version`).
 - Rust stable (`Tempest.Scripting` Lua modding DLL, `Tempest.UnrealScript`)
 - Node.js `>= 22` with Corepack enabled (for the root JS workspace: the launcher and the Studio)
 
