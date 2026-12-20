@@ -194,7 +194,7 @@ js-lint:
 
 # Electron dev app (needs the CLI built first)
 [group("launcher")]
-launcher-dev: build
+launcher-dev: build unrealscript-build
     cd {{launcher}} && pnpm electron:dev
 
 # Production Electron build -> Tempest.Launcher/dist/
