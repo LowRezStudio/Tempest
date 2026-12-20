@@ -22,6 +22,9 @@ current sources.
 - Release notes are pulled from the annotated tag's message (set by `pnpm bump`)
 - The bundled CLI sidecar (`scripts/build-cli.js`: AOT `tempest` CLI, `upk` and the faststart DLL) is
   built by three independent jobs in parallel.
+- Also publishes the CLI alone, as `Tempest-CLI-<version>-<os>-<arch>.zip`: the same
+  `resources/binaries` directory the launcher carries (`tempest`, `upk`, faststart and the SQLite
+  library it loads from its own directory), so the CLI and mod tooling run without the launcher.
 
 ## Windows code signing (SignPath)
 
