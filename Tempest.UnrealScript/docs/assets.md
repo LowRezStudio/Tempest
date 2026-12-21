@@ -17,6 +17,7 @@ upk verify <dir|pkg>... [-I dir] [-j N] [--classes] [--compressed] [-v]   (just 
 upk imagediff <pkg>                           where a rebuilt image / recompressed file first differs
 upk texture|swf|sound|mesh ...                asset commands (see topic references in ../AGENTS.md)
 upk prop get|set, obj rename|delete|copy, deps, mod-dir   editing (see editing.md)
+upk server strip <dir> ...                    client cook -> server cook (below)
 upk live baseline|changes                     state of the movie packages for the hot reload mod (see hot-reload.md)
 upk shaders <pkg> [material] [--check [--constants]] [--wgsl <vf> <vs type> <ps type>]   shader caches (below)
 ```
@@ -39,19 +40,7 @@ object round-trips regardless and the verify report counts it as "partial". Bina
 and non-bool editor-only never on cooked data). Byte enums are `FName`s when the tag or the property
 definition names an enum.
 
-Verification: `just upk-verify <cooked-dir>` parses and rewrites every export of every package,
-rebuilds each package image and compares. Required state on the 8.1 client set (993 packages), the
-8.2 `CookedPCServer` set (740) and 0.57 (390): 0 mismatches, 0 unparsed headers, 0 raw values, every
-image identical. The "fully understood" percentage (no native tail left) is the progress metric for
-the asset serializers. Recompression is informational only: the cooker uses LZO Professional
-(`appCompressMemoryLZO` → `lzopro_lzo1x_1_14_compress`, `_1_08` with `COMPRESS_BiasSpeed`, `_99`
-with `COMPRESS_BiasMemory`), whose stream our LZO1X encoder cannot reproduce byte-for-byte; chunk
-tables do match.
-
 ### Textures
-
-`upk texture info|export|export-all|import` (`texture_ops.rs`). How the game stores them (all
-confirmed against the 8.2 server binary):
 
 - `UTexture2D::Serialize` = `SourceArt` bulk, `Mips` (count, then per mip: bulk header `flags,
   count, size on disk, offset`, inline payload when neither separate nor unused, then `SizeX`,
@@ -73,6 +62,52 @@ confirmed against the 8.2 server binary):
   policy follows the texture (`--mips`/`--no-mips` override). **Not yet confirmed in the running
   game** — the first in-game test of an imported texture is still to do.
 
+### Client build → server build (`server.rs`)
+
+`upk server strip <cooked-dir> -o <out-dir>` keeps every object table entry but strips what a
+dedicated server never reads:
+
+| object | stripped |
+| --- | --- |
+| `Texture2D`, `Texture`, `TextureMovie` | mips and mip caches, source art, `FirstResourceMemMip` (as the cook does) |
+| `SkeletalMesh` | per-LOD GPU vertex/colour buffers, indices, chunk vertices, influences, adjacency (`mesh::Layout::server`); skeleton, bones, sockets and bounds stay |
+| `StaticMesh` | same GPU buffers and render data; the source model stays |
+| `StaticMeshComponent` | light map, vertex colours |
+| `SoundNodeWave` | audio bulk (`SoundCue` holds no audio and is kept unchanged) |
+| `ShaderCache` | removed (references cleared) everywhere but `Engine.upk` and `Startup.upk` |
+
+Shader maps are the one kind of render data a server build keeps: the client executable resolves
+the maps of its default and debug materials (`EngineMaterials.DefaultMaterial`,
+`EngineDebugMaterials.LevelColorationLitMaterial`, …) before the first frame and aborts with
+`Failed to find shader map for default material …` without them. Those materials live in `Engine.upk`
+and `Startup.upk`, so those two packages keep their `ShaderCache` exports and every other package
+loses them. The compiled shader *files* (`ShaderCodeStorage-*.bin`, `GlobalShaderCache-*.bin`,
+`PersistentCookerShaderData.bin`) are still left out — nothing reads them.
+
+Levels, BSP/brush models, collision, nav mesh, animations, Kismet, classes, materials and every
+object *index* stay byte-identical.
+
+Package membership follows the content: packages only a screen loads are dropped by default —
+`_UI_`, `_LOBBY_`, `_TRANS_` (transition), `_SPECTATOR_`, `SPRAY`, `EMOTE`, `ANNOUNCER`, `VOX`
+(voice lines), `VGS`, `DEATHSTAMP` — while maps (`LobbyMap…` is a map, not a menu), `GuidCache` and
+the engine's preloaded script packages (`Core`, `Engine`, `Startup`, `GFxUI`, `IpDrv`,
+`GameFramework`, `PlatformCommon`, `WinDrv`, `Vivox`, `TgGame`, `TgClient`, `BattleGame`,
+`BattleClient`, `TgGameContent`) stay. `--keep-client-only` disables the rule; `--keep-from <dir>`,
+`--keep <name>` and `--drop <pattern>` are the explicit overrides. Each package is read back after
+writing and copied unchanged if it does not verify; `--in-place` converts a tree where it is.
+
+`tempest server strip <install> <out-dir>` assembles a whole install: it copies the executable and
+libraries, writes the converted packages into `ChaosGame/CookedPCConsole`, keeps `assembly.dat`,
+`behavior_trees.dat` and the merged texture index `MergedFileIndexCache.bin` (metadata the older
+builds abort without), and leaves out the mip and audio bulk it points at (`*.tfc`, `*.pck`), the
+client's compiled shader code and shader-cache list (above), plus the client-only executables,
+libraries, localizations and console bundles. It also creates `ChaosGame/CookedPCServer` with a note in it:
+that folder tells the launcher the packages are in the server form, so it adds
+`-seekfreeloadingserver` on top of the console switch the executable needs for its folder and the
+client form of its script properties. The launcher reads the same from `server-report.json` beside
+`ChaosGame/`, so an empty-looking folder that gets deleted does not turn the tree back into a client
+one (`rigby restore --server` marks restored trees the same way).
+
 ### UI movies, sounds, fonts
 
 - `SwfMovie` (`GFxRawData`) has no native payload: the compiled movie is the script property
@@ -91,9 +126,6 @@ confirmed against the 8.2 server binary):
   (4-byte samples in this build, not the 2-byte quantised struct of the source tree).
 
 ### Animations, lighting, BSP, levels, materials
-
-All ported from the 10897 source and checked against the 8.2 binary (`level.rs`, `material.rs`,
-`actors.rs`); every version branch resolved for 893. Rules that were not obvious:
 
 - `TTransArray<T>` (`ULevelBase::Actors`, `UModel::Surfs`) serialises its **owner object index
   before the array**; `UPolys` writes `DbNum, DbMax, Owner` by hand.
@@ -174,28 +206,6 @@ material shader map's skip offset is checked against what was read.
   term of R, G, B (scaled by sqrt(π)/2 in the shader). Driven at run time, not by the material:
   `SelectionGlow_Fade` (`TgSkeletalMeshActor_Lobby` fades the lobby's cyan `LobbyGlow` in for 0.6
   s when a champion is picked; 0 at rest, while the material default 1 is full glow).
-- SM5 (platform 4, `ShaderCodeStorage-PC-D3D-SM5[-PATCH].bin`, `material.gameShader {platform:
-  "sm5"}`, `dxbc.rs`): DXBC with `ISGN`, `OSGN`, `SHEX` only, no `RDEF`, so constants are named
-  through the SM3 twin: each record keeps, after `FShader::Serialize`, the type's parameters
-  (`FShaderParameter` BaseIndex, NumBytes, BufferIndex; `FShaderResourceParameter` BaseIndex,
-  NumResources, SamplerIndex: 3 `u16`s each, 8.2 server DWARF) in the type's order, the same for
-  both platforms (tails of equal length). An SM3 triple (register × 16, count × 16, 0) or (s, 1,
-  s) names the SM5 triple at the same place, which must fit the SM5 declarations (records also
-  hold small array indices). Not in any record, the renderer's own: vertex `cb1` mirrors SM3's
-  fixed registers (view projection 0–3, `CameraPositionVS` 4); pixel `cb2` holds
-  `DiffuseOverrideParameter` 3, `SpecularOverrideParameter` 4, `GTimeVariablesPS` 9 (found by
-  intersecting what thousands of shaders read there with what their SM3 twins declare);
-  `LocalToWorldRotDeterminantFlip`, often optimised out of SM3, sits one register before
-  `WorldToLocal`. Each stage's buffers are flattened into one array (`dxbc::Layout`), constants
-  carry byte `offset` and `bytes` (SM5 packs scalars into components). Registers are `vec4<u32>`,
-  bit-cast per instruction; textures and samplers are separate slots (the module pairs each
-  texture with a renderer sampler); shadow comparisons return 1. D3D11 binds the packed tangent
-  basis as UNORM (0..1, the shader does `× 2 − 1`), D3D9 as `UBYTE4` (0..255). 22,512 of 22,513
-  SM5 pairs of four packages pass naga; a material without an SM5 map falls back to SM3
-  (`fallback`). Every pair (both platforms) reads the placement constants (`d3d9::PER_DRAW`) from
-  `draws`, group 0 binding 2, a read-only storage array of `drawFloats` rows per placement indexed
-  by `instance_index` (copied into `vsd` first), so a renderer draws every placement of a part in one
-  instanced call.
 - `material.gameShader {path, index, textureSize?, section?, lod?, materials?, resolveOnly?}` returns
   the base pass pair of `FLocalVertexFactory` (directional light + sky light policy, else SH light,
   which level materials compiled for light maps have, else no light map); `materials` are a placed

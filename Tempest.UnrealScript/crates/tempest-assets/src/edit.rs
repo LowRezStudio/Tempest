@@ -354,6 +354,16 @@ impl<'a> Editor<'a> {
         self.layout
     }
 
+    /// The package being edited (read-only: mutate it through the methods above).
+    pub fn package(&self) -> &Package {
+        &self.pkg
+    }
+
+    /// The class database used to parse and inspect exports.
+    pub fn db(&self) -> &ClassDb {
+        self.db
+    }
+
     /// The parsed form of export `i` (cached).
     pub fn parsed(&mut self, i: usize) -> Result<&mut Parsed> {
         if i >= self.pkg.exports.len() {

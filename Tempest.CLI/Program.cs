@@ -5,6 +5,7 @@ using Tempest.CLI.Launcher;
 using Tempest.CLI.Marshal;
 using Tempest.CLI.Build;
 using Tempest.CLI.Rigby;
+using Tempest.CLI.Server;
 using Tempest.CLI.Mods;
 
 // ponytail: register native DLL resolver to locate bundled Tauri resources (like blake3 or sqlite native libs) on all platforms.
@@ -74,6 +75,7 @@ app.Add<MarshalCommands>("marshal");
 app.Add<BuildCommands>("build");
 app.Add<RigbyCommands>("rigby");
 app.Add<ModCommands>("mod");
+app.Add<ServerCommands>("server");
 
 if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
 {

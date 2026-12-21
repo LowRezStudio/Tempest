@@ -69,6 +69,11 @@ fn usage() -> ExitCode {
                                                find & replace in property values (strings, names, object refs) and object names\n  \
            upk batch-import <cooked-dir> <files-dir> [-o <outdir>] [--dry-run] [-r]\n                                              \
                                                import <package>.<object>.<ext> files into their packages\n  \
+           upk server strip <cooked-dir> -o <out-dir> [--keep-from <server-dir>] [--keep <name>]... [--drop <pattern>]... [--keep-client-only]\n                                              \
+                                               [-j N] [--dry-run] [--in-place] [--report <out.json>]\n                                              \
+                                               drop what a dedicated server never reads: texture mips, audio, light maps,\n                                              \
+                                               the meshes' GPU data and the shader caches and, when told, the packages it\n                                              \
+                                               never loads\n  \
            upk havok verify <dir|pkg>... [-v]               nav mesh tagfiles: rewrite byte-identical, values, mesh validity
   \
            upk havok dump|types <pkg> [<idx>] [--full]       nav mesh, cluster graph, AABB tree, annotations / tagfile types and items
@@ -149,6 +154,7 @@ fn main() -> ExitCode {
         "native-debug" if args.len() >= 3 => cmd_native_debug(&args[1], &args[2], &args[1..]),
         "replace" if args.len() >= 4 => cmd_replace(&args[1..]),
         "batch-import" if args.len() >= 3 => cmd_batch_import(&args[1..]),
+        "server" if args.len() >= 3 => cmd_server(&args[1..]),
         "wwise" if args.len() >= 3 => cmd_wwise(&args[1..]),
         "mcts" if args.len() >= 2 => cmd_mcts(&args[1..]),
         "live" if args.len() >= 3 => cmd_live(&args[1..]),
@@ -1286,6 +1292,120 @@ fn cmd_batch_import(args: &[String]) -> Res {
     let ok = entries.iter().filter(|e| e.ok).count();
     println!("{ok} ok, {} failed{}", entries.len() - ok, if dry { " (dry run)" } else { "" });
     Ok(())
+}
+
+/// `upk server strip <cooked-dir> -o <out-dir> [options]`.
+fn cmd_server(args: &[String]) -> Res {
+    use tempest_assets::server::{convert_dir, package_names, Selection};
+    if args.first().map(|s| s.as_str()) != Some("strip") {
+        return Err("usage: upk server strip <cooked-dir> -o <out-dir> [options]".into());
+    }
+    let next = |i: &mut usize, flag: &str| -> Result<String, Box<dyn std::error::Error>> {
+        *i += 1;
+        args.get(*i).cloned().ok_or_else(|| format!("{flag} expects a value").into())
+    };
+    let mut src: Option<PathBuf> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut keep_from: Option<PathBuf> = None;
+    let mut report_path: Option<PathBuf> = None;
+    let mut selection = Selection::default();
+    let mut dry_run = false;
+    let mut in_place = false;
+    let mut i = 1;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        match flag {
+            "-o" | "--out" => out = Some(PathBuf::from(next(&mut i, flag)?)),
+            "--keep-from" => keep_from = Some(PathBuf::from(next(&mut i, flag)?)),
+            "--keep" => selection.keep.push(next(&mut i, flag)?),
+            "--drop" => selection.drop.push(next(&mut i, flag)?),
+            "--report" => report_path = Some(PathBuf::from(next(&mut i, flag)?)),
+            "-j" => par::set_jobs(next(&mut i, flag)?.parse()?),
+            "--keep-client-only" => selection.keep_client_only = true,
+            "--dry-run" => dry_run = true,
+            "--in-place" => in_place = true,
+            a if a.starts_with('-') => return Err(format!("unknown option {a}").into()),
+            a => src = Some(PathBuf::from(a)),
+        }
+        i += 1;
+    }
+    let src = src.ok_or("upk server strip: no cooked directory given")?;
+    let out = match out {
+        Some(o) => o,
+        None if in_place => src.clone(),
+        None if dry_run => PathBuf::new(),
+        None => return Err("upk server strip: -o <out-dir> is required (or --dry-run / --in-place)".into()),
+    };
+    if let Some(dir) = &keep_from {
+        selection.keep.extend(package_names(dir)?);
+        eprintln!("keep list: {} packages from {}", selection.keep.len(), dir.display());
+    }
+    let t = std::time::Instant::now();
+    let db = load_db(&src)?;
+    let report = convert_dir(&db, &src, (!dry_run).then_some(out.as_path()), &selection)?;
+    let s = report.stripped;
+    let (converted, dropped, unchanged) = report.counts();
+    println!(
+        "{} packages converted for a dedicated server: {converted} changed, {unchanged} already like that, {dropped} left out",
+        report.kept + dropped
+    );
+    println!(
+        "  textures {}, meshes {}, components {}, sound waves {}, shader maps {}",
+        s.textures, s.meshes, s.components, s.sounds, s.shader_caches
+    );
+    let pct = if report.before > 0 { 100.0 * report.after as f64 / report.before as f64 } else { 0.0 };
+    println!(
+        "  {:.2} GB -> {:.2} GB ({:.0}%), {} left out of the build",
+        report.before as f64 / 1e9,
+        report.after as f64 / 1e9,
+        pct,
+        human_bytes(report.dropped_bytes)
+    );
+    if let Some(r) = &report_path {
+        let json = serde_json::json!({
+            "source": src.display().to_string(),
+            "kept": report.kept,
+            "dropped": report.dropped,
+            "dropped_bytes": report.dropped_bytes,
+            "before": report.before,
+            "after": report.after,
+            "stripped": {
+                "textures": s.textures,
+                "meshes": s.meshes,
+                "components": s.components,
+                "sound_waves": s.sounds,
+                "shader_caches": s.shader_caches,
+            },
+            "packages": report.outcomes.iter().map(|o| serde_json::json!({
+                "name": o.name,
+                "before": o.before,
+                "after": o.after,
+                "verified": o.verified,
+                "unchanged": o.unchanged,
+                "note": o.note,
+            })).collect::<Vec<_>>(),
+        });
+        std::fs::write(r, serde_json::to_string_pretty(&json)?)?;
+        eprintln!("report: {}", r.display());
+    }
+    let fallbacks: Vec<_> = report.fallbacks().collect();
+    for o in fallbacks.iter().take(10) {
+        println!("  kept unchanged: {} ({})", o.name, o.note.as_deref().unwrap_or_default());
+    }
+    if !fallbacks.is_empty() {
+        println!("{} package(s) were copied unchanged instead of stripped", fallbacks.len());
+    }
+    eprintln!("{:.1}s", t.elapsed().as_secs_f32());
+    Ok(())
+}
+
+fn human_bytes(n: u64) -> String {
+    match n {
+        n if n >= 1_000_000_000 => format!("{:.2} GB", n as f64 / 1e9),
+        n if n >= 1_000_000 => format!("{:.1} MB", n as f64 / 1e6),
+        n if n >= 1_000 => format!("{:.1} kB", n as f64 / 1e3),
+        n => format!("{n} B"),
+    }
 }
 
 /// `upk delta create|apply|info|digest|verify|batch`.

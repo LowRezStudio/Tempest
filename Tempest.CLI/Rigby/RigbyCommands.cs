@@ -3,6 +3,7 @@ using System.Text.Json;
 using ConsoleAppFramework;
 using Tempest.CLI.Rigby.Events;
 using Tempest.CLI.Rigby.Models;
+using Tempest.CLI.Server;
 
 namespace Tempest.CLI.Rigby;
 
@@ -10,6 +11,10 @@ internal sealed class RigbyCommands
 {
     private const string FormatVersion = "rigby-v1";
 
+    /// <summary>
+    /// Restores a manifest's files. With <c>server</c> only what a dedicated host loads is fetched,
+    /// and the packages come out converted by <c>upk server strip</c>.
+    /// </summary>
     public async Task Restore(
         [Argument] string[] manifests,
         string outDir,
@@ -18,6 +23,7 @@ internal sealed class RigbyCommands
         bool json = false,
         bool noDownload = false,
         bool resume = false,
+        bool server = false,
         CancellationToken cancellationToken = default)
     {
         if (manifests.Length == 0)
@@ -54,6 +60,10 @@ internal sealed class RigbyCommands
         var comparer = RigbyOutputLayout.GetPathComparer();
         var tasks = new Dictionary<string, RestoreTask>(comparer);
         var expectedFiles = new HashSet<string>(comparer);
+        var manifestFiles = 0;
+        var manifestBytes = 0L;
+        var skippedFiles = 0;
+        var skippedBytes = 0L;
 
         foreach (var manifestPath in manifestPaths)
         {
@@ -63,9 +73,23 @@ internal sealed class RigbyCommands
 
             var manifestPrefix = RigbyOutputLayout.NormalizePrefix(manifest.PathPrefix);
             var prefix = RigbyOutputLayout.ResolveEffectivePrefix(outRoot, manifestPrefix, manifest.Files);
+            var architecture = server
+                ? ServerContent.ArchitectureOfManifest(manifest.Files.Select(static f => f.Path))
+                : BinaryArchitecture.Win64;
 
             foreach (var file in manifest.Files)
             {
+                manifestFiles += 1;
+                manifestBytes += file.Size;
+                // A server host never loads texture caches, audio banks or the client-only
+                // libraries; not requesting them is most of the download.
+                if (server && !ServerContent.Keeps(file.Path, architecture))
+                {
+                    skippedFiles += 1;
+                    skippedBytes += file.Size;
+                    continue;
+                }
+
                 var relPath = string.IsNullOrEmpty(prefix) ? file.Path : Path.Combine(prefix, file.Path);
                 var outputPath = Path.GetFullPath(Path.Combine(outRoot, relPath));
                 if (!RigbyOutputLayout.IsPathWithinRoot(outRoot, outputPath))
@@ -76,8 +100,22 @@ internal sealed class RigbyCommands
             }
         }
 
+        if (server)
+        {
+            if (tasks.Count == 0)
+                throw new InvalidOperationException("The server filter kept none of the manifest's files.");
+
+            Console.Error.WriteLine(
+                $"server: {tasks.Count} of {manifestFiles} files ({ServerStrip.FormatBytes(manifestBytes - skippedBytes)} of {ServerStrip.FormatBytes(manifestBytes)}); " +
+                $"{skippedFiles} files ({ServerStrip.FormatBytes(skippedBytes)}) a server never loads are left out");
+        }
+
         var stats = await RunRestoreAsync([.. tasks.Values], outRoot, source, resume, json, http, cancellationToken);
         var deletedFiles = RigbyOutputLayout.DeleteUnexpectedFiles(outRoot, expectedFiles);
+
+        if (server)
+            await ServerStrip.InPlaceAsync(ServerStrip.FindGameRoot(outRoot)
+                    ?? throw new InvalidOperationException($"the restored install has no ChaosGame/CookedPCConsole under {outRoot}"), cancellationToken);
 
         if (json)
         {

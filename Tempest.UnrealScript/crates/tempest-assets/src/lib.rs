@@ -54,6 +54,7 @@ pub mod mesh_ops;
 pub mod misc;
 pub mod object;
 pub mod reflect;
+pub mod server;
 pub mod serve;
 pub mod shader_patch;
 pub mod shadercache;

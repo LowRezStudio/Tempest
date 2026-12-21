@@ -165,8 +165,11 @@ internal static class DeltaResolver
         if (File.Exists(beside)) return beside;
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
         {
-            var dev = Path.Combine(dir.FullName, "Tempest.UnrealScript", "target", "release", name);
-            if (File.Exists(dev)) return dev;
+            foreach (var profile in (ReadOnlySpan<string>)["release", "debug"])
+            {
+                var dev = Path.Combine(dir.FullName, "Tempest.UnrealScript", "target", profile, name);
+                if (File.Exists(dev)) return dev;
+            }
         }
         throw new Exception("the upk tool that applies mod deltas is not installed next to tempest (set TEMPEST_UPK to its path)");
     }
