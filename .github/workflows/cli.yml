@@ -1,0 +1,101 @@
+name: CLI Build
+
+# The standalone Tempest CLI (tempest, upk, faststart and the libraries they load)
+# for every platform it ships for, without building the launcher: dispatch this
+# when only the CLI binaries are wanted. Releases are release.yml.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: cli-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            arch: x64
+          - platform: macos-15
+            arch: arm64
+          - platform: ubuntu-22.04
+            arch: x64
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10.0
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Setup Zig 0.16.0
+        uses: marler8997/setup-anyzig@master
+
+      # The upk sidecar (mod deltas) is Rust, built by scripts/build-cli.js.
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: package.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        run: pnpm --filter tempest.launcher install --frozen-lockfile
+
+      - name: Read the launcher version
+        id: version
+        shell: bash
+        run: echo "version=$(node -p "require('./Tempest.Launcher/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Build CLI sidecar
+        working-directory: Tempest.Launcher
+        run: node scripts/build-cli.js
+
+      - name: Zip the standalone CLI
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          os=$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
+          stage="$RUNNER_TEMP/cli-stage"
+          mkdir -p "$stage/tempest-cli" standalone-cli
+          cp Tempest.Launcher/electron/resources/binaries/* "$stage/tempest-cli/"
+
+          # The zip stays in the workspace (a runner temp path is not portable across
+          # the artifact action's platforms), the binaries do not.
+          zip_path="$PWD/standalone-cli/Tempest-CLI-$VERSION-$os-${{ matrix.arch }}.zip"
+          if [[ $os == windows ]]; then
+            # Forward slashes in the entry names (Compress-Archive writes backslashes).
+            win_zip=$(cygpath -w "$zip_path")
+            if command -v 7z >/dev/null; then
+              (cd "$stage" && 7z a -tzip -bso0 "$win_zip" tempest-cli)
+            else
+              (cd "$stage" && /c/Windows/System32/tar.exe -a -c -f "$win_zip" tempest-cli)
+            fi
+          else
+            (cd "$stage" && zip -qry "$zip_path" tempest-cli)
+          fi
+
+      - name: Upload the standalone CLI
+        uses: actions/upload-artifact@v4
+        with:
+          name: tempest-cli-${{ matrix.platform }}-${{ matrix.arch }}
+          path: standalone-cli/*.zip
+          if-no-files-found: error
