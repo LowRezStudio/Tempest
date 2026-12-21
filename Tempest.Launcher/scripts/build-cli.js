@@ -77,7 +77,7 @@ await Promise.all([
 // Rename the AOT output and drop debug symbols: the sidecar ships without them.
 for (const f of fs.readdirSync(binariesDir)) {
 	const lower = f.toLowerCase();
-	if (lower.endsWith(".dbg") || lower.endsWith(".pdb") || lower.endsWith(".dSYM")) {
+	if (lower.endsWith(".dbg") || lower.endsWith(".pdb") || lower.endsWith(".dsym")) {
 		fs.rmSync(path.join(binariesDir, f), { recursive: true });
 		continue;
 	}
