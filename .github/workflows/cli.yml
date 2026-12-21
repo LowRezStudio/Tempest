@@ -1,9 +1,16 @@
 name: CLI Build
 
+run-name: Tempest CLI ${{ github.ref_name }}
+
 # The standalone Tempest CLI (tempest, upk, faststart and the libraries they load)
-# for every platform it ships for, without building the launcher: dispatch this
-# when only the CLI binaries are wanted. Releases are release.yml.
+# for every platform it ships for, on its own tags (`cli-v*`) so the launcher's
+# releases stay the launcher's. One draft release per tag, each platform job
+# attaching its zip; a manual dispatch only builds them as workflow artifacts.
+# The launcher's own releases are release.yml.
 on:
+  push:
+    tags:
+      - "cli-v*"
   workflow_dispatch:
 
 concurrency:
@@ -11,10 +18,50 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
+  # One draft release per tag, created before the builds so every platform
+  # attaches to it. The body is the annotated tag's message, and the release
+  # never becomes "latest": that stays the launcher release, which the v1.0.3
+  # (Tauri) updater reads from releases/latest.
+  release:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # The zips are named and versioned from package.json, so a tag that
+      # disagrees would publish binaries reporting another version.
+      - name: Check the tag matches the bundled version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          version=$(sed -n 's/^[[:space:]]*"version": "\(.*\)",/\1/p' Tempest.Launcher/package.json | head -1)
+          if [[ "$version" != "${GITHUB_REF_NAME#cli-v}" ]]; then
+            echo "::error::Tagged $GITHUB_REF_NAME, but Tempest.Launcher/package.json says $version."
+            exit 1
+          fi
+
+      - name: Create or update the draft release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # The checkout only has the commit; fetch the annotated tag object so
+          # %(contents) is the annotation, not the commit message.
+          git fetch --force --depth=1 origin "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME" 2>/dev/null || true
+          notes=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME" 2>/dev/null || echo "")
+          version="${GITHUB_REF_NAME#cli-v}"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --draft --notes "$notes"
+          else
+            gh release create "$GITHUB_REF_NAME" --draft --latest=false --title "Tempest CLI $version" --notes "$notes"
+          fi
+
   build:
+    needs: release
     strategy:
       fail-fast: false
       matrix:
@@ -59,6 +106,9 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm --filter tempest.launcher install --frozen-lockfile
 
+      # The sidecars carry the launcher version (the CLI checks mods' "tempest"
+      # requirement against it), so package.json is the source of truth and the
+      # tag prefix only names the release.
       - name: Read the launcher version
         id: version
         shell: bash
@@ -92,6 +142,13 @@ jobs:
           else
             (cd "$stage" && zip -qry "$zip_path" tempest-cli)
           fi
+
+      - name: Attach to the draft release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" standalone-cli/*.zip --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Upload the standalone CLI
         uses: actions/upload-artifact@v4

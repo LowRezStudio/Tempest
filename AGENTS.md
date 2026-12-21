@@ -39,8 +39,9 @@ and the [task runner](justfile).
   pnpm only, one root workspace/lockfile, shared oxlint/oxfmt configuration.
 - [Mod format, deltas, signing and trust](Tempest.CLI/docs/mods.md):
   read when changing mod producers, installation, dependencies or trust policy.
-- Release procedures live in the relevant project's guide; launcher, Studio and
-  Native Studio have distinct tag prefixes.
+- Release procedures live in the relevant project's guide; the launcher (`v*`),
+  CLI (`cli-v*`), Studio and Native Studio (`studio-native-v*`) have distinct tag
+  prefixes.
 
 ## Keeping these guides small
 

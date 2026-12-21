@@ -35,4 +35,6 @@ Do not hand-edit generated injection output. See
   changing CLI output or mod commands.
 
 For release/sidecar bundling, use the
-[Launcher release reference](../Tempest.Launcher/docs/releases.md).
+[Launcher release reference](../Tempest.Launcher/docs/releases.md); the standalone
+CLI is published on `cli-v<version>` tags by `.github/workflows/cli.yml`, taking
+its version from `Tempest.Launcher/package.json`.
