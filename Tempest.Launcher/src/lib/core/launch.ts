@@ -7,7 +7,10 @@ import { instanceMap, lastLaunchedInstanceId, updateInstance } from "$lib/stores
 import { loginServers } from "$lib/stores/login-servers.svelte";
 import { appendProcessLog, logCommandOutput, processesList } from "$lib/stores/processes.svelte";
 import {
+	fastStartup,
+	fastStartupDisabled,
 	gamescopeArgs,
+	openSslCapFix,
 	protonPath,
 	useGamescope,
 	useSteamRuntime,
@@ -17,6 +20,7 @@ import {
 import { watchAntivirusBlocks } from "./antivirus.svelte";
 import { createCommand, processArgs } from "./command";
 import { checkForCrash, watchGameLogFolders } from "./crash.svelte";
+import { fastStartupDisableList } from "./faststart";
 import { launchArgs } from "./presets";
 import type { GameLogFolders } from "$ipc/contract";
 import type { Instance } from "$lib/types/instance";
@@ -219,8 +223,10 @@ const startGame = async (instance: Instance, noDlls: boolean, wait: () => Promis
 	const runtime = wineRuntime.get();
 	const proton =
 		runtime === "proton" ? protonPath.get() : runtime === "wine" ? "wine" : undefined;
+	const disabledPatches = fastStartupDisableList(fastStartupDisabled.get());
 	const env: Record<string, string> = {
 		TEMPEST_CRASH_DIAGNOSTICS: "1",
+		...(disabledPatches ? { TEMPEST_FASTSTART_DISABLE: disabledPatches } : {}),
 		...(wine ? { WINE: wine } : {}),
 		...(proton ? { PROTON: proton } : {}),
 	};
@@ -235,6 +241,8 @@ const startGame = async (instance: Instance, noDlls: boolean, wait: () => Promis
 			{ "--gamescope-args": gamescopeArgs.get() || undefined },
 			{ "--steam-runtime": useSteamRuntime.get() || undefined },
 			{ "--no-dlls": noDlls },
+			{ "--no-fast-startup": !fastStartup.get() },
+			{ "--no-open-ssl-fix": !openSslCapFix.get() },
 			{
 				"--homedir":
 					instance.version === "8.1"

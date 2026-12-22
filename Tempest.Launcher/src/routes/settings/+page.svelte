@@ -43,6 +43,7 @@
 	import ApiKeySettings from "$lib/settings/ApiKeySettings.svelte";
 	import CliInstall from "$lib/settings/CliInstall.svelte";
 	import EpicAccounts from "$lib/settings/EpicAccounts.svelte";
+	import FastStartupSettings from "$lib/settings/FastStartupSettings.svelte";
 	import KeybindsSettings from "$lib/settings/KeybindsSettings.svelte";
 	import LoginServers from "$lib/settings/LoginServers.svelte";
 	import SigningKeySettings from "$lib/settings/SigningKeySettings.svelte";
@@ -331,6 +332,9 @@
 						title={m.settings_open_ssl_fix()}
 						hint={m.settings_open_ssl_fix_description()}
 					/>
+					<div class="mt-3">
+						<FastStartupSettings />
+					</div>
 				</Panel>
 
 				<Panel {...tracker.panel("login-servers")}>

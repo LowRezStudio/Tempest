@@ -23,6 +23,10 @@ export const gamescopeArgs = persistedState<string>("gamescopeArgs", "-f --force
 export const modDeveloper = persistedState<boolean>("modDeveloper", false);
 export const autoInstallModUpdates = persistedState<boolean>("autoInstallModUpdates", true);
 export const openSslCapFix = persistedState<boolean>("openSslCapFix", true);
+/** Inject faststart, the startup fixes for the 8.1 Win64 client (`--no-fast-startup` when off). */
+export const fastStartup = persistedState<boolean>("fastStartup", true);
+/** faststart patches left out, by their `TEMPEST_FASTSTART_DISABLE` names. */
+export const fastStartupDisabled = persistedState<string[]>("fastStartupDisabled", []);
 /** Whether the mod cooker's first-run setup wizard (key + API key) was completed or dismissed. */
 export const cookerOnboarded = persistedState<boolean>("cookerOnboarded", false);
 

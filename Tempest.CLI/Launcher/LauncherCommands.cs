@@ -7,11 +7,11 @@ namespace Tempest.CLI.Launcher;
 
 internal class LauncherCommands
 {
-    public async Task Launch([Argument] string path, ConsoleAppContext context, bool noDefaultArgs = false, string? platform = null, string? game = null, string[]? dll = null, string? homedir = null, bool gamescope = false, string? gamescopeArgs = "-f --force-grab-cursor", bool steamRuntime = false, bool enableOpenSslFix = true, bool noDlls = false, bool noFastStartup = false)
+    public async Task Launch([Argument] string path, ConsoleAppContext context, bool noDefaultArgs = false, string? platform = null, string? game = null, string[]? dll = null, string? homedir = null, bool gamescope = false, string? gamescopeArgs = "-f --force-grab-cursor", bool steamRuntime = false, bool noOpenSslFix = false, bool noDlls = false, bool noFastStartup = false)
     {
         var args = context.EscapedArguments.ToArray();
         await using var diagnostics = Environment.GetEnvironmentVariable("TEMPEST_CRASH_DIAGNOSTICS") == "1" ? new GameDiagnostics() : null;
-        var process = await LaunchGame(path, args, noDefaultArgs, platform, game, dll, false, homedir, gamescope, gamescopeArgs, steamRuntime, enableOpenSslFix, noDlls, diagnostics, noFastStartup);
+        var process = await LaunchGame(path, args, noDefaultArgs, platform, game, dll, false, homedir, gamescope, gamescopeArgs, steamRuntime, !noOpenSslFix, noDlls, diagnostics, noFastStartup);
 
         // Proton (and gamescope) wrappers can outlive the game itself. The launcher only marks
         // the game as stopped when this process exits, so on Linux watch the real game process and
