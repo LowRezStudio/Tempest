@@ -119,7 +119,11 @@ casing before anything is written (`Mods/GamePath.cs`: `files/…` and `deltas/<
 entries, and the v1 installer's file name), so a mod naming
 `chaosgame/cookedpcconsole/maeve_assets_sf.upk` replaces the game's `MAEVE_ASSETS_SF.upk` on
 case-sensitive file systems (Linux) instead of creating a second file; parts that do not exist keep
-the mod's spelling. Checksums and the code check still use the names as stored.
+the mod's spelling. Checksums and the code check still use the names as stored. `mods.json` records
+`OwnedFiles` / `DeltaFiles` as full paths; `ModCommands.LoadMetadata` reads them back under the name
+the game folder was opened by, following symlinks (`GamePath.Real`), so an instance added as
+`~/.steam/root/…` and one added as `~/.local/share/Steam/…` see the same records. A delta target
+that is still outside the game folder is refused by the resolver.
 
 Trust (`Tempest.CLI/Mods/TrustStore.cs`): `keys/trusted.keys` (armored public keys) and
 `keys/untrusted.keys` (fingerprints / long key IDs) are compiled into the CLI and published to

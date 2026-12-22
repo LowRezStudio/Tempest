@@ -315,10 +315,11 @@ export interface IpcContract {
 	 * Paladins installs on this machine. `folders` are searched one level deep as Tempest's own
 	 * downloads; `sweep: false` skips looking through the drives beyond the known launchers.
 	 * With `progressId`, each install is also sent as a `platforms:found-paladins` event the
-	 * moment it is found.
+	 * moment it is found. An install that is one of the `known` instance paths, reached by
+	 * another name (a symlink), is reported under the known path.
 	 */
 	"platforms:find-paladins": {
-		args: { folders: string[]; sweep?: boolean; progressId?: string };
+		args: { folders: string[]; sweep?: boolean; progressId?: string; known?: string[] };
 		result: FoundInstallation[];
 	};
 

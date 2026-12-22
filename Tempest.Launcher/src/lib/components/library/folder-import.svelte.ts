@@ -126,6 +126,10 @@ export class FolderImport {
 		this.found = createFoundInstallationsQuery(
 			() => (defaultInstancePath.value ? [defaultInstancePath.value] : []),
 			active,
+			() =>
+				Object.values(instanceMap.value)
+					.map((i) => i?.path)
+					.filter((p): p is string => !!p),
 		);
 
 		// Scan results join the list while it is shown; they wait unticked.

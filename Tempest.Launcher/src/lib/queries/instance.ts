@@ -9,18 +9,27 @@ import type { Instance, InstancePlatform } from "$lib/types/instance";
  * Each install joins the data as soon as it is found, while the scan still runs.
  * @param folders - Folders Tempest downloads into.
  * @param enabled - Whether to look yet.
+ * @param known - Instance paths already in the library, read when a scan starts.
  * @returns The query.
  */
-export const createFoundInstallationsQuery = (folders: () => string[], enabled: () => boolean) =>
+export const createFoundInstallationsQuery = (
+	folders: () => string[],
+	enabled: () => boolean,
+	known: () => string[] = () => [],
+) =>
 	createQuery(() => {
 		const list = folders();
 		return {
 			queryKey: ["found-installations", list],
 			queryFn: ({ client, queryKey }) =>
-				findPaladinsInstallations(list, true, (install) =>
-					client.setQueryData<FoundInstallation[]>(queryKey, (found = []) =>
-						found.some((f) => f.path === install.path) ? found : [...found, install],
-					),
+				findPaladinsInstallations(
+					list,
+					true,
+					(install) =>
+						client.setQueryData<FoundInstallation[]>(queryKey, (found = []) =>
+							found.some((f) => f.path === install.path) ? found : [...found, install],
+						),
+					known(),
 				),
 			enabled: enabled(),
 			staleTime: 60_000,

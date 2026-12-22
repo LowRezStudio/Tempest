@@ -47,6 +47,44 @@ public static class GamePath
             ? Path.GetFullPath(relativePath)
             : Path.Combine(root, Canonical(root, relativePath));
 
+    /// <summary>Whether a path made relative to a folder leaves it (or is the folder itself, or on another drive).</summary>
+    public static bool IsOutside(string relative) =>
+        relative is "." or ".." ||
+        relative.StartsWith("../", StringComparison.Ordinal) ||
+        relative.StartsWith("..\\", StringComparison.Ordinal) ||
+        Path.IsPathRooted(relative);
+
+    /// <summary>
+    /// The path with every symbolic link (or junction) along it followed, so two names of one
+    /// folder (<c>~/.steam/root</c> and <c>~/.local/share/Steam</c>) compare equal. Parts that do
+    /// not exist, or cannot be read, stay as written.
+    /// </summary>
+    public static string Real(string path) => Real(path, 0);
+
+    private static string Real(string path, int depth)
+    {
+        var full = Path.GetFullPath(path);
+        if (depth > 16) return full;
+        var root = Path.GetPathRoot(full) ?? "";
+        var current = root;
+        foreach (var part in full[root.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            try
+            {
+                FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
+                if (info.LinkTarget == null) continue;
+                // The target may itself be reached through links.
+                if (info.ResolveLinkTarget(returnFinalTarget: true) is { } target) current = Real(target.FullName, depth + 1);
+            }
+            catch
+            {
+                // A broken or unreadable link: keep the name.
+            }
+        }
+        return current;
+    }
+
     /// <summary>
     /// A package entry with its game path in the game folder's casing: <c>files/&lt;game path&gt;</c>
     /// and <c>deltas/&lt;game path&gt;.tdelta</c>; other entries are returned unchanged.

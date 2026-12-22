@@ -119,11 +119,14 @@ internal class ModCommands
 
     /// <summary>
     /// Rewrites game file paths of a record in the casing the game folder uses, so lookups work on
-    /// a case-sensitive file system. Paths that are not under the game folder (or cannot be read)
-    /// are left as recorded.
+    /// a case-sensitive file system, and under the name the game folder was opened by: a record
+    /// made through another name of it (a symlink such as <c>~/.steam/root</c>) would otherwise
+    /// read as a file outside the game. Paths that are not under the game folder (or cannot be
+    /// read) are left as recorded.
     /// </summary>
-    private static void CanonicalizeGamePaths(string resolvedGame, List<string> files)
+    internal static void CanonicalizeGamePaths(string resolvedGame, List<string> files)
     {
+        string? realGame = null;
         for (var i = 0; i < files.Count; i++)
         {
             try
@@ -132,7 +135,11 @@ internal class ModCommands
                     ? Path.GetFullPath(files[i])
                     : Path.GetFullPath(Path.Combine(resolvedGame, files[i]));
                 var relative = Path.GetRelativePath(resolvedGame, absolute);
-                if (relative == "." || relative.StartsWith("..", StringComparison.Ordinal)) continue;
+                if (GamePath.IsOutside(relative))
+                {
+                    relative = Path.GetRelativePath(realGame ??= GamePath.Real(resolvedGame), GamePath.Real(absolute));
+                    if (GamePath.IsOutside(relative)) continue;
+                }
                 files[i] = Path.Combine(resolvedGame, GamePath.Canonical(resolvedGame, relative));
             }
             catch
@@ -841,7 +848,9 @@ internal class ModCommands
         {
             yield return file;
             yield return file + ".tempest-resolving";
-            yield return TempestPathUtility.GetLocalV2BackupPath(resolvedGame, Path.GetRelativePath(resolvedGame, file));
+            // A target outside the game folder is refused by the resolver; it has no backup here.
+            var relative = Path.GetRelativePath(resolvedGame, file);
+            if (!GamePath.IsOutside(relative)) yield return TempestPathUtility.GetLocalV2BackupPath(resolvedGame, relative);
         }
     }
 

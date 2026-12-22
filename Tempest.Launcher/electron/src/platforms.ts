@@ -160,9 +160,13 @@ async function isPaladinsInstallation(gamePath: string): Promise<boolean> {
 	);
 }
 
-const keyOf = (p: string) => {
-	const resolved = path.resolve(p).replace(/[\\/]+$/, "");
-	return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+// By the real folder: Steam's `~/.steam/root` is a symlink to `~/.local/share/Steam`, and one
+// install reached through both is still one install.
+const keyOf = async (p: string) => {
+	const resolved = path.resolve(p);
+	const real = await fs.promises.realpath(resolved).catch(() => resolved);
+	const trimmed = real.replace(/[\\/]+$/, "");
+	return process.platform === "win32" ? trimmed.toLowerCase() : trimmed;
 };
 
 const toArray = <T>(value: T[] | T | null | undefined): T[] =>
@@ -212,13 +216,14 @@ function queryWindows(): Promise<WindowsHints> {
 
 async function steamCandidates(roots: string[]): Promise<string[]> {
 	const libraries = new Map<string, string>();
-	const addLibrary = (library: string) => {
-		if (!libraries.has(keyOf(library))) libraries.set(keyOf(library), library);
+	const addLibrary = async (library: string) => {
+		const key = await keyOf(library);
+		if (!libraries.has(key)) libraries.set(key, library);
 	};
 	for (const root of roots) {
 		if (!(await exists(root))) continue;
-		addLibrary(root);
-		for (const library of await readSteamLibraries(root)) addLibrary(library);
+		await addLibrary(root);
+		for (const library of await readSteamLibraries(root)) await addLibrary(library);
 	}
 
 	const candidates: string[] = [];
@@ -323,14 +328,21 @@ async function sweep(
 }
 
 handle("platforms:find-paladins", async (event, args) => {
-	const { folders, sweep: thorough = true, progressId } = args;
+	const { folders, sweep: thorough = true, progressId, known = [] } = args;
 	const found = new Map<string, FoundInstallation>();
+	// A folder already in the library is reported under the path the library has for it, however
+	// the scan reached it, so it is recognized instead of offered again.
+	const knownPaths = new Map<string, string>();
+	for (const instancePath of known) {
+		const folder = (await resolveGameFolder(instancePath)) ?? instancePath;
+		knownPaths.set(await keyOf(folder), folder);
+	}
 	// Sources run from most to least specific, so a folder keeps the first source that found it.
 	const add = async (candidate: string, source: InstallationSource): Promise<boolean> => {
-		const key = keyOf(candidate);
+		const key = await keyOf(candidate);
 		if (found.has(key)) return true;
 		if (!(await isPaladinsInstallation(candidate))) return false;
-		const install = { path: path.resolve(candidate), source };
+		const install = { path: knownPaths.get(key) ?? path.resolve(candidate), source };
 		found.set(key, install);
 		if (progressId && !event.sender.isDestroyed()) {
 			event.sender.send("platforms:found-paladins", { id: progressId, install });

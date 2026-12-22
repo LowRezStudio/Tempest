@@ -462,6 +462,12 @@ internal static class DeltaResolver
                 {
                     var relative = Relative(resolvedGame, file);
                     if (selected != null && !selected.Contains(relative)) continue;
+                    // Never build (or restore) a file outside the game folder.
+                    if (GamePath.IsOutside(relative))
+                    {
+                        report.Errors.Add($"'{mod.Name}': its delta target '{file}' is not inside the game folder '{resolvedGame}'; reinstall the mod");
+                        continue;
+                    }
                     // The mod folder keeps the spelling the package shipped; an install made on a
                     // case-insensitive disk may not match the game's (see GamePath).
                     var deltaFile = GamePath.Resolve(modDir, $"deltas/{relative}{Suffix}");
