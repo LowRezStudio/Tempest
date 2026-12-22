@@ -35,10 +35,10 @@ The deb and rpm are named after `electron/package.json`'s `name`, not the produc
   next to the exe. The launcher and the CLI look for `upk` and the SQLite library there.
 
 The CLI also ships on its own, as `Tempest-CLI-<version>-<os>-<arch>.zip` holding just those
-binaries, so the CLI and mod tooling run without the launcher. That is `.github/workflows/cli.yml`
-on `cli-v*` tags — separate draft releases, never marked latest, and unsigned (SignPath covers the
-launcher and the Studio native bundle only). Their tag must match the version in
-`Tempest.Launcher/package.json`, which the workflow checks first.
+binaries, so the CLI and mod tooling run without the launcher. Each platform job zips the same
+`resources/binaries` directory and attaches it to the launcher release, so the CLI and the launcher
+share one version and one tag. The zip is unsigned (SignPath covers the launcher and the Studio
+native bundle only).
 
 ## Updates
 

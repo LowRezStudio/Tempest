@@ -131,6 +131,49 @@ jobs:
         working-directory: Tempest.Launcher
         run: node scripts/build-cli.js
 
+      # The same sidecar directory the launcher ships is published on its own,
+      # so the CLI and mod tooling run without the launcher: tempest, upk and
+      # the libraries it loads from next to itself (SQLite's e_sqlite3).
+      - name: Zip the standalone CLI
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          os=$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
+          stage="$RUNNER_TEMP/cli-stage"
+          mkdir -p "$stage/tempest-cli" standalone-cli
+          cp Tempest.Launcher/electron/resources/binaries/* "$stage/tempest-cli/"
+
+          # The zip stays in the workspace (a runner temp path is not portable across
+          # the artifact action's platforms), the binaries do not.
+          zip_path="$PWD/standalone-cli/Tempest-CLI-$VERSION-$os-${{ matrix.arch }}.zip"
+          if [[ $os == windows ]]; then
+            # Forward slashes in the entry names (Compress-Archive writes backslashes).
+            win_zip=$(cygpath -w "$zip_path")
+            if command -v 7z >/dev/null; then
+              (cd "$stage" && 7z a -tzip -bso0 "$win_zip" tempest-cli)
+            else
+              (cd "$stage" && /c/Windows/System32/tar.exe -a -c -f "$win_zip" tempest-cli)
+            fi
+          else
+            (cd "$stage" && zip -qry "$zip_path" tempest-cli)
+          fi
+
+      # Only for real tag builds; workflow_dispatch has no tag to attach to.
+      - name: Attach the standalone CLI to the draft release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" standalone-cli/*.zip --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Upload the standalone CLI
+        uses: actions/upload-artifact@v4
+        with:
+          name: tempest-cli-${{ matrix.platform }}-${{ matrix.arch }}
+          path: standalone-cli/*.zip
+          if-no-files-found: error
+
       # The bundled upk tool is Rust (mod deltas for the CLI, LZO package
       # compression for the cooker): run its round-trip tests once per build
       # (Linux is the fastest runner).

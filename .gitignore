@@ -33,7 +33,7 @@ target/
 Tempest.Scripting/dist/
 *.tempest
 
-# CLI zips, as .github/workflows/cli.yml writes them
+# CLI zips, as .github/workflows/release.yml writes them
 standalone-cli/
 
 .serena/
