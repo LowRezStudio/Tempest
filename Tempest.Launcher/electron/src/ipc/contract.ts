@@ -136,17 +136,79 @@ export type EpicAccount = {
 
 export type EpicAccountList = { accounts: EpicAccount[]; selectedId: string | null };
 
+/** Authentication methods advertised by `/.well-known/rift`. */
+export type RiftAuthType = "password" | "ticket";
+
+/** OpenID Connect grant flows supported by the launcher, in preference order. */
+export type RiftOidcFlow = "device_code" | "authorization_code" | "password";
+
+/** OpenID Connect metadata discovered from `/.well-known/openid-configuration`. */
+export type RiftOidcMetadata = {
+	issuer: string;
+	clientId: string;
+	grantTypes: string[];
+	scopes: string[];
+	preferredFlow: RiftOidcFlow | null;
+};
+
+/** Rift authentication metadata discovered from `/.well-known/rift`. */
+export type RiftDiscovery = {
+	name?: string;
+	description?: string;
+	iconUrl?: string;
+	authTypes: RiftAuthType[];
+	discoveryEndpoint: string;
+	ticketEndpoint?: string;
+	oidc?: RiftOidcMetadata;
+};
+
 /** Connection details fetched from a login server before the renderer saves it. */
 export type LoginServerDiscovery = {
 	baseUrl: string;
 	discoveryUrl: string;
 	addresses: string[];
 	publicKey: string;
+	rift?: RiftDiscovery;
 };
 
 export type LoginServerDiscoveryResult =
 	| { ok: true; loginServer: LoginServerDiscovery }
 	| { ok: false; message: string };
+
+/**
+ * A signed-in Rift OpenID account (see `rift-auth:accounts`). Tokens stay
+ * host-side and never cross the bridge.
+ */
+export type RiftAccount = {
+	accountId: string;
+	serverUrl: string;
+	displayName: string;
+	addedAt: number;
+	lastUsedAt: number | null;
+};
+
+export type RiftAccountList = { accounts: RiftAccount[]; selectedId: string | null };
+
+/** Result of starting a Rift OpenID login, selecting the best supported flow. */
+export type RiftLoginStartResult =
+	| {
+			flow: "device_code";
+			sessionId: string;
+			verificationUri: string;
+			verificationUriComplete?: string;
+			userCode: string;
+			expiresIn: number;
+			interval: number;
+	  }
+	| {
+			flow: "authorization_code";
+			sessionId: string;
+			authorizationUrl: string;
+	  }
+	| {
+			flow: "password";
+			serverUrl: string;
+	  };
 
 /** A file the V1→V2 converter imports, read host-side in one round trip. */
 export type ConverterImport = { path: string; name: string; data: ArrayBuffer };
@@ -344,6 +406,25 @@ export interface IpcContract {
 
 	// ---- Login servers ----
 	"login-server:discover": { args: { url: string }; result: LoginServerDiscoveryResult };
+
+	// ---- Rift OpenID auth & game tickets ----
+	"rift-auth:accounts": { args: { serverUrl: string }; result: RiftAccountList };
+	"rift-auth:start-login": { args: { serverUrl: string }; result: RiftLoginStartResult };
+	"rift-auth:complete-login": { args: { sessionId: string }; result: RiftAccount };
+	"rift-auth:password-login": {
+		args: { serverUrl: string; username: string; password: string };
+		result: RiftAccount;
+	};
+	"rift-auth:cancel-login": { args: { sessionId: string }; result: void };
+	"rift-auth:select": { args: { serverUrl: string; accountId: string }; result: void };
+	"rift-auth:remove": {
+		args: { serverUrl: string; accountId: string };
+		result: RiftAccountList;
+	};
+	"rift-auth:launch-args": {
+		args: { serverUrl: string; accountId?: string };
+		result: string[] | null;
+	};
 
 	// ---- Mods ----
 	/**

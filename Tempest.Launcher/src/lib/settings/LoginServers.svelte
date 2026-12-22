@@ -1,21 +1,26 @@
 <script lang="ts">
-	import { Plus, Trash2 } from "@lucide/svelte";
+	import { Plus, RefreshCw, Trash } from "@lucide/svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { invoke } from "$lib/platform/api";
-	import { loginServers } from "$lib/stores/login-servers.svelte";
-	import type { LoginServer } from "$lib/types/login-server";
+	import RiftServerAccounts from "$lib/settings/RiftServerAccounts.svelte";
+	import {
+		loginServers,
+		refreshLoginServer,
+		refreshingLoginServers,
+		removeLoginServer,
+		upsertLoginServer,
+	} from "$lib/stores/login-servers.svelte";
 
-	let name = $state("");
 	let address = $state("");
 	let adding = $state(false);
 	let error = $state("");
+	let refreshErrors = $state<Record<string, string>>({});
 	let addOpen = $state(false);
 
 	const servers = $derived(loginServers.value);
 
 	function resetAddForm() {
-		name = "";
 		address = "";
 		error = "";
 	}
@@ -35,18 +40,7 @@
 				error = m.settings_login_servers_discover_failed({ error: result.message });
 				return;
 			}
-			const discovery = result.loginServer;
-			const existing = loginServers.value.find(
-				(server) => server.baseUrl === discovery.baseUrl,
-			);
-			const server: LoginServer = {
-				...discovery,
-				id: existing?.id ?? crypto.randomUUID(),
-				name: name.trim() || existing?.name || new URL(discovery.baseUrl).hostname,
-			};
-			loginServers.value = existing
-				? loginServers.value.map((item) => (item.id === existing.id ? server : item))
-				: [...loginServers.value, server];
+			upsertLoginServer(result.loginServer);
 			closeAddDialog();
 		} catch (error_) {
 			console.error("Login server discovery failed unexpectedly:", error_);
@@ -56,42 +50,87 @@
 		}
 	}
 
-	function removeLoginServer(id: string) {
-		loginServers.value = loginServers.value.filter((server) => server.id !== id);
+	async function handleRefresh(id: string) {
+		const { [id]: _, ...rest } = refreshErrors;
+		refreshErrors = rest;
+		const result = await refreshLoginServer(id);
+		if (!result.ok) {
+			refreshErrors = {
+				...refreshErrors,
+				[id]: m.settings_login_servers_refresh_failed({ error: result.message }),
+			};
+		}
+	}
+
+	function handleRemove(id: string) {
+		const { [id]: _, ...rest } = refreshErrors;
+		refreshErrors = rest;
+		removeLoginServer(id);
 	}
 </script>
 
 <div class="flex flex-col gap-3">
-	{#if servers.length > 0}
-		<div class="flex flex-col gap-2">
-			{#each servers as server (server.id)}
-				<div
-					class="bg-base-100 rounded-field border-base-300 flex items-center gap-3 border px-3 py-2"
-				>
+	<div class="flex flex-col gap-2">
+		{#each servers as server (server.id)}
+			{@const isRefreshing = refreshingLoginServers.has(server.id)}
+			{@const refreshError = refreshErrors[server.id]}
+			<div class="bg-base-100 rounded-field border-base-300 flex flex-col border px-3 py-2">
+				<div class="flex items-center gap-3">
+					{#if server.rift?.iconUrl}
+						<img
+							src={server.rift.iconUrl}
+							alt=""
+							class="size-8 shrink-0 rounded object-cover"
+						/>
+					{/if}
 					<div class="min-w-0 flex-1">
 						<p class="truncate text-sm font-medium">{server.name}</p>
+						{#if server.rift?.description}
+							<p class="text-base-content/70 truncate text-xs">
+								{server.rift.description}
+							</p>
+						{/if}
 						<p class="text-base-content/60 truncate font-mono text-xs">
 							{server.baseUrl}
 						</p>
-						<p class="text-base-content/60 truncate font-mono text-xs">
-							{server.addresses.join(", ")}
-						</p>
 					</div>
-					<button
-						type="button"
-						class="btn btn-ghost btn-xs text-error shrink-0"
-						aria-label={m.settings_login_servers_remove_name({ name: server.name })}
-						onclick={() => removeLoginServer(server.id)}
-					>
-						<Trash2 size={12} />
-						{m.settings_login_servers_remove()}
-					</button>
+					<div class="flex shrink-0 items-center gap-1">
+						<button
+							type="button"
+							class="btn btn-ghost btn-xs shrink-0"
+							disabled={isRefreshing}
+							aria-label={m.settings_login_servers_refresh_name({
+								name: server.name,
+							})}
+							onclick={() => void handleRefresh(server.id)}
+						>
+							<RefreshCw size={12} class={isRefreshing ? "animate-spin" : ""} />
+							{m.settings_login_servers_refresh()}
+						</button>
+						{#if !server.builtin}
+							<button
+								type="button"
+								class="btn btn-ghost btn-xs text-error shrink-0"
+								aria-label={m.settings_login_servers_remove_name({
+									name: server.name,
+								})}
+								onclick={() => handleRemove(server.id)}
+							>
+								<Trash size={12} />
+								{m.settings_login_servers_remove()}
+							</button>
+						{/if}
+					</div>
 				</div>
-			{/each}
-		</div>
-	{:else}
-		<p class="text-base-content/60 text-xs">{m.settings_login_servers_empty()}</p>
-	{/if}
+				{#if refreshError}
+					<p role="alert" class="text-error mt-1 text-xs break-words">{refreshError}</p>
+				{/if}
+				{#if server.rift?.authTypes.includes("ticket") && server.rift.ticketEndpoint}
+					<RiftServerAccounts {server} />
+				{/if}
+			</div>
+		{/each}
+	</div>
 
 	<div class="flex justify-start">
 		<button type="button" class="btn btn-sm" onclick={() => (addOpen = true)}>
@@ -113,15 +152,6 @@
 	onclose={resetAddForm}
 >
 	<div class="flex flex-col gap-3">
-		<label class="flex flex-col gap-1">
-			<span class="text-base-content/60 text-xs">{m.settings_login_servers_name()}</span>
-			<input
-				type="text"
-				class="input input-sm w-full"
-				placeholder={m.settings_login_servers_name_placeholder()}
-				bind:value={name}
-			/>
-		</label>
 		<label class="flex flex-col gap-1">
 			<span class="text-base-content/60 text-xs">{m.settings_login_servers_address()}</span>
 			<input

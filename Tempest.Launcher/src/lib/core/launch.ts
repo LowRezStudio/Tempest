@@ -6,6 +6,7 @@ import { hostState } from "$lib/stores/host-state.svelte";
 import { instanceMap, lastLaunchedInstanceId, updateInstance } from "$lib/stores/instance.svelte";
 import { loginServers } from "$lib/stores/login-servers.svelte";
 import { appendProcessLog, logCommandOutput, processesList } from "$lib/stores/processes.svelte";
+import { openRiftLogin } from "$lib/stores/rift.svelte";
 import {
 	fastStartup,
 	fastStartupDisabled,
@@ -41,13 +42,17 @@ const stopRequested = new WeakSet<Child>();
 const epicAuthArgs = (accountId?: string): Promise<string[] | null> =>
 	invoke("epic:launch-args", { accountId });
 
+const selectedLoginServer = (instance: Instance) => {
+	const id = instance.launchOptions?.loginServerId;
+	return id ? loginServers.value.find((item) => item.id === id) : undefined;
+};
+
 /** Arguments for the selected login server; no match keeps the official service defaults.
  * @param instance - Instance being launched.
  * @returns The login-server arguments, or an empty list for the official service.
  */
 const loginServerArgs = (instance: Instance): string[] => {
-	const id = instance.launchOptions?.loginServerId;
-	const server = id ? loginServers.value.find((item) => item.id === id) : undefined;
+	const server = selectedLoginServer(instance);
 	const address = server?.addresses[0];
 	if (!server || !address) return [];
 	const host = address.includes(":") ? `[${address}]` : address;
@@ -185,14 +190,28 @@ export const launchGame = (instance: Instance, { noDlls = false } = {}) =>
 const startGame = async (instance: Instance, noDlls: boolean, wait: () => Promise<boolean>) => {
 	const { path, launchOptions: options } = instance;
 	const platform = options.platform ?? "Win64";
+	const loginServer = selectedLoginServer(instance);
 	const loginServerArgsList = loginServerArgs(instance);
 	const loginServerSelected = loginServerArgsList.length > 0;
+	const usesRiftTicket =
+		loginServerSelected &&
+		!!loginServer?.rift?.authTypes.includes("ticket") &&
+		!!loginServer.rift.ticketEndpoint;
 	// A Steam launch just tells the client to use its Steam session; Epic gets a
-	// one-time exchange code, made fresh for this launch and never stored.
+	// one-time exchange code; Rift ticket servers get a one-time game ticket.
 	let authArgs: string[] = [];
 	do {
 		await wait();
-		if (!loginServerSelected && options.auth?.provider === "steam") {
+		if (usesRiftTicket && loginServer) {
+			const ticketArgs = await invoke("rift-auth:launch-args", {
+				serverUrl: loginServer.baseUrl,
+			});
+			if (!ticketArgs) {
+				openRiftLogin(loginServer, m.rift_login_required({ name: loginServer.name }));
+				return;
+			}
+			authArgs = ticketArgs;
+		} else if (!loginServerSelected && options.auth?.provider === "steam") {
 			authArgs = ["-steam"];
 		} else if (!loginServerSelected && options.auth?.provider === "epic") {
 			const epicArgs = await epicAuthArgs(options.auth.accountId);
@@ -203,7 +222,7 @@ const startGame = async (instance: Instance, noDlls: boolean, wait: () => Promis
 			}
 			authArgs = epicArgs;
 		}
-		// Mod work may start while Epic issues its short-lived exchange code.
+		// Mod work may start while a short-lived ticket or exchange code is issued.
 	} while (await wait());
 	const args = [...launchArgs(instance), ...loginServerArgsList, ...authArgs];
 

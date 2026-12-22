@@ -6,7 +6,7 @@
 		Gamepad2,
 		Hourglass,
 		Star,
-		Trash2,
+		Trash,
 		TriangleAlert,
 	} from "@lucide/svelte";
 	import { compatibleWith } from "$lib/mods/browse.svelte";
@@ -206,7 +206,7 @@
 					{m.repo_installed()}
 				</span>
 				<span class="hidden items-center gap-1.5 group-hover:flex group-focus-visible:flex">
-					<Trash2 size={14} />
+					<Trash size={14} />
 					{m.repo_uninstall()}
 				</span>
 			</button>

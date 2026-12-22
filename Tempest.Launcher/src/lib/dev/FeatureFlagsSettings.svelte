@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { RotateCcw, Terminal, Trash2 } from "@lucide/svelte";
+	import { RotateCcw, Terminal, Trash } from "@lucide/svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { FEATURE_FLAGS, flags, isFlagEnabled, type FlagName } from "$lib/stores/flags.svelte";
 
@@ -88,7 +88,7 @@
 						aria-label={m.settings_feature_flags_remove()}
 						title={m.settings_feature_flags_remove()}
 					>
-						<Trash2 size={14} />
+						<Trash size={14} />
 					</button>
 				</li>
 			{/each}

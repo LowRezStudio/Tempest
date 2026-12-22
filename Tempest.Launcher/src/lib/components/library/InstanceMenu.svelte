@@ -9,7 +9,7 @@
 		RefreshCw,
 		RotateCcw,
 		Settings,
-		Trash2,
+		Trash,
 	} from "@lucide/svelte";
 	import DeleteInstanceDialog from "$lib/components/library/DeleteInstanceDialog.svelte";
 	import PopoverMenu from "$lib/components/ui/PopoverMenu.svelte";
@@ -121,7 +121,7 @@
 		{/if}
 
 		<PopoverMenuItem onclick={() => (showDeleteConfirm = true)} class="text-error">
-			<Trash2 size={16} />
+			<Trash size={16} />
 			{m.instancemenu_delete_instance()}
 		</PopoverMenuItem>
 	{/snippet}

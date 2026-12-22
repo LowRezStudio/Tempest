@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Trash2, UserRoundPlus } from "@lucide/svelte";
+	import { Trash, UserRoundPlus } from "@lucide/svelte";
 	import { m } from "$lib/paraglide/messages";
 	import {
 		createEpicAccountsQuery,
@@ -77,7 +77,7 @@
 						{#if busy === account.accountId}
 							<span class="loading loading-spinner loading-xs"></span>
 						{:else}
-							<Trash2 size={12} />
+							<Trash size={12} />
 						{/if}
 						{m.settings_epic_remove()}
 					</button>

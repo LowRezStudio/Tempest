@@ -3,10 +3,19 @@
 import { isIP } from "node:net";
 import { net } from "electron";
 import { handle } from "./ipc/handle.js";
-import type { LoginServerDiscovery, LoginServerDiscoveryResult } from "./ipc/contract.js";
+import {
+	DISCOVERY_SUFFIX,
+	REQUEST_TIMEOUT_MS,
+	discoverOidc,
+	parseRiftMetadata,
+} from "./rift-core.js";
+import type {
+	LoginServerDiscovery,
+	LoginServerDiscoveryResult,
+	RiftDiscovery,
+} from "./ipc/contract.js";
 
-const DISCOVERY_PATH = "/Discovery/Paladins/PC/0.0.0000.0?sandbox=402";
-const REQUEST_TIMEOUT_MS = 15_000;
+const DEFAULT_DISCOVERY_PATH = `/Discovery${DISCOVERY_SUFFIX}`;
 
 function networkError(url: string, label: string, cause: unknown): string {
 	const detail = cause instanceof Error ? cause.message : String(cause);
@@ -101,9 +110,42 @@ async function getText(url: string, label: string): Promise<string> {
 	return response.text();
 }
 
+export const electronFetch: typeof fetch = (input, init) =>
+	net.fetch(input instanceof URL ? input.href : input, init);
+
+export async function fetchRiftDiscovery(baseUrl: string): Promise<RiftDiscovery | undefined> {
+	const riftUrl = `${baseUrl}/.well-known/rift`;
+	let response: Response;
+	try {
+		response = await net.fetch(riftUrl, {
+			headers: { Accept: "application/json" },
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+			redirect: "error",
+		});
+	} catch (error) {
+		throw new Error(networkError(riftUrl, "Rift auth metadata", error));
+	}
+	if (response.status === 404) return undefined;
+	if (!response.ok) {
+		throw new Error(
+			`Request failed: ${riftUrl} (HTTP ${response.status} ${response.statusText}).`,
+		);
+	}
+	let json: unknown;
+	try {
+		json = await response.json();
+	} catch {
+		throw new Error(`Invalid JSON from ${riftUrl}.`);
+	}
+	return parseRiftMetadata(json, baseUrl);
+}
+
 async function discoverLoginServer(input: string): Promise<LoginServerDiscovery> {
 	const baseUrl = normalizeBaseUrl(input).origin;
-	const discoveryUrl = `${baseUrl}${DISCOVERY_PATH}`;
+	const rift = await fetchRiftDiscovery(baseUrl);
+	const discoveryUrl = rift
+		? `${rift.discoveryEndpoint}${DISCOVERY_SUFFIX}`
+		: `${baseUrl}${DEFAULT_DISCOVERY_PATH}`;
 	const [documentText, identityText] = await Promise.all([
 		getText(discoveryUrl, "discovery document"),
 		getText(`${baseUrl}/identity/public-key`, "public key"),
@@ -134,7 +176,17 @@ async function discoverLoginServer(input: string): Promise<LoginServerDiscovery>
 		throw new Error("Public key mismatch between discovery and /identity/public-key.");
 	}
 
-	return { baseUrl, discoveryUrl, addresses, publicKey };
+	if (rift?.authTypes.includes("ticket") && rift.ticketEndpoint) {
+		try {
+			const oidc = await discoverOidc(baseUrl, { fetchImpl: electronFetch });
+			rift.oidc = oidc.metadata;
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			throw new Error(`OpenID discovery failed for ${baseUrl}: ${detail}`);
+		}
+	}
+
+	return { baseUrl, discoveryUrl, addresses, publicKey, ...(rift ? { rift } : {}) };
 }
 
 handle("login-server:discover", async (_event, { url }): Promise<LoginServerDiscoveryResult> => {

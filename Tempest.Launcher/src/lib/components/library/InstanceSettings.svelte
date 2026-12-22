@@ -11,15 +11,17 @@
 		Rocket,
 		RotateCcw,
 		Save,
+		Server,
 		ShieldCheck,
 		SlidersHorizontal,
-		Trash2,
+		Trash,
 		Wrench,
 	} from "@lucide/svelte";
 	import { onMount, untrack } from "svelte";
 	import DeleteInstanceDialog from "$lib/components/library/DeleteInstanceDialog.svelte";
 	import LoginMethodPicker from "$lib/components/library/LoginMethodPicker.svelte";
 	import ActionRow from "$lib/components/ui/ActionRow.svelte";
+	import AuthLogo from "$lib/components/ui/AuthLogo.svelte";
 	import PaladinsIcon from "$lib/components/ui/PaladinsIcon.svelte";
 	import Panel from "$lib/components/ui/Panel.svelte";
 	import SectionNav from "$lib/components/ui/SectionNav.svelte";
@@ -80,7 +82,7 @@
 		{ id: "appearance", title: m.settings_appearance(), icon: Palette },
 		{ id: "launching", title: m.settings_launching(), icon: Rocket },
 		{ id: "maintenance", title: m.instance_maintenance(), icon: Wrench },
-		{ id: "remove", title: m.instance_remove_title(), icon: Trash2, tone: "danger" },
+		{ id: "remove", title: m.instance_remove_title(), icon: Trash, tone: "danger" },
 	]);
 	const tracker = new SectionTracker(() => sections);
 
@@ -500,11 +502,26 @@
 								/>
 								<label
 									for={`instance-login-server-hirez-${instance.id}`}
-									class="min-w-0 flex-1 cursor-pointer"
+									class="flex min-w-0 flex-1 cursor-pointer items-center gap-3"
 								>
-									<p class="text-sm font-medium">
-										{m.instance_login_server_hirez()}
-									</p>
+									<span
+										class={[
+											"flex size-8 shrink-0 items-center justify-center rounded-full transition-colors",
+											!editLoginServerId
+												? "bg-primary/15 text-primary"
+												: "bg-base-300 text-base-content/60",
+										]}
+									>
+										<AuthLogo provider="hirez" size={16} />
+									</span>
+									<span class="min-w-0 flex-1">
+										<span class="block text-sm font-medium">
+											{m.instance_login_server_hirez()}
+										</span>
+										<span class="text-base-content/60 block text-xs">
+											{m.instance_login_server_hirez_desc()}
+										</span>
+									</span>
 								</label>
 							</div>
 							{#each availableLoginServers as loginServer (loginServer.id)}
@@ -530,14 +547,43 @@
 									/>
 									<label
 										for={`instance-login-server-${loginServer.id}-${instance.id}`}
-										class="min-w-0 flex-1 cursor-pointer"
+										class="flex min-w-0 flex-1 cursor-pointer items-center gap-3"
 									>
-										<p class="truncate text-sm font-medium">
-											{loginServer.name}
-										</p>
-										<p class="text-base-content/60 truncate font-mono text-xs">
-											{loginServer.baseUrl} · {loginServer.addresses[0]}
-										</p>
+										{#if loginServer.rift?.iconUrl}
+											<img
+												src={loginServer.rift.iconUrl}
+												alt=""
+												class="size-8 shrink-0 rounded object-cover"
+											/>
+										{:else}
+											<span
+												class={[
+													"flex size-8 shrink-0 items-center justify-center rounded-full transition-colors",
+													selected
+														? "bg-primary/15 text-primary"
+														: "bg-base-300 text-base-content/60",
+												]}
+											>
+												<Server size={16} />
+											</span>
+										{/if}
+										<span class="min-w-0 flex-1">
+											<span class="block truncate text-sm font-medium">
+												{loginServer.name}
+											</span>
+											{#if loginServer.rift?.description}
+												<span
+													class="text-base-content/70 block truncate text-xs"
+												>
+													{loginServer.rift.description}
+												</span>
+											{/if}
+											<span
+												class="text-base-content/60 block truncate font-mono text-xs"
+											>
+												{loginServer.baseUrl}
+											</span>
+										</span>
 									</label>
 								</div>
 							{/each}
@@ -610,16 +656,15 @@
 							{/each}
 						</div>
 					</div>
-					<div class="flex flex-col gap-1">
-						{#if instance.version === "8.1"}
+					{#if instance.version === "8.1" && !editLoginServerId}
+						<div class="flex flex-col gap-1">
 							<LoginMethodPicker
 								bind:value={editAuth}
 								label={m.instance_sign_in()}
 								note=""
-								disabled={!!editLoginServerId}
 								hints={authHints}
 							/>
-							{#if editAuth === "epic" && !editLoginServerId}
+							{#if editAuth === "epic"}
 								<div class="flex flex-col gap-1">
 									{#if (epicAccounts?.accounts.length ?? 0) > 1}
 										<select
@@ -666,8 +711,8 @@
 									{/if}
 								</div>
 							{/if}
-						{/if}
-					</div>
+						</div>
+					{/if}
 					<div class="flex flex-col gap-1">
 						<label for="instance-args" class="text-base-content/60 text-xs"
 							>{m.instance_launch_arguments()}</label
@@ -727,7 +772,7 @@
 					class="btn btn-error btn-soft btn-sm"
 					onclick={() => (removeOpen = true)}
 				>
-					<Trash2 size={14} />
+					<Trash size={14} />
 					{m.common_remove()}…
 				</button>
 			</Panel>

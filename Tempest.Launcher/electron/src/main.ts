@@ -28,6 +28,7 @@ import "./publishing.js";
 import "./repo.js";
 import "./login-servers.js";
 import { injectOs } from "./os.js";
+import { abortPendingRiftLogins } from "./rift-auth.js";
 import "./tray.js";
 import { activeChildren, killChild } from "./shell.js";
 import "./upk.js";
@@ -250,6 +251,7 @@ app.on("activate", () => {
 });
 
 app.on("will-quit", () => {
+	abortPendingRiftLogins();
 	for (const [, child] of activeChildren) {
 		try {
 			killChild(child);

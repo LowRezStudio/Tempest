@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Check, Plus, SlidersHorizontal, Trash2 } from "@lucide/svelte";
+	import { Check, Plus, SlidersHorizontal, Trash } from "@lucide/svelte";
 	import EmptyState from "$lib/components/ui/EmptyState.svelte";
 	import Panel from "$lib/components/ui/Panel.svelte";
 	import {
@@ -108,7 +108,7 @@
 										class="btn btn-ghost btn-sm text-error"
 										onclick={() => remove(preset.id)}
 									>
-										<Trash2 size={14} />
+										<Trash size={14} />
 										{m.common_delete()}
 									</button>
 								</div>

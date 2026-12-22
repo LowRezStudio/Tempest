@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { ListX, PackageX, Trash2 } from "@lucide/svelte";
+	import { ListX, PackageX, Trash } from "@lucide/svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import { m } from "$lib/paraglide/messages";
 
@@ -28,7 +28,7 @@
 		},
 		{
 			mode: "delete",
-			icon: Trash2,
+			icon: Trash,
 			title: m.delete_option_delete,
 			hint: m.delete_option_delete_hint,
 		},
@@ -138,7 +138,7 @@
 				<span class="loading loading-spinner loading-xs"></span>
 				{m.common_deleting()}
 			{:else}
-				<Trash2 size={14} />
+				<Trash size={14} />
 				{selected === "delete" ? m.common_delete() : m.common_remove()}
 			{/if}
 		</button>

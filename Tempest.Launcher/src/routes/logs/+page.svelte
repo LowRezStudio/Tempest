@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { ScrollText, Search, Trash2, Copy, Check } from "@lucide/svelte";
+	import { ScrollText, Search, Trash, Copy, Check } from "@lucide/svelte";
 	import Header from "$lib/components/ui/Header.svelte";
 	import TerminalView from "$lib/components/ui/TerminalView.svelte";
 	import { m } from "$lib/paraglide/messages";
@@ -121,7 +121,7 @@
 				onclick={clearProcessLogs}
 				disabled={processLogs.value.length === 0}
 			>
-				<Trash2 size={16} />
+				<Trash size={16} />
 				{m.common_clear()}
 			</button>
 		{/snippet}

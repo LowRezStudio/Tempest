@@ -12,6 +12,7 @@
 	import AppShell from "$lib/components/layout/AppShell.svelte";
 	import SigningKeyModal from "$lib/components/mods/SigningKeyModal.svelte";
 	import OnboardingPage from "$lib/components/onboarding/OnboardingPage.svelte";
+	import RiftAccountDialog from "$lib/components/rift/RiftAccountDialog.svelte";
 	import { restoreRunningGames } from "$lib/core/launch";
 	import { checkForCoreUpdatesAndInstall } from "$lib/core/mods";
 	import { startInstallQueue } from "$lib/mods/installQueue.svelte";
@@ -21,6 +22,8 @@
 	import { restoreQueue } from "$lib/rigby/restore-queue";
 	import { epicLogin } from "$lib/stores/epic.svelte";
 	import { instanceMap } from "$lib/stores/instance.svelte";
+	import { refreshStaleLoginServers } from "$lib/stores/login-servers.svelte";
+	import { riftLogin } from "$lib/stores/rift.svelte";
 	import { snapshotPaused } from "$lib/stores/snapshot.svelte";
 	import { updaterStore } from "$lib/stores/updater.svelte";
 	import type { Instance } from "$lib/types/instance";
@@ -75,6 +78,13 @@
 
 	$effect(() => {
 		untrack(() => updaterStore.checkForUpdates(true));
+	});
+
+	// Refresh stale login server configs (older than 24h) on startup and check hourly.
+	$effect(() => {
+		void untrack(() => refreshStaleLoginServers());
+		const timer = setInterval(() => void refreshStaleLoginServers(), 60 * 60 * 1000);
+		return () => clearInterval(timer);
 	});
 
 	// Mod updates need to know which games run, so they wait for those to be restored.
@@ -134,6 +144,7 @@
 
 	<!-- Global singleton: Settings, an instance's settings and a launch that needs an account. -->
 	<EpicAccountDialog bind:open={epicLogin.open} note={epicLogin.note} />
+	<RiftAccountDialog bind:open={riftLogin.open} server={riftLogin.server} note={riftLogin.note} />
 </QueryClientProvider>
 
 <!-- Global singleton: any surface can ask for a signing key name. -->

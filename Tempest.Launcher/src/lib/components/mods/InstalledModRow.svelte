@@ -8,7 +8,7 @@
 		PackageX,
 		Power,
 		ShieldX,
-		Trash2,
+		Trash,
 		TriangleAlert,
 	} from "@lucide/svelte";
 	import { trustOf } from "$lib/mods/listing";
@@ -235,7 +235,7 @@
 				title={m.common_remove()}
 				aria-label="{m.common_remove()} {mod.Name}"
 			>
-				<Trash2 size={14} />
+				<Trash size={14} />
 			</button>
 		</div>
 	</td>

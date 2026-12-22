@@ -24,7 +24,7 @@
 		Snowflake,
 		Server,
 		Terminal,
-		Trash2,
+		Trash,
 		TriangleAlert,
 		Wine,
 	} from "@lucide/svelte";
@@ -432,7 +432,7 @@
 						class="btn btn-error btn-soft btn-sm"
 						onclick={() => (confirmClear = true)}
 					>
-						<Trash2 size={14} />
+						<Trash size={14} />
 						{m.settings_clear_all()}…
 					</button>
 				</Panel>
@@ -531,7 +531,7 @@
 			{m.common_cancel()}
 		</button>
 		<button type="submit" class="btn btn-error btn-sm">
-			<Trash2 size={14} />
+			<Trash size={14} />
 			{m.settings_clear_all()}
 		</button>
 	{/snippet}
