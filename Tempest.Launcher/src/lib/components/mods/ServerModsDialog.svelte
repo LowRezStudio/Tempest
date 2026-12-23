@@ -1,22 +1,36 @@
 <script lang="ts">
-	import { Download, Power, PowerOff, RefreshCw, Server } from "@lucide/svelte";
+	import { Download, Power, PowerOff, RefreshCw, Server, Trash2 } from "@lucide/svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { compareSemver } from "$lib/utils/deps";
+	import { isRefused } from "$lib/utils/serverMods";
 	import type { ServerModStep } from "$lib/utils/serverMods";
 
 	interface Props {
 		open: boolean;
 		serverName: string;
 		steps: ServerModStep[];
-		onconfirm: () => void;
+		onconfirm: (steps: ServerModStep[]) => void;
 		oncancel: () => void;
 	}
 
 	let { open = $bindable(false), serverName, steps, onconfirm, oncancel }: Props = $props();
 
-	const icons = { install: Download, update: RefreshCw, enable: Power, disable: PowerOff };
-	const needed = $derived(steps.filter((step) => step.action !== "disable"));
+	/** Refused mods to delete rather than turn off */
+	let deleted = $state<string[]>([]);
+
+	$effect(() => {
+		if (open) deleted = [];
+	});
+
+	const icons = {
+		install: Download,
+		update: RefreshCw,
+		enable: Power,
+		disable: PowerOff,
+		remove: Trash2,
+	};
+	const needed = $derived(steps.filter((step) => !isRefused(step)));
 	const downloads = $derived(
 		steps.some((step) => step.action === "install" || step.action === "update"),
 	);
@@ -27,7 +41,7 @@
 		if (step.action === "disable") {
 			return step.conflictsWith?.length
 				? m.server_mods_disable_conflict({ names: step.conflictsWith.join(", ") })
-				: m.server_mods_disable_refused();
+				: m.server_mods_not_allowed();
 		}
 		const from = step.installedVersion ?? "";
 		const order = compareSemver(step.version, from);
@@ -63,6 +77,32 @@
 					</p>
 					<p class="text-base-content/60 text-xs wrap-break-word">{describe(step)}</p>
 				</div>
+				{#if isRefused(step)}
+					<div class="join shrink-0" role="group" aria-label={step.name}>
+						<button
+							class={[
+								"btn btn-xs join-item",
+								!deleted.includes(step.id) && "btn-primary",
+							]}
+							type="button"
+							aria-pressed={!deleted.includes(step.id)}
+							onclick={() => (deleted = deleted.filter((id) => id !== step.id))}
+						>
+							{m.server_mods_turn_off()}
+						</button>
+						<button
+							class={[
+								"btn btn-xs join-item",
+								deleted.includes(step.id) && "btn-error",
+							]}
+							type="button"
+							aria-pressed={deleted.includes(step.id)}
+							onclick={() => (deleted = [...new Set([...deleted, step.id])])}
+						>
+							{m.common_delete()}
+						</button>
+					</div>
+				{/if}
 			</li>
 		{/each}
 	</ul>
@@ -82,7 +122,13 @@
 			class="btn btn-primary"
 			type="button"
 			onclick={() => {
-				onconfirm();
+				onconfirm(
+					steps.map((step) =>
+						isRefused(step) && deleted.includes(step.id)
+							? { ...step, action: "remove" }
+							: step,
+					),
+				);
 				open = false;
 			}}
 		>

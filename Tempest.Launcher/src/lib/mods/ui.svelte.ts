@@ -148,18 +148,22 @@ export const serverModsDialogStore = $state({
 	value: { open: false, serverName: "", steps: [] as ServerModStep[] },
 });
 
-let activeServerModsResolver: ((value: boolean) => void) | undefined = undefined;
+let activeServerModsResolver: ((value: ServerModStep[] | null) => void) | undefined = undefined;
 
-export const confirmServerMods = (serverName: string, steps: ServerModStep[]): Promise<boolean> =>
+// Resolves to the changes to make, where the player may have chosen to delete a mod; null when cancelled.
+export const confirmServerMods = (
+	serverName: string,
+	steps: ServerModStep[],
+): Promise<ServerModStep[] | null> =>
 	nextDialog(
 		() =>
-			new Promise<boolean>((resolve) => {
+			new Promise<ServerModStep[] | null>((resolve) => {
 				serverModsDialogStore.value = { open: true, serverName, steps };
 				activeServerModsResolver = resolve;
 			}),
 	);
 
-export const resolveServerMods = (value: boolean) => {
+export const resolveServerMods = (value: ServerModStep[] | null) => {
 	const resolve = activeServerModsResolver;
 	activeServerModsResolver = undefined;
 	serverModsDialogStore.value = { open: false, serverName: "", steps: [] };

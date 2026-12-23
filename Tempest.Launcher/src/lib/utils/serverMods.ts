@@ -5,7 +5,7 @@ import type { Dependency } from "$lib/utils/deps";
 
 /** One change to an instance's mods before it can join a server. */
 export type ServerModStep = {
-	action: "install" | "update" | "enable" | "disable";
+	action: "install" | "update" | "enable" | "disable" | "remove";
 	id: string;
 	name: string;
 	/** The version the server needs, or the installed one of a mod to turn off. */
@@ -16,6 +16,10 @@ export type ServerModStep = {
 	/** For `disable`: the server's mods it does not work with; empty when the server refuses it. */
 	conflictsWith?: string[];
 };
+
+// The server refuses the mod, so the player may as well delete it.
+export const isRefused = (step: ServerModStep) =>
+	step.action === "disable" && !step.conflictsWith?.length;
 
 const sameId = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 

@@ -71,8 +71,8 @@
 	bind:open={serverModsDialogStore.value.open}
 	serverName={serverModsDialogStore.value.serverName}
 	steps={serverModsDialogStore.value.steps}
-	onconfirm={() => resolveServerMods(true)}
-	oncancel={() => resolveServerMods(false)}
+	onconfirm={(steps) => resolveServerMods(steps)}
+	oncancel={() => resolveServerMods(null)}
 />
 <UpdateDialog />
 <LegacyTauriDialog />

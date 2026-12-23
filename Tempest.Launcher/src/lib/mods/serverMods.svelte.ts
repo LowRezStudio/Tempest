@@ -1,4 +1,4 @@
-import { disableMod, listMods } from "$lib/core/mods";
+import { disableMod, listMods, removeMod } from "$lib/core/mods";
 import { enableModAsking, ModChangeCancelledError } from "$lib/mods/enable";
 import { isGameRunning } from "$lib/mods/installQueue.svelte";
 import { installFromRepo } from "$lib/mods/repoInstall";
@@ -67,10 +67,10 @@ async function applyStep(gamePath: string, step: ServerModStep): Promise<boolean
 		return outcome.status === "installed";
 	}
 	try {
-		const result = await (step.action === "enable" ? enableModAsking : disableMod)(
-			gamePath,
-			step.name,
-		);
+		const change = { enable: enableModAsking, disable: disableMod, remove: removeMod }[
+			step.action
+		];
+		const result = await change(gamePath, step.name);
 		if (!result.Success) {
 			addToast({ title: step.name, message: result.Message, tone: "error" });
 		}
@@ -97,8 +97,9 @@ async function changeMods(
 		});
 		return false;
 	}
-	if (!(await confirmServerMods(server.name, steps))) return false;
-	for (const step of steps) {
+	const chosen = await confirmServerMods(server.name, steps);
+	if (!chosen) return false;
+	for (const step of chosen) {
 		if (!(await applyStep(instance.path, step))) return false;
 	}
 	return true;
@@ -148,8 +149,8 @@ export async function prepareServerMods(
 }
 
 /**
- * Handles a ticket refused because of the player's mods: offers to turn off the ones the server
- * does not allow.
+ * Handles a ticket refused because of the player's mods: offers to turn off or delete the ones the
+ * server does not allow.
  * @param instance - The instance about to launch.
  * @param server - The login server that refused.
  * @param refusal - Its answer.
