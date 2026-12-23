@@ -103,6 +103,41 @@ uploads are refused, from its own reading of the package since it has no game; o
 team upgrades or hides what is still listed). Installs never check it: a local file installs
 whatever its format.
 
+## Side, incompatible mods and deprecation
+
+Three optional keys of `[mod]`. They did not raise the mod format: an older Tempest ignores them.
+
+```toml
+[mod]
+side = "both"
+incompatible = ["old-hud", "some-lib<2.0.0"]
+deprecated = { replacement = "new-hud", reason = "Merged into New HUD" }
+```
+
+| Key | Meaning |
+| --- | --- |
+| `side` | Where the mod has to be installed: `client`, `server` or `both`. Without it, a mod is a client mod. A server asks its players for its `both` mods. |
+| `incompatible` | Mods that cannot be enabled together with this one, written like `dependencies`. One of the two mods naming the other is enough. |
+| `deprecated` | The mod should no longer be used. `replacement` is the id of the mod to use instead and `reason` is shown to players; both can be left out (`deprecated = true`). |
+
+Installing a mod that is incompatible with an enabled one stops with a conflict, like two mods that
+change the same file, and `--replace` removes the other mod. `mod enable` refuses.
+
+## Mods on a server
+
+`tempest server build-mods <server> <out-dir> --mods a.tempest,b.tempest` makes a copy of a server
+folder with mods installed. The server folder is only read, so matches running from it go on.
+`--json` prints what was installed and which DLLs to load; the same report is written to
+`server-mods.json` as the last step, so a folder without it is an unfinished build.
+
+- Files of 64 KB and more that no mod changes are hard links, except INI files. Put the copy on the
+  same disk as the server folder, or they are copied.
+- Changes to files only a client loads (menus, lobby models, sounds, textures) are left out and listed
+  in the report. Packages the mods change are stripped again afterwards.
+- Mods are installed in the given order, with the ones a mod depends on before it. A missing
+  dependency or two incompatible mods fail the build.
+- DLL and Lua mods need a signature by a trusted key, and there is no option to allow others.
+
 ## Mod signing
 
 `.tempest` packages carry `CHECKSUMS` (sha256 per file), `CHECKSUMS.asc` (OpenPGP signature over it)

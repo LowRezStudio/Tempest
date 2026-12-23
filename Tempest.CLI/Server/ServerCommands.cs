@@ -50,6 +50,37 @@ internal sealed class ServerCommands
         Console.Error.WriteLine($"marker: ChaosGame/{ServerStrip.ServerCookedDir}/ (packages are server form)");
     }
 
+    /// <summary>
+    /// Makes a copy of a server folder with mods installed, for the Rift instance manager. Files the
+    /// mods leave alone are linked, so the copy takes little space. Mods with code must be signed by
+    /// a trusted key.
+    /// </summary>
+    /// <param name="server">Server folder (Binaries/, ChaosGame/, Engine/); only read.</param>
+    /// <param name="outDir">Folder to write; it must not exist or be empty.</param>
+    /// <param name="mods">The .tempest packages to install, separated by commas. What a mod depends on goes in before it.</param>
+    /// <param name="json">Output as JSON</param>
+    [Command("build-mods")]
+    public async Task<int> BuildMods(
+        [Argument] string server,
+        [Argument] string outDir,
+        string[] mods,
+        bool json = false,
+        CancellationToken cancellationToken = default)
+    {
+        var source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(server));
+        var target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(outDir));
+
+        ServerModReport report;
+        if (!Directory.Exists(Path.Combine(source, "Binaries")) || !Directory.Exists(Path.Combine(source, "Engine")))
+            report = new ServerModReport { Message = $"not a server folder (no Binaries/ and Engine/): {source}" };
+        else if (Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any())
+            report = new ServerModReport { Message = $"the output folder is not empty: {target}" };
+        else report = await ServerModBuild.RunAsync(source, target, mods, cancellationToken);
+
+        Console.WriteLine(json ? ServerModBuild.Serialize(report) : report.Message);
+        return report.Success ? 0 : 1;
+    }
+
     private static (int Files, long Bytes) Copy(string source, string target, BinaryArchitecture architecture)
     {
         var files = 0;

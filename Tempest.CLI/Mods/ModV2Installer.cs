@@ -19,6 +19,24 @@ public class ModV2Installer : IModInstaller
         entry.FullName.EndsWith('/') || string.IsNullOrEmpty(entry.Name);
 
     /// <summary>
+    /// Whether a game file (a path relative to the game folder) is worth installing; the default takes all.
+    /// Entries for others are left out of the installed mod. Server builds use it, since a stripped
+    /// server folder lacks the files only a client loads and a delta needs the file it changes.
+    /// </summary>
+    public Func<string, bool>? KeepsGameFile { get; init; }
+
+    /// <summary>Game files the last install left out because of <see cref="KeepsGameFile"/>.</summary>
+    public List<string> LeftOut { get; } = [];
+
+    private bool Keeps(string canonicalEntry)
+    {
+        if (KeepsGameFile == null) return true;
+        var target = DeltaResolver.TargetOf(canonicalEntry)
+            ?? (canonicalEntry.StartsWith("files/", StringComparison.OrdinalIgnoreCase) ? canonicalEntry["files/".Length..] : null);
+        return string.IsNullOrWhiteSpace(target) || KeepsGameFile(target);
+    }
+
+    /// <summary>
     /// Rejects packages that would write outside their mod folder or the game folder, or into
     /// <c>&lt;game&gt;/.tempest</c> (trusted keys, mod metadata and other mods' DLLs live there).
     /// </summary>
@@ -231,6 +249,10 @@ public class ModV2Installer : IModInstaller
             {
                 throw new Exception($"manifest.toml: invalid dependencies {string.Join(", ", manifest.InvalidDependencies.Select(d => $"\"{d}\""))} (expected entries like \"tempest-scripting>=1.0.0\")");
             }
+            if (manifest.InvalidRelations.Count > 0)
+            {
+                throw new Exception($"manifest.toml: invalid {string.Join(", ", manifest.InvalidRelations)}");
+            }
             // A mod written for a newer Tempest: the launcher tells the user to update rather
             // than install something that will not run. Unstamped developer builds skip this.
             var tempestRequired = ModDependencies.UnmetTempestRequirement(manifest.Dependencies, ModDependencies.TempestVersion);
@@ -292,7 +314,7 @@ public class ModV2Installer : IModInstaller
             {
                 if (IsDirectoryEntry(entry)) continue;
                 var relativePath = GamePath.CanonicalEntry(resolvedGame, NormalizeEntryPath(entry.FullName));
-                if (!relativePath.StartsWith("files/", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!relativePath.StartsWith("files/", StringComparison.OrdinalIgnoreCase) || !Keeps(relativePath)) continue;
                 var relativeInFiles = relativePath["files/".Length..];
                 var ext = Path.GetExtension(entry.Name).ToLowerInvariant();
                 if (ext == ".ini") continue;
@@ -309,8 +331,9 @@ public class ModV2Installer : IModInstaller
             foreach (var entry in archive.Entries)
             {
                 if (IsDirectoryEntry(entry)) continue;
-                var target = DeltaResolver.TargetOf(GamePath.CanonicalEntry(resolvedGame, NormalizeEntryPath(entry.FullName)));
-                if (target == null) continue;
+                var canonicalEntry = GamePath.CanonicalEntry(resolvedGame, NormalizeEntryPath(entry.FullName));
+                var target = DeltaResolver.TargetOf(canonicalEntry);
+                if (target == null || !Keeps(canonicalEntry)) continue;
                 List<string> keys;
                 try
                 {
@@ -434,8 +457,28 @@ public class ModV2Installer : IModInstaller
                 }
             }
 
+            foreach (var other in ModIncompatibility.Find(modId, manifest.Version, manifest.Incompatible, metadataMods))
+            {
+                var known = conflicts.FirstOrDefault(c => string.Equals(c.ModId, other.Id, StringComparison.OrdinalIgnoreCase));
+                if (known != null) known.Incompatible = true;
+                else conflicts.Add(new ModConflictInfo { ModId = other.Id, ModName = other.Name, ModVersion = other.Version, Incompatible = true });
+            }
+
             if (conflicts.Count > 0 && !replace)
             {
+                var incompatible = conflicts.Where(c => c.Incompatible).Select(c => $"'{c.ModName}'").ToList();
+                if (incompatible.Count == conflicts.Count)
+                {
+                    return new ModInstallResult
+                    {
+                        Success = false,
+                        Conflict = true,
+                        IsModConflict = true,
+                        Message = $"Mod '{manifest.Name}' is incompatible with {string.Join(", ", incompatible)}.",
+                        ConflictingMods = conflicts,
+                        NewModName = manifest.Name
+                    };
+                }
                 var names = string.Join(", ", conflicts.Select(c => $"'{c.ModName}'"));
                 var files = string.Join(", ", conflicts.SelectMany(c => c.ConflictingFiles).Distinct(StringComparer.OrdinalIgnoreCase));
                 return new ModInstallResult
@@ -523,6 +566,11 @@ public class ModV2Installer : IModInstaller
                 if (IsDirectoryEntry(entry)) continue;
 
                 var relativePath = GamePath.CanonicalEntry(resolvedGame, NormalizeEntryPath(entry.FullName));
+                if (!Keeps(relativePath))
+                {
+                    LeftOut.Add(DeltaResolver.TargetOf(relativePath) ?? relativePath["files/".Length..]);
+                    continue;
+                }
                 if (relativePath.StartsWith("files/", StringComparison.OrdinalIgnoreCase))
                 {
                     var relativeInFiles = relativePath["files/".Length..];
@@ -653,6 +701,9 @@ var authorString = string.Join(", ", manifest.Authors.Select(a => a.Name));
                 Verified = true,
                 ManifestHash = checksumsEntry == null ? "" : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(await ReadEntryAsync(checksumsEntry)))),
                 Dependencies = manifest.Dependencies,
+                Side = manifest.Side,
+                Incompatible = manifest.Incompatible,
+                Deprecated = manifest.Deprecated,
                 InstalledAt = installedAt ?? DateTime.UtcNow,
             };
 
@@ -1038,6 +1089,48 @@ var authorString = string.Join(", ", manifest.Authors.Select(a => a.Name));
                     else manifest.InvalidDependencies.Add(depsVal?.ToString() ?? "");
                 }
 
+                if (modTable.TryGetValue("side", out var sideVal))
+                {
+                    if (ModSide.Parse(sideVal as string) is { } side) manifest.Side = side;
+                    else manifest.InvalidRelations.Add($"side = \"{sideVal}\" (expected client, server or both)");
+                }
+
+                if (modTable.TryGetValue("incompatible", out var incompatibleVal))
+                {
+                    if (incompatibleVal is TomlArray incompatibleArray)
+                    {
+                        foreach (var item in incompatibleArray)
+                        {
+                            var text = item as string ?? "";
+                            var entry = SemverRange.ParseDependency(text);
+                            if (entry == null || entry.Id == SemverRange.TempestId || !SemverRange.IsValid(entry.Requirement)
+                                || string.Equals(entry.Id, manifest.Id, StringComparison.OrdinalIgnoreCase))
+                                manifest.InvalidRelations.Add($"incompatible \"{item}\" (expected entries like \"other-mod<2.0.0\")");
+                            else manifest.Incompatible.Add(entry);
+                        }
+                    }
+                    else manifest.InvalidRelations.Add("incompatible (expected a list of mod ids)");
+                }
+
+                if (modTable.TryGetValue("deprecated", out var deprecatedVal))
+                {
+                    if (deprecatedVal is TomlTable deprecatedTable)
+                    {
+                        var replacement = deprecatedTable.TryGetValue("replacement", out var r) ? (r as string ?? "").Trim().ToLowerInvariant() : "";
+                        if (replacement.Length > 0 && SemverRange.ParseDependency(replacement) is not { Requirement: "", Id: not SemverRange.TempestId })
+                            manifest.InvalidRelations.Add($"deprecated.replacement \"{replacement}\" (expected a mod id)");
+                        else
+                            manifest.Deprecated = new ModDeprecation
+                            {
+                                Replacement = replacement,
+                                Reason = deprecatedTable.TryGetValue("reason", out var reason) ? (reason as string ?? "").Trim() : "",
+                            };
+                    }
+                    else if (deprecatedVal is true) manifest.Deprecated = new ModDeprecation();
+                    else if (deprecatedVal is not false)
+                        manifest.InvalidRelations.Add("deprecated (expected { replacement = \"mod-id\", reason = \"why\" })");
+                }
+
                 if (modTable.TryGetValue("authors", out var authorsVal))
                 {
                     if (authorsVal is TomlArray array)
@@ -1085,6 +1178,13 @@ public class ModManifest
 	public List<ModDependency> Dependencies { get; set; } = [];
 	/// <summary>Entries of `dependencies` that did not parse, as written.</summary>
 	public List<string> InvalidDependencies { get; set; } = [];
+	/// <summary>`side`, one of <see cref="ModSide"/>; empty when the manifest does not say (a client mod, as every mod was before the field).</summary>
+	public string Side { get; set; } = string.Empty;
+	/// <summary>`incompatible = ["old-hud", "some-lib&lt;2.0.0"]`, in the grammar of the dependencies.</summary>
+	public List<ModDependency> Incompatible { get; set; } = [];
+	public ModDeprecation? Deprecated { get; set; }
+	/// <summary>What is wrong with `side`, `incompatible` and `deprecated`, for the install error.</summary>
+	public List<string> InvalidRelations { get; set; } = [];
 }
 
 public class ModAuthor
