@@ -1,71 +1,102 @@
 name: Studio Native CI
 
-# Builds and tests the native (GPUI) Studio on every platform it ships for,
-# and lints it on Linux, whenever it or the asset layer it links changes
-# (not for documentation alone). Releases are studio-native-release.yml.
+# Builds and tests the native (GPUI) Studio on every platform it ships for, and lints it on Linux,
+# whenever it or the asset layer it links changes (not for documentation alone). Releases are
+# studio-native-release.yml; the runs on master also prepare the cache those read.
 on:
   push:
     branches: [master]
-    paths:
+    paths: &paths
+      - ".github/actions/studio-native-setup/**"
+      - ".github/workflows/studio-native-ci.yml"
       - "Tempest.StudioNative/**"
       - "Tempest.UnrealScript/**"
       - "!**/*.md"
-      - ".github/workflows/studio-native-ci.yml"
   pull_request:
-    paths:
-      - "Tempest.StudioNative/**"
-      - "Tempest.UnrealScript/**"
-      - "!**/*.md"
-      - ".github/workflows/studio-native-ci.yml"
+    paths: *paths
+  schedule:
+    - cron: "0 5 * * 1,4" # GitHub drops a cache nobody used for a week
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: studio-native-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build:
+  test:
     strategy:
       fail-fast: false
       matrix:
-        platform: [macos-15, windows-latest, ubuntu-22.04]
-
-    runs-on: ${{ matrix.platform }}
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      # The crate's rust-toolchain.toml pins its own toolchain (with clippy),
-      # which rustup installs on first use.
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust builds
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: Tempest.StudioNative
-          # Pull requests read master's cache; theirs would only fill the quota.
-          save-if: ${{ github.ref == 'refs/heads/master' }}
-
-      - name: Install Linux build deps
-        if: startsWith(matrix.platform, 'ubuntu-')
-        run: |
-          sudo apt update
-          sudo apt-get install -y clang cmake pkg-config libasound2-dev libfontconfig-dev libfreetype-dev \
-            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libvulkan-dev libssl-dev
-
-      # Ruffle's sources for the movie player (vendor/ruffle, patched).
-      - name: Fetch Ruffle
+        runner: [macos-15, windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      # Most of the cache would be debug information, and most of the linking.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    defaults:
+      run:
         shell: bash
-        run: Tempest.StudioNative/scripts/fetch-ruffle.sh
+        working-directory: Tempest.StudioNative
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/studio-native-setup
+        with:
+          cache: test
 
       # Once: the other platforms' own code still has to compile for the tests.
       - name: Clippy
         if: runner.os == 'Linux'
-        working-directory: Tempest.StudioNative
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Test
-        working-directory: Tempest.StudioNative
         run: cargo test
+
+      - name: Keep only the dependencies for the cache
+        if: github.ref == 'refs/heads/master'
+        run: ../.github/scripts/trim-studio-cache.sh
+
+  # Compiles the dependencies the way a release does, only when they changed since the last time.
+  release-cache:
+    if: github.ref == 'refs/heads/master'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: Tempest.StudioNative
+    steps:
+      - uses: actions/checkout@v7
+
+      - run: ../.github/scripts/pin-studio-toolchain.sh
+
+      # The same key as studio-native-setup's.
+      - name: Look for the cache
+        id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: Tempest.StudioNative
+          shared-key: studio-native-release
+          cache-directories: Tempest.StudioNative/vendor/ruffle
+          cache-workspace-crates: "true"
+          lookup-only: "true"
+          save-if: "false"
+
+      - uses: ./.github/actions/studio-native-setup
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          cache: release
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo build --release
+
+      - name: Keep only the dependencies for the cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: ../.github/scripts/trim-studio-cache.sh

@@ -1,0 +1,18 @@
+name: JavaScript setup
+description: Node, pnpm and the launcher's packages.
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+
+    # No package cache: a clean install takes seconds, less than restoring and saving one.
+    - uses: actions/setup-node@v7
+      with:
+        node-version: "22"
+        package-manager-cache: false
+
+    # The two apps share the root pnpm workspace: filter the install to the launcher and its host
+    # so the Studio's dependency graph is not downloaded.
+    - shell: bash
+      run: pnpm --filter tempest.launcher --filter tempest-launcher-electron install --frozen-lockfile

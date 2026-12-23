@@ -1,0 +1,95 @@
+name: Launcher build
+
+# Builds the launcher's packages and the standalone CLI on every platform, unsigned, and leaves
+# them on the run as artifacts. Called by launcher-ci.yml and release.yml, so a release is built
+# the way every push to master is.
+on:
+  workflow_call:
+    inputs:
+      windows-app:
+        description: Also keep the unpacked Windows app, which release.yml signs
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows, arch: x64, runner: windows-latest }
+          - { os: macos, arch: arm64, runner: macos-15 }
+          - { os: linux, arch: x64, runner: ubuntu-22.04 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/native-tools
+
+      - uses: ./.github/actions/js-setup
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm fakeroot
+
+      - name: Build the packages
+        run: pnpm -C Tempest.Launcher electron:build
+
+      # tempest, upk and the libraries they load from next to themselves: the launcher's own
+      # sidecar folder, so the CLI and mod tooling run without the launcher.
+      - name: Zip the standalone CLI
+        shell: bash
+        run: |
+          version=$(node -p "require('./Tempest.Launcher/package.json').version")
+          zip="$RUNNER_TEMP/Tempest-CLI-$version-${{ matrix.os }}-${{ matrix.arch }}.zip"
+          cp -R Tempest.Launcher/electron/resources/binaries "$RUNNER_TEMP/tempest-cli"
+          cd "$RUNNER_TEMP"
+          if [[ $RUNNER_OS == Windows ]]; then
+            7z a -tzip -bso0 "$zip" tempest-cli
+          else
+            zip -qry "$zip" tempest-cli
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli-${{ matrix.os }}
+          path: ${{ runner.temp }}/Tempest-CLI-*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: launcher-${{ matrix.os }}
+          path: |
+            Tempest.Launcher/dist/*.exe
+            Tempest.Launcher/dist/*.dmg
+            Tempest.Launcher/dist/*.AppImage
+            Tempest.Launcher/dist/*.deb
+            Tempest.Launcher/dist/*.rpm
+            Tempest.Launcher/dist/*.blockmap
+            Tempest.Launcher/dist/latest*.yml
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v7
+        if: inputs.windows-app && runner.os == 'Windows'
+        with:
+          name: windows-app
+          path: Tempest.Launcher/dist/win-unpacked
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1

@@ -1,0 +1,63 @@
+name: Launcher CI
+
+# Checks the launcher and builds its packages. The runs on master also keep the compiled native
+# tools in the cache for the releases, which can only read master's; the schedule is there because
+# GitHub drops a cache nobody used for a week.
+on:
+  push:
+    branches: [master]
+    paths: &paths
+      - ".github/actions/**"
+      - ".github/workflows/launcher-*.yml"
+      - "MarshalLib*/**"
+      - "Tempest.CLI/**"
+      - "Tempest.Launcher/**"
+      - "Tempest.UnrealScript/**"
+      - "Tempest.Utils/**"
+      - "global.json"
+      - "keys/*.keys"
+      - "pnpm-lock.yaml"
+      - "!**/*.md"
+  pull_request:
+    paths: *paths
+  schedule:
+    - cron: "0 4 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: launcher-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The commit of a version bump is built by the release its tag starts.
+  check:
+    if: "!startsWith(github.event.head_commit.message, 'chore: bump to v')"
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/js-setup
+
+      # Generates the message catalog svelte-check needs.
+      - name: Build the frontend
+        run: pnpm -C Tempest.Launcher build
+
+      - name: Check the frontend
+        run: pnpm -C Tempest.Launcher check
+
+      - name: Check the Electron host
+        run: pnpm -C Tempest.Launcher check:electron
+
+      - name: Test the Electron host
+        run: node --test Tempest.Launcher/electron/tests/*.test.mjs
+
+      - name: Test upk's compression
+        working-directory: Tempest.UnrealScript
+        run: cargo test -p tempest-upk
+
+  build:
+    if: "!startsWith(github.event.head_commit.message, 'chore: bump to v')"
+    uses: ./.github/workflows/launcher-build.yml

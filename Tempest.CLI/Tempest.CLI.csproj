@@ -50,7 +50,8 @@
     </ItemGroup>
 
     <!-- Under Wine only: on Windows the CLI loads DLLs itself (Launcher/RemoteLoadLibrary.cs), and
-         Defender takes the injector exe for a trojan. -->
+         Defender takes the injector exe for a trojan. CI puts built ones into inject/zig-out
+         (.github/actions/native-tools). -->
     <PropertyGroup>
         <ShipInjector Condition="!$([MSBuild]::IsOSPlatform('Windows'))">true</ShipInjector>
     </PropertyGroup>

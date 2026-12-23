@@ -1,387 +1,193 @@
-name: Release Build
-run-name: Release ${{ github.ref_name }}
+name: Launcher release
+run-name: Launcher release ${{ github.ref_name }}
 
+# A `v*` tag builds the launcher (launcher-build.yml), signs the Windows files if asked to, checks
+# the result and attaches it to a draft release; publishing that draft is what offers the update to
+# installed launchers. Started by hand on a branch it does the same without making a release; on a
+# tag that is not published yet, it makes the draft again, for example with another signature.
+#
+# Signing: .github/scripts/signing.sh.
 on:
   push:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      signing:
+        description: Certificate for the Windows files (default is the WINDOWS_SIGNING variable)
+        type: choice
+        options: [default, none, test, release]
+        default: default
 
 permissions:
-  contents: write
-  actions: read
+  contents: read
+
+concurrency:
+  group: launcher-release-${{ github.ref }}
 
 jobs:
-  # One draft release per tag, created before any platform builds so that
-  # electron-builder attaches to it instead of creating its own. The body is
-  # the annotated tag's message, passed through the environment (notes may
-  # contain quotes).
-  release:
-    runs-on: ubuntu-22.04
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # to see draft releases
     outputs:
-      notes: ${{ steps.notes.outputs.notes }}
+      version: ${{ steps.version.outputs.version }}
+      signing-policy: ${{ steps.signing.outputs.policy }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Get release notes from tag
-        id: notes
-        shell: bash
-        run: |
-          # The checkout only has the commit; fetch the annotated tag object so
-          # %(contents) is the annotation, not the commit message.
-          git fetch --force --depth=1 origin "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME" 2>/dev/null || true
-          notes=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME" 2>/dev/null || echo "")
-          echo "notes<<EOF" >> "$GITHUB_OUTPUT"
-          echo "$notes" >> "$GITHUB_OUTPUT"
-          echo "EOF" >> "$GITHUB_OUTPUT"
+      - name: Read the version
+        id: version
+        run: echo "version=$(jq -r .version Tempest.Launcher/package.json)" >> "$GITHUB_OUTPUT"
 
-      - name: Create or update the draft release
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
+      - name: Check the tag
+        if: github.ref_type == 'tag'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NOTES: ${{ steps.notes.outputs.notes }}
-        run: |
-          # Code signing policy: SignPath Foundation's terms want it on every release page.
-          body="$NOTES"$'\n\n'"[Code signing policy](https://github.com/$GITHUB_REPOSITORY#code-signing-policy): free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)."
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" --draft --notes "$body"
-          else
-            gh release create "$GITHUB_REF_NAME" --draft --title "Tempest Launcher $GITHUB_REF_NAME" --notes "$body"
-          fi
+          GH_TOKEN: ${{ github.token }}
+          TAG_PREFIX: v
+        run: .github/scripts/release.sh check "${{ steps.version.outputs.version }}"
+
+      - name: Choose the signature
+        id: signing
+        env:
+          SIGNING: ${{ inputs.signing }}
+          WINDOWS_SIGNING: ${{ vars.WINDOWS_SIGNING }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: .github/scripts/signing.sh
 
   build:
-    needs: release
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: windows-latest
-            arch: x64
-          - platform: macos-15
-            arch: arm64
-          - platform: ubuntu-22.04
-            arch: x64
+    needs: plan
+    uses: ./.github/workflows/launcher-build.yml
+    with:
+      windows-app: ${{ needs.plan.outputs.signing-policy != '' }}
 
-    runs-on: ${{ matrix.platform }}
-
+  # The programs inside the installer are signed first, then the installer made from them.
+  sign:
+    needs: [plan, build]
+    if: needs.plan.outputs.signing-policy != ''
+    runs-on: windows-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read # SignPath checks where the files come from
     env:
-      # Point electron/electron-builder download caches into the workspace so
-      # actions/cache can persist them without relying on per-OS user paths.
-      ELECTRON_CACHE: ${{ github.workspace }}/.electron-cache
-      ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.electron-builder-cache
-      # Windows code signing through SignPath, on once the repository has the
-      # variables SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG and
-      # SIGNPATH_SIGNING_POLICY_SLUG and the secret SIGNPATH_API_TOKEN;
-      # without them the build is unsigned. The artifact configurations are in
-      # .signpath/artifact-configurations; the code signing policy is in the
-      # README.
-      SIGN: ${{ matrix.platform == 'windows-latest' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
-      SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-      SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-      SIGNPATH_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-
+      DIST: Tempest.Launcher/dist
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/js-setup
 
-      - name: Setup .NET 10.0
-        uses: actions/setup-dotnet@v4
+      - uses: actions/download-artifact@v8
         with:
-          dotnet-version: "10.0.x"
-
-      - name: Setup Zig 0.16.0
-        uses: marler8997/setup-anyzig@master
-
-      # The upk sidecar (mod deltas) is Rust, built by scripts/build-cli.js.
-      # No build cache: one saved by a tag can only be read by that tag.
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          package_json_file: package.json
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "pnpm"
-          cache-dependency-path: pnpm-lock.yaml
-
-      - name: Install Linux packaging deps
-        if: startsWith(matrix.platform, 'ubuntu-')
-        run: |
-          sudo apt update
-          sudo apt-get install -y rpm fakeroot zip
-
-      # The two apps share the root pnpm workspace: filter the install to this
-      # app and its host so the Studio's dependency graph is not downloaded.
-      - name: Install frontend dependencies
-        run: pnpm --filter tempest.launcher --filter tempest-launcher-electron install --frozen-lockfile
-
-      - name: Read the launcher version
-        id: version
-        shell: bash
-        run: echo "version=$(node -p "require('./Tempest.Launcher/package.json').version")" >> "$GITHUB_OUTPUT"
-
-      - name: Build CLI sidecar
-        working-directory: Tempest.Launcher
-        run: node scripts/build-cli.js
-
-      # The same sidecar directory the launcher ships is published on its own,
-      # so the CLI and mod tooling run without the launcher: tempest, upk and
-      # the libraries it loads from next to itself (SQLite's e_sqlite3).
-      - name: Zip the standalone CLI
-        shell: bash
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          os=$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
-          stage="$RUNNER_TEMP/cli-stage"
-          mkdir -p "$stage/tempest-cli" standalone-cli
-          cp Tempest.Launcher/electron/resources/binaries/* "$stage/tempest-cli/"
-
-          # The zip stays in the workspace (a runner temp path is not portable across
-          # the artifact action's platforms), the binaries do not.
-          zip_path="$PWD/standalone-cli/Tempest-CLI-$VERSION-$os-${{ matrix.arch }}.zip"
-          if [[ $os == windows ]]; then
-            # Forward slashes in the entry names (Compress-Archive writes backslashes).
-            win_zip=$(cygpath -w "$zip_path")
-            if command -v 7z >/dev/null; then
-              (cd "$stage" && 7z a -tzip -bso0 "$win_zip" tempest-cli)
-            else
-              (cd "$stage" && /c/Windows/System32/tar.exe -a -c -f "$win_zip" tempest-cli)
-            fi
-          else
-            (cd "$stage" && zip -qry "$zip_path" tempest-cli)
-          fi
-
-      # Only for real tag builds; workflow_dispatch has no tag to attach to.
-      - name: Attach the standalone CLI to the draft release
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$GITHUB_REF_NAME" standalone-cli/*.zip --clobber --repo "$GITHUB_REPOSITORY"
-
-      - name: Upload the standalone CLI
-        uses: actions/upload-artifact@v4
-        with:
-          name: tempest-cli-${{ matrix.platform }}-${{ matrix.arch }}
-          path: standalone-cli/*.zip
-          if-no-files-found: error
-
-      # The bundled upk tool is Rust (mod deltas for the CLI, LZO package
-      # compression for the cooker): run its round-trip tests once per build
-      # (Linux is the fastest runner).
-      - name: Test upk
-        if: startsWith(matrix.platform, 'ubuntu-')
-        working-directory: Tempest.UnrealScript
-        run: cargo test --release -p tempest-upk
-
-      - name: Restore Electron / electron-builder downloads
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            .electron-cache
-            .electron-builder-cache
-          key: electron-tooling-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Build frontend
-        working-directory: Tempest.Launcher
-        run: pnpm build
-
-      - name: Prepare Electron build directory
-        working-directory: Tempest.Launcher
-        shell: bash
-        run: |
-          rm -rf electron/build
-          cp -r build electron/build
-
-      - name: Compile Electron host
-        working-directory: Tempest.Launcher/electron
-        run: pnpm compile
-
-      - name: Build Electron app
-        if: env.SIGN != 'true'
-        working-directory: Tempest.Launcher/electron
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # Publish (attach to the draft release) only for real tag builds;
-        # workflow_dispatch has no tag, so just build the artifacts.
-        run: npx electron-builder --publish ${{ startsWith(github.ref, 'refs/tags/') && 'always' || 'never' }}
-
-      # Signed Windows build. SignPath signs files the workflow uploads as
-      # GitHub artifacts (so it can check they come from this repository's
-      # build), so electron-builder cannot sign while it builds: the app is
-      # packaged, its binaries are signed, the installer is built from them and
-      # signed in turn, then attached to the release by hand. Each signing
-      # request waits for an approver in SignPath.
-      - name: Package the app (unsigned)
-        if: env.SIGN == 'true'
-        working-directory: Tempest.Launcher/electron
-        run: npx electron-builder --dir --publish never
+          name: windows-app
+          path: ${{ env.DIST }}/win-unpacked
 
       # Only files built from this repository: not e_sqlite3.dll (SQLite's).
-      - name: Upload the binaries to sign
-        if: env.SIGN == 'true'
-        id: unsigned-app
-        uses: actions/upload-artifact@v4
+      - name: Sign the programs
+        uses: ./.github/actions/sign-windows
         with:
-          name: unsigned-launcher-app
+          policy: ${{ needs.plan.outputs.signing-policy }}
+          configuration: launcher-app
           path: |
-            Tempest.Launcher/dist/win-unpacked/Tempest Launcher.exe
-            Tempest.Launcher/dist/win-unpacked/resources/binaries/tempest.exe
-            Tempest.Launcher/dist/win-unpacked/resources/binaries/upk.exe
-            Tempest.Launcher/dist/win-unpacked/resources/binaries/faststart-windows_x86_64.dll
-          if-no-files-found: error
-
-      - name: Sign the binaries
-        if: env.SIGN == 'true'
-        uses: signpath/github-action-submit-signing-request@v3
-        with:
+            ${{ env.DIST }}/win-unpacked/Tempest Launcher.exe
+            ${{ env.DIST }}/win-unpacked/resources/binaries/tempest.exe
+            ${{ env.DIST }}/win-unpacked/resources/binaries/upk.exe
+            ${{ env.DIST }}/win-unpacked/resources/binaries/faststart-windows_x86_64.dll
+          version: ${{ needs.plan.outputs.version }}
+          output: ${{ env.DIST }}/win-unpacked
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ env.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
-          artifact-configuration-slug: launcher-app
-          github-artifact-id: ${{ steps.unsigned-app.outputs.artifact-id }}
-          parameters: |
-            version: "${{ steps.version.outputs.version }}"
-          wait-for-completion: true
-          wait-for-completion-timeout-in-seconds: 3600
-          output-artifact-directory: ${{ runner.temp }}/signed-app
 
-      - name: Put the signed binaries back
-        if: env.SIGN == 'true'
-        shell: bash
-        run: cp -R "$RUNNER_TEMP/signed-app/." Tempest.Launcher/dist/win-unpacked/
-
-      - name: Build the installer from the signed binaries
-        if: env.SIGN == 'true'
+      - name: Build the installer from the signed programs
         working-directory: Tempest.Launcher/electron
-        run: npx electron-builder --prepackaged ../dist/win-unpacked --publish never
-
-      - name: Upload the installer to sign
-        if: env.SIGN == 'true'
-        id: unsigned-installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: unsigned-launcher-installer
-          path: Tempest.Launcher/dist/Tempest Launcher Setup *.exe
-          if-no-files-found: error
+        run: pnpm exec electron-builder --prepackaged ../dist/win-unpacked --publish never
 
       - name: Sign the installer
-        if: env.SIGN == 'true'
-        uses: signpath/github-action-submit-signing-request@v3
+        uses: ./.github/actions/sign-windows
         with:
+          policy: ${{ needs.plan.outputs.signing-policy }}
+          configuration: launcher-installer
+          path: ${{ env.DIST }}/Tempest Launcher Setup *.exe
+          version: ${{ needs.plan.outputs.version }}
+          output: ${{ env.DIST }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ env.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
-          artifact-configuration-slug: launcher-installer
-          github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
-          parameters: |
-            version: "${{ steps.version.outputs.version }}"
-          wait-for-completion: true
-          wait-for-completion-timeout-in-seconds: 3600
-          output-artifact-directory: ${{ runner.temp }}/signed-installer
 
-      - name: Put the signed installer back
-        if: env.SIGN == 'true'
-        shell: bash
-        run: cp -R "$RUNNER_TEMP/signed-installer/." Tempest.Launcher/dist/
-
-      # The signature changed the installer: latest.yml and the blockmap are
-      # rebuilt for it. The release gets the names electron-builder publishes
-      # under (dashes for spaces), which is what latest.yml points at.
-      - name: Attach the signed installer to the draft release
-        if: env.SIGN == 'true'
-        working-directory: Tempest.Launcher/dist
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # The signature changed the installer, and with it what latest.yml has to say about it.
+      - name: Update the update information
+        working-directory: Tempest.Launcher/electron
         run: |
-          node ../electron/scripts/refresh-update-info.js .
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            name=$(sed -n 's/^path: //p' latest.yml)
-            mkdir release
-            cp *.exe "release/$name"
-            cp *.exe.blockmap "release/$name.blockmap"
-            cp latest.yml release/
-            gh release upload "$GITHUB_REF_NAME" release/* --clobber --repo "$GITHUB_REPOSITORY"
-            rm -rf release
-          fi
+          node scripts/refresh-update-info.js
+          node scripts/check-packages.js
 
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+      # Takes the place of the unsigned build's artifact.
+      - uses: actions/upload-artifact@v7
         with:
-          name: tempest-launcher-${{ matrix.platform }}-${{ matrix.arch }}
+          name: launcher-windows
           path: |
-            Tempest.Launcher/dist/*.exe
-            Tempest.Launcher/dist/*.msi
-            Tempest.Launcher/dist/*.dmg
-            Tempest.Launcher/dist/*.AppImage
-            Tempest.Launcher/dist/*.deb
-            Tempest.Launcher/dist/*.rpm
-            Tempest.Launcher/dist/latest*.yml
-            Tempest.Launcher/dist/*.blockmap
+            ${{ env.DIST }}/*.exe
+            ${{ env.DIST }}/*.blockmap
+            ${{ env.DIST }}/latest.yml
           if-no-files-found: error
+          compression-level: 0
+          overwrite: true
 
-  # The v1.0.3 (Tauri) Windows installs auto-update through the Tauri updater,
-  # which reads latest.json from the latest published release and verifies a
-  # minisign signature made with the old Tauri key. Keep generating it —
-  # pointing at the current Electron NSIS installer — so those users are
-  # migrated to the Electron build automatically. The installer runs silently
-  # (/S); on first run the new launcher offers to remove the old Tauri MSI.
-  tauri-manifest:
-    needs: [release, build]
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-22.04
+  # Everything is attached at once, by the only job that can write to the repository, so a draft is
+  # either complete or not there. When a platform fails, re-run the failed jobs: this one follows.
+  publish:
+    needs: [plan, build, sign]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - name: Resolve version
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
 
-      - name: Download the Windows installer
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: "{launcher,cli}-*"
+          path: files
+          merge-multiple: true
+
+      # GitHub would turn the spaces in electron-builder's names into dots; latest.yml has dashes.
+      - name: Name and check the files
         run: |
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --pattern "Tempest-Launcher-Setup-*.exe" --dir .
+          for f in files/*\ *; do mv "$f" "${f// /-}"; done
+          node Tempest.Launcher/electron/scripts/check-packages.js files
+          ls -l files
 
-      - name: Sign with the Tauri updater key
+      # The v1.0.3 (Tauri) Windows installs look for updates in the latest release's latest.json and
+      # check a minisign signature made with the old Tauri key. It points them at the current
+      # installer, which runs silently; the new launcher then offers to remove the old MSI.
+      # windows-x86_64-msi is what a v1.0.3 installed through its MSI asks for.
+      - name: Write the update information for v1.0.3
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          npx --yes @tauri-apps/cli signer sign \
-            -k "$TAURI_SIGNING_PRIVATE_KEY" \
-            -p "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" \
-            "Tempest-Launcher-Setup-$version.exe"
+          installer="Tempest-Launcher-Setup-$VERSION.exe"
+          npx --yes @tauri-apps/cli@2 signer sign \
+            -k "$TAURI_SIGNING_PRIVATE_KEY" -p "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" "files/$installer"
+          [[ $GITHUB_REF == refs/tags/* ]] && git fetch --quiet --force --depth=1 origin "+$GITHUB_REF:$GITHUB_REF"
+          notes=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")
+          jq -n --arg version "$VERSION" --arg notes "$notes" \
+            --arg signature "$(cat "files/$installer.sig")" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$installer" \
+            '{$version, $notes, pub_date: (now | todateiso8601)}
+              + {platforms: ({$signature, $url} | {"windows-x86_64": ., "windows-x86_64-msi": .})}' \
+            > files/latest.json
+          rm "files/$installer.sig"
 
-      - name: Write and upload latest.json
+      - name: Make the draft release
+        if: github.ref_type == 'tag'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NOTES: ${{ needs.release.outputs.notes }}
-        run: |
-          sig=$(cat "Tempest-Launcher-Setup-$version.exe.sig")
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/Tempest-Launcher-Setup-$version.exe"
-          # windows-x86_64-msi: v1.0.3 was installed through the MSI, so its
-          # updater asks for the -msi variant; the NSIS exe installs silently
-          # either way. Only drafts and prereleases are excluded from the
-          # updater endpoint (releases/latest), so publishing the draft is
-          # what flips Tauri users to this version.
-          jq -n --arg version "$version" --arg notes "$NOTES" --arg sig "$sig" --arg url "$url" \
-            '{
-              version: $version,
-              notes: $notes,
-              pub_date: (now | todateiso8601),
-              platforms: {
-                "windows-x86_64": {signature: $sig, url: $url},
-                "windows-x86_64-msi": {signature: $sig, url: $url}
-              }
-            }' > latest.json
-          gh release upload "$GITHUB_REF_NAME" latest.json --clobber --repo "$GITHUB_REPOSITORY"
+          GH_TOKEN: ${{ github.token }}
+          TAG_PREFIX: v
+        run: .github/scripts/release.sh draft "Tempest Launcher $GITHUB_REF_NAME" files/*

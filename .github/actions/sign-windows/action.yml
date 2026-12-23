@@ -1,0 +1,88 @@
+name: Sign Windows files
+description: >-
+  Has SignPath sign files and checks that they came back signed. The runner must be Windows. Waits
+  up to an hour for an approver when the signing policy asks for one.
+
+inputs:
+  policy:
+    description: SignPath signing policy, from .github/scripts/signing.sh
+    required: true
+  configuration:
+    description: Artifact configuration (.signpath/artifact-configurations)
+    required: true
+  path:
+    description: Files to sign, as actions/upload-artifact takes them
+    required: true
+  version:
+    description: Product version the files carry
+    required: true
+  output:
+    description: Folder the signed files are copied over
+    required: true
+  organization-id:
+    required: true
+    description: SignPath organization
+  project-slug:
+    required: true
+    description: SignPath project
+  api-token:
+    required: true
+    description: SignPath API token
+
+runs:
+  using: composite
+  steps:
+    # SignPath only takes files that are an artifact of this workflow run.
+    - id: unsigned
+      uses: actions/upload-artifact@v7
+      with:
+        name: to-sign-${{ inputs.configuration }}
+        path: ${{ inputs.path }}
+        if-no-files-found: error
+        retention-days: 1
+        overwrite: true
+
+    - uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+      with:
+        api-token: ${{ inputs.api-token }}
+        organization-id: ${{ inputs.organization-id }}
+        project-slug: ${{ inputs.project-slug }}
+        signing-policy-slug: ${{ inputs.policy }}
+        artifact-configuration-slug: ${{ inputs.configuration }}
+        github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+        parameters: |
+          version: "${{ inputs.version }}"
+        wait-for-completion: true
+        wait-for-completion-timeout-in-seconds: 3600
+        output-artifact-directory: ${{ runner.temp }}/signed-${{ inputs.configuration }}
+
+    - name: Check the signatures
+      shell: pwsh
+      env:
+        SIGNED: ${{ runner.temp }}/signed-${{ inputs.configuration }}
+        POLICY: ${{ inputs.policy }}
+      run: |
+        $unzipped = Join-Path $env:RUNNER_TEMP "signature-check"
+        Remove-Item $unzipped -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item $unzipped -ItemType Directory | Out-Null
+        Get-ChildItem $env:SIGNED -Recurse -Filter *.zip | ForEach-Object {
+          Expand-Archive $_.FullName (Join-Path $unzipped $_.BaseName)
+        }
+        $programs = Get-ChildItem $env:SIGNED, $unzipped -Recurse -Filter *.exe
+        if (-not $programs) { throw "SignPath returned no programs" }
+        foreach ($program in $programs) {
+          $signature = Get-AuthenticodeSignature $program.FullName
+          "$($program.Name): $($signature.Status), $($signature.SignerCertificate.Subject)"
+          if (-not $signature.SignerCertificate) { throw "$($program.Name) is not signed" }
+          # Windows does not trust the test certificate, so only a release one can be valid.
+          if ($env:POLICY -ne "test-signing" -and $signature.Status -ne "Valid") {
+            throw "$($program.Name): $($signature.StatusMessage)"
+          }
+        }
+
+    - name: Copy the signed files back
+      shell: bash
+      env:
+        SIGNED: ${{ runner.temp }}/signed-${{ inputs.configuration }}
+        OUTPUT: ${{ inputs.output }}
+      run: cp -R "$SIGNED/." "$OUTPUT/"

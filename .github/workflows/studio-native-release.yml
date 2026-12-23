@@ -1,101 +1,112 @@
-name: Studio Native Release Build
+name: Studio Native release
 run-name: Studio Native release ${{ github.ref_name }}
 
-# The native (GPUI) Studio ships on its own tags, `studio-native-v*`, so the
-# launcher (`v*`) never picks its releases up. One draft release per tag; each platform job attaches its
-# bundle zip with the `.sha256` the in-app updater checks
-# (Tempest.StudioNative/src/update.rs), and the DMG on macOS.
+# The native (GPUI) Studio ships on its own tags, `studio-native-v*`, so the launcher (`v*`) never
+# picks its releases up. A tag builds it, signs the Windows bundle if asked to and attaches the
+# files to a draft release: each platform's bundle zip with the `.sha256` the in-app updater checks
+# (Tempest.StudioNative/src/update.rs), and the DMG on macOS. Started by hand on a branch it does
+# the same without making a release.
+#
+# Windows signing: .github/scripts/signing.sh.
 #
 # macOS signing is optional: with the secrets APPLE_CERTIFICATE (base64 .p12),
-# APPLE_CERTIFICATE_PASSWORD and APPLE_SIGNING_IDENTITY the app is signed with
-# that Developer ID, and with APPLE_ID, APPLE_TEAM_ID and APPLE_APP_PASSWORD
-# notarized too; without them it is signed ad-hoc.
-#
-# Windows signing goes through SignPath, on once the repository has the
-# variables SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG and
-# SIGNPATH_SIGNING_POLICY_SLUG and the secret SIGNPATH_API_TOKEN; without them
-# the bundle is unsigned. The artifact configuration is
-# .signpath/artifact-configurations/studio-native.xml; the code signing policy
-# is in the README.
+# APPLE_CERTIFICATE_PASSWORD and APPLE_SIGNING_IDENTITY the app is signed with that Developer ID,
+# and with APPLE_ID, APPLE_TEAM_ID and APPLE_APP_PASSWORD notarized too; without them it is signed
+# ad-hoc.
 on:
   push:
     tags:
       - "studio-native-v*"
   workflow_dispatch:
+    inputs:
+      signing:
+        description: Certificate for the Windows files (default is the WINDOWS_SIGNING variable)
+        type: choice
+        options: [default, none, test, release]
+        default: default
 
 permissions:
-  contents: write
-  actions: read
+  contents: read
+
+concurrency:
+  group: studio-native-release-${{ github.ref }}
 
 jobs:
-  release:
-    runs-on: ubuntu-22.04
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # to see draft releases
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      signing-policy: ${{ steps.signing.outputs.policy }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Create or update the draft release
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
+      - name: Read the version
+        id: version
+        run: echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' Tempest.StudioNative/Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Check the tag
+        if: github.ref_type == 'tag'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          git fetch --force --depth=1 origin "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME" 2>/dev/null || true
-          notes=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME" 2>/dev/null || echo "")
-          version="${GITHUB_REF_NAME#studio-native-v}"
-          # Code signing policy: SignPath Foundation's terms want it on every release page.
-          notes="$notes"$'\n\n'"[Code signing policy](https://github.com/$GITHUB_REPOSITORY#code-signing-policy): free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)."
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" --draft --notes "$notes"
-          else
-            gh release create "$GITHUB_REF_NAME" --draft --latest=false --title "Tempest Studio Native $version" --notes "$notes"
-          fi
+          GH_TOKEN: ${{ github.token }}
+          TAG_PREFIX: studio-native-v
+        run: .github/scripts/release.sh check "${{ steps.version.outputs.version }}"
+
+      - name: Choose the signature
+        id: signing
+        env:
+          SIGNING: ${{ inputs.signing }}
+          WINDOWS_SIGNING: ${{ vars.WINDOWS_SIGNING }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: .github/scripts/signing.sh
 
   build:
-    needs: release
+    needs: plan
+    name: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-15
-          - platform: windows-latest
-          - platform: ubuntu-22.04
-
-    runs-on: ${{ matrix.platform }}
-
-    env:
-      SIGN: ${{ matrix.platform == 'windows-latest' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
-
+          - { os: windows, runner: windows-latest }
+          - { os: macos, runner: macos-15 }
+          - { os: linux, runner: ubuntu-22.04 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      # Tempest.UnrealScript builds with stable; Tempest.StudioNative's
-      # rust-toolchain.toml pins its own, which rustup installs on first use.
-      # No build cache: one saved by a tag can only be read by that tag, and
-      # it would take the space the CI's caches need.
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+      # upk, and the injectors of the tempest CLI, which the mod cooker runs.
+      - uses: ./.github/actions/native-tools
 
-      - name: Install Linux build deps
-        if: startsWith(matrix.platform, 'ubuntu-')
-        run: |
-          sudo apt update
-          sudo apt-get install -y zip clang cmake pkg-config libasound2-dev libfontconfig-dev libfreetype-dev \
-            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libvulkan-dev libssl-dev
-
-      # The tempest CLI (AOT) for the mod cooker; its build compiles the Zig injector.
-      - name: Setup .NET 10.0
-        uses: actions/setup-dotnet@v4
+      - uses: ./.github/actions/studio-native-setup
         with:
-          dotnet-version: "10.0.x"
+          cache: release
 
-      - name: Setup Zig
-        uses: marler8997/setup-anyzig@master
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
 
-      - name: Import the signing certificate
-        if: runner.os == 'macOS'
+      # For the script that writes upk.exe's version.
+      - uses: ./.github/actions/js-setup
+        if: runner.os == 'Windows'
+
+      - name: Take the built upk
         shell: bash
+        run: |
+          if [[ $RUNNER_OS == Windows ]]; then
+            upk="$TEMPEST_NATIVE_DIR/upk.exe"
+            node Tempest.Launcher/scripts/stamp-version.js "${{ needs.plan.outputs.version }}" "$upk"
+          else
+            upk="$TEMPEST_NATIVE_DIR/upk"
+          fi
+          echo "UPK=$upk" >> "$GITHUB_ENV"
+
+      - name: Import the Apple certificate
+        if: runner.os == 'macOS'
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -103,98 +114,93 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        run: |
-          if [[ -z "$APPLE_CERTIFICATE" ]]; then
-            echo "No certificate: the app is signed ad-hoc."
-            exit 0
-          fi
-          keychain="$RUNNER_TEMP/signing.keychain-db"
-          password=$(openssl rand -hex 16)
-          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
-          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain"
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY" >> "$GITHUB_ENV"
-          if [[ -n "$APPLE_ID" ]]; then
-            xcrun notarytool store-credentials tempest --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --keychain "$keychain"
-            echo "APPLE_NOTARY_PROFILE=tempest" >> "$GITHUB_ENV"
-          fi
-
-      # Ruffle's sources for the movie player (vendor/ruffle, patched).
-      - name: Fetch Ruffle
-        shell: bash
-        run: Tempest.StudioNative/scripts/fetch-ruffle.sh
+        run: .github/scripts/import-apple-certificate.sh
 
       # The tests run in studio-native-ci.yml on every push to master.
       - name: Bundle
         shell: bash
         run: Tempest.StudioNative/scripts/bundle.sh dist
 
-      # SignPath signs the exes inside the bundle zip, uploaded as a GitHub
-      # artifact so it can check the zip comes from this repository's build,
-      # and hands the zip back after an approver allows it; its checksum is
-      # written again for the updater.
-      - name: Read the Studio version
-        if: env.SIGN == 'true'
-        id: version
-        shell: bash
-        run: echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' Tempest.StudioNative/Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
-
-      - name: Upload the bundle to sign
-        if: env.SIGN == 'true'
-        id: unsigned
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
-          name: unsigned-studio-native
-          path: dist/Tempest-Studio-Native-*-windows-*.zip
-          if-no-files-found: error
-
-      - name: Sign the Windows bundle
-        if: env.SIGN == 'true'
-        uses: signpath/github-action-submit-signing-request@v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-          artifact-configuration-slug: studio-native
-          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
-          parameters: |
-            version: "${{ steps.version.outputs.version }}"
-          wait-for-completion: true
-          wait-for-completion-timeout-in-seconds: 3600
-          output-artifact-directory: ${{ runner.temp }}/signed
-
-      - name: Put the signed bundle back
-        if: env.SIGN == 'true'
-        shell: bash
-        run: cp -R "$RUNNER_TEMP/signed/." dist/
-
-      - name: Write the signed bundle's checksum
-        if: env.SIGN == 'true'
-        working-directory: dist
-        shell: bash
-        run: for zip in *.zip; do sha256sum "$zip" > "$zip.sha256"; done
-
-      - name: Attach to the draft release
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          shopt -s nullglob
-          files=(dist/*.zip dist/*.zip.sha256 dist/*.dmg)
-          gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: tempest-studio-native-${{ matrix.platform }}
+          name: studio-native-${{ matrix.os }}
           path: |
             dist/*.zip
             dist/*.zip.sha256
             dist/*.dmg
           if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  sign:
+    needs: [plan, build]
+    if: needs.plan.outputs.signing-policy != ''
+    runs-on: windows-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      actions: read # SignPath checks where the files come from
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: studio-native-windows
+          path: dist
+
+      # SignPath signs the programs inside the zip and hands the zip back.
+      - uses: ./.github/actions/sign-windows
+        with:
+          policy: ${{ needs.plan.outputs.signing-policy }}
+          configuration: studio-native
+          path: dist/Tempest-Studio-Native-*-windows-*.zip
+          version: ${{ needs.plan.outputs.version }}
+          output: dist
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+
+      - name: Write the checksum again
+        shell: bash
+        working-directory: dist
+        run: for zip in *.zip; do sha256sum "$zip" > "$zip.sha256"; done
+
+      # Takes the place of the unsigned build's artifact.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: studio-native-windows
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+
+  publish:
+    needs: [plan, build, sign]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: studio-native-*
+          path: files
+          merge-multiple: true
+
+      - name: Check the files
+        working-directory: files
+        run: |
+          sha256sum --check ./*.sha256
+          ls -l
+
+      - name: Make the draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_PREFIX: studio-native-v
+          LATEST: "false"
+        run: .github/scripts/release.sh draft "Tempest Studio Native ${{ needs.plan.outputs.version }}" files/*

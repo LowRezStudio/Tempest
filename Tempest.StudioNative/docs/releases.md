@@ -31,11 +31,14 @@ is left alone) and Linux (`~/.local/share/applications/tempest-studio-native.des
 package) are written by `src/shell.rs` the first time a bundle runs from a place. Release builds on
 Windows have no console (`windows_subsystem`) and carry the icon (`build.rs`, winresource).
 
-**Windows code signing** (SignPath): with the repository variables `SIGNPATH_ORGANIZATION_ID`,
-`SIGNPATH_PROJECT_SLUG` and `SIGNPATH_SIGNING_POLICY_SLUG` and the secret `SIGNPATH_API_TOKEN`, the
-release workflow uploads the Windows zip as an artifact and sends it to SignPath with its GitHub
-action, which, once an approver allows it, signs the exes inside it (`tempest-studio.exe`,
-`tempest.exe`, `upk.exe`; artifact configuration `studio-native`, kept in
-`.signpath/artifact-configurations/studio-native.xml` and pasted into the SignPath project; each must
-carry its product name and the Studio's version, which `bundle.sh` passes to the CLI and upk), and
-writes the `.sha256` again. The release notes get a link to the README's code signing policy. Without the variables the bundle is unsigned.
+**Windows code signing** (SignPath): the same switch as the launcher's, `WINDOWS_SIGNING` or the
+`signing` choice when the workflow is started by hand (`none`, `test`, `release`; see the launcher's
+[releases.md](../../Tempest.Launcher/docs/releases.md)). The `sign` job sends the Windows zip to
+SignPath, which signs the exes inside it (`tempest-studio.exe`, `tempest.exe`, `upk.exe`; artifact
+configuration `studio-native`, kept in `.signpath/artifact-configurations/studio-native.xml` and pasted
+into the SignPath project; each must carry its product name and the Studio's version), then writes the
+`.sha256` again. The release notes get a link to the README's code signing policy.
+
+**Caches**: `studio-native-ci.yml` compiles the dependencies in release mode on master whenever they
+change (`release-cache`), which a release then reads; tags cannot read each other's caches. `upk` comes
+from the launcher's `native-tools` action.

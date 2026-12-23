@@ -1,6 +1,6 @@
 // upk.exe's version resource. Code signing (.signpath) requires every signed exe to carry the
-// product name and the version of the app it ships with, which the launcher's build-cli.js and the
-// Studio's bundle.sh pass as TEMPEST_VERSION.
+// product name and the version of the app it ships with: the Studio's bundle.sh passes it as
+// TEMPEST_VERSION, the launcher and CI write it afterwards (Tempest.Launcher/scripts/stamp-version.js).
 fn main() {
     println!("cargo:rerun-if-env-changed=TEMPEST_VERSION");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {

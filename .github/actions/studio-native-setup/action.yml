@@ -1,0 +1,36 @@
+name: Studio Native setup
+description: >-
+  The pinned Rust toolchain, Ruffle's sources, the Linux libraries and master's cache of the
+  compiled dependencies.
+
+inputs:
+  cache:
+    description: Which build the cache is for (test or release)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: .github/scripts/pin-studio-toolchain.sh
+
+    # Ruffle is cached with its compiled crates, for the file times: Cargo would compile a fresh
+    # copy of it again. Only master's caches can be read from other branches and tags.
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      with:
+        workspaces: Tempest.StudioNative
+        shared-key: studio-native-${{ inputs.cache }}
+        cache-directories: Tempest.StudioNative/vendor/ruffle
+        cache-workspace-crates: "true"
+        save-if: ${{ github.ref == 'refs/heads/master' }}
+
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y zip clang cmake pkg-config libasound2-dev libfontconfig-dev libfreetype-dev \
+          libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libvulkan-dev libssl-dev
+
+    # Ruffle's sources for the movie player (vendor/ruffle, patched).
+    - shell: bash
+      run: Tempest.StudioNative/scripts/fetch-ruffle.sh

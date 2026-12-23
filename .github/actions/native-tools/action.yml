@@ -1,0 +1,73 @@
+name: Native tools
+description: >-
+  upk, faststart and the Wine injectors in $TEMPEST_NATIVE_DIR (Tempest.Launcher/scripts/native-tools.js),
+  compiled only when their sources changed since master last built them.
+
+runs:
+  using: composite
+  steps:
+    # Markdown aside, the content of everything that goes into them. The runner image is part of
+    # the key for the C library the Linux build links against.
+    - name: Identify the sources
+      id: sources
+      shell: bash
+      run: |
+        hash=$(git ls-tree -r HEAD Tempest.UnrealScript Tempest.Utils Tempest.CLI/inject \
+          Tempest.Launcher/scripts/native-tools.js .github/actions/native-tools \
+          | grep -v '\.md$' | git hash-object --stdin)
+        echo "key=native-tools-$ImageOS-$RUNNER_ARCH-$hash" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the built tools
+      id: tools
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}/native-tools
+        key: ${{ steps.sources.outputs.key }}
+
+    - name: Setup Rust
+      if: steps.tools.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        rustup toolchain install stable --profile minimal --no-self-update
+        rustup default stable
+        echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+
+    - name: Cache upk's dependencies
+      if: steps.tools.outputs.cache-hit != 'true'
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      with:
+        workspaces: Tempest.UnrealScript
+        shared-key: upk
+        save-if: ${{ github.ref == 'refs/heads/master' }}
+
+    # Its own cache stores a new copy for every run.
+    - name: Setup Zig
+      if: steps.tools.outputs.cache-hit != 'true'
+      uses: marler8997/setup-anyzig@fd58f86bb4e0e7001a77237619e415df45ab1548 # master, 2026-12
+      with:
+        use-cache: "false"
+
+    - name: Build the tools
+      if: steps.tools.outputs.cache-hit != 'true'
+      shell: bash
+      run: node Tempest.Launcher/scripts/native-tools.js "$RUNNER_TEMP/native-tools"
+
+    # Only master's caches can be read from other branches and tags.
+    - name: Save the built tools
+      if: steps.tools.outputs.cache-hit != 'true' && github.ref == 'refs/heads/master'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ runner.temp }}/native-tools
+        key: ${{ steps.sources.outputs.key }}
+
+    # Tempest.CLI.csproj builds the injectors itself, and needs Zig, unless they are newer than
+    # their sources.
+    - name: Put the tools in place
+      shell: bash
+      run: |
+        echo "TEMPEST_NATIVE_DIR=$RUNNER_TEMP/native-tools" >> "$GITHUB_ENV"
+        if [[ $RUNNER_OS != Windows ]]; then
+          mkdir -p Tempest.CLI/inject/zig-out/bin
+          cp "$RUNNER_TEMP"/native-tools/inject*.exe Tempest.CLI/inject/zig-out/bin/
+          touch Tempest.CLI/inject/zig-out/bin/inject*.exe
+        fi
