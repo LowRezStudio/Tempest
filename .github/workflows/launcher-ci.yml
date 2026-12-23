@@ -48,8 +48,9 @@ jobs:
       - name: Check the frontend
         run: pnpm -C Tempest.Launcher check
 
-      - name: Check the Electron host
-        run: pnpm -C Tempest.Launcher check:electron
+      # The tests load the compiled files.
+      - name: Compile the Electron host
+        run: pnpm -C Tempest.Launcher/electron compile
 
       - name: Test the Electron host
         run: node --test Tempest.Launcher/electron/tests/*.test.mjs
