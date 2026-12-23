@@ -23,12 +23,13 @@ Supporting another build means a new address table, not loosening those checks.
 ## Patches
 
 Each has a name that `TEMPEST_FASTSTART_DISABLE` accepts (comma-separated, or `all`).
+`discovery` is experimental: it is off unless `TEMPEST_FASTSTART_ENABLE` names it.
 
 | Name | What it does |
 | --- | --- |
 | `sleeps` | Shortens four fixed waits on the startup path (voice init, thread naming, pool worker, and a 0.1 s sleep between two compiled-out calls when the audio settings are applied). |
 | `login_frames` | The engine tells the login screen it is ready on frame 60. Until then the frame limiter is told there is no maximum tick rate: the same frames, without the sleeps between them. |
-| `discovery` | The engine's first request, to `discovery.hirez.net` (where the login servers are), is answered from the answer saved by the previous start (`%TEMP%\tempest-discovery.cache`, keyed by the full URL); a background WinHTTP request saves the current answer for the next start. Without a saved answer the game asks the server itself and its answer is saved. Later requests are untouched. |
+| `discovery` | Experimental, off by default: what a server changes in its answer arrives one start late, and never for an `http://` server or an answer over 8192 bytes, which are not refreshed. The engine's first request, to `discovery.hirez.net` (where the login servers are), is answered from the answer saved by the previous start (`%TEMP%\tempest-discovery.cache`, keyed by the full URL); a background WinHTTP request saves the current answer for the next start. Without a saved answer the game asks the server itself and its answer is saved. Later requests are untouched. |
 | `browser_trust` | Coherent UI checks its host program's Authenticode signature at startup; for calls from Coherent's DLLs, `WinVerifyTrust` gets `WTD_CACHE_ONLY_URL_RETRIEVAL`, so the revocation check uses what Windows has cached instead of fetching lists over the network. The signature check itself is unchanged. |
 | `rand` | Seeds OpenSSL from the system generator instead of the slow heap/process walk of `RAND_poll`. |
 | `file_size` | Answers the file manager's size query with one attributes call for cooked-folder paths and bare names, and remembers each answer for 250 ms, in front of the public query too (which otherwise builds two full paths per call). While the game starts, a bare name that one listing of the working directory does not have is answered as missing without asking the file system. |
@@ -46,6 +47,8 @@ Each has a name that `TEMPEST_FASTSTART_DISABLE` accepts (comma-separated, or `a
 ## Environment
 
 - `TEMPEST_FASTSTART_DISABLE=<names>`: skip those patches (for bisecting a problem).
+- `TEMPEST_FASTSTART_ENABLE=<names>`: turn on those experimental patches (comma-separated).
+  `TEMPEST_FASTSTART_DISABLE` wins over it.
 - `TEMPEST_FASTSTART_SCENES=few`: `scenes` holds back only 23 scenes that neither the login
   screen nor the first lobby page shows (store, leaderboard, champions, battle pass, ...).
 - `TEMPEST_FASTSTART_PROFILE=<seconds>`: sample the main thread every millisecond for that

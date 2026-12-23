@@ -276,14 +276,25 @@ fn replaceWithCall(comptime name: []const u8, offset: usize, expected: []const u
 
 var disabled_buffer: [256]u8 = undefined;
 var disabled: []const u8 = "";
+var opted_in_buffer: [256]u8 = undefined;
+var opted_in: []const u8 = "";
+
+fn listed(list: []const u8, name: []const u8) bool {
+    var it = std.mem.tokenizeAny(u8, list, ", ;");
+    while (it.next()) |entry| {
+        if (std.ascii.eqlIgnoreCase(entry, name)) return true;
+    }
+    return false;
+}
 
 /// `TEMPEST_FASTSTART_DISABLE` is a comma separated list of patch names (or `all`).
 fn enabled(name: []const u8) bool {
-    var it = std.mem.tokenizeAny(u8, disabled, ", ;");
-    while (it.next()) |entry| {
-        if (std.ascii.eqlIgnoreCase(entry, name) or std.ascii.eqlIgnoreCase(entry, "all")) return false;
-    }
-    return true;
+    return !listed(disabled, name) and !listed(disabled, "all");
+}
+
+/// An experimental patch is off unless `TEMPEST_FASTSTART_ENABLE` names it.
+fn enabledExperimental(name: []const u8) bool {
+    return listed(opted_in, name) and enabled(name);
 }
 
 // ---------------------------------------------------------------------------
@@ -1951,6 +1962,9 @@ fn hookMaxTickRate(engine: *anyopaque, delta: f32, allow_smoothing: u32) callcon
 // start is answered from the answer saved by the previous start, and a background thread
 // fetches the current one for the next start. Without a saved answer (first start, other
 // game version) the game asks the server itself, as before.
+//
+// Experimental, off by default: what a server changes in its answer arrives one start late,
+// and never for an http:// server or an answer over 8192 bytes, which are not refreshed.
 
 const FString = extern struct { data: ?[*]u16, num: i32, max: i32 };
 const ByteVector = extern struct { first: ?[*]u8, last: ?[*]u8, end: ?[*]u8 };
@@ -2416,6 +2430,7 @@ fn install() void {
 
     openLog();
     disabled = disabled_buffer[0..@min(GetEnvironmentVariableA("TEMPEST_FASTSTART_DISABLE", &disabled_buffer, disabled_buffer.len), disabled_buffer.len - 1)];
+    opted_in = opted_in_buffer[0..@min(GetEnvironmentVariableA("TEMPEST_FASTSTART_ENABLE", &opted_in_buffer, opted_in_buffer.len), opted_in_buffer.len - 1)];
     log("faststart: Paladins 8.1 Win64 client at {x}", .{base});
 
     // Waits that have no reason to be as long as they are: the voice client polls for its
@@ -2501,7 +2516,7 @@ fn install() void {
             attach("scenes: asked for", &original_scene_shown, &hookSceneShown) and
             attach("scenes: shown", &original_show_scene, &hookShowScene);
     }
-    if (enabled("discovery")) {
+    if (enabledExperimental("discovery")) {
         if (matches(rva.http_get, &.{ 0x40, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8d, 0xac, 0x24, 0xf0, 0xfd, 0xff, 0xff }) and
             matches(rva.vector_insert, &.{ 0x48, 0x89, 0x54, 0x24, 0x10, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57 }))
         {

@@ -3,7 +3,11 @@
 	import SwitchRow from "$lib/components/ui/SwitchRow.svelte";
 	import { FASTSTART_PATCHES, type FastStartPatch } from "$lib/core/faststart";
 	import { m } from "$lib/paraglide/messages";
-	import { fastStartup, fastStartupDisabled } from "$lib/stores/settings.svelte";
+	import {
+		fastStartup,
+		fastStartupDisabled,
+		fastStartupExperimental,
+	} from "$lib/stores/settings.svelte";
 
 	const descriptions: Record<FastStartPatch, () => string> = {
 		sleeps: m.settings_fast_startup_patch_sleeps,
@@ -24,15 +28,26 @@
 		byte_arrays: m.settings_fast_startup_patch_byte_arrays,
 	};
 
-	const isOn = (name: string) => !fastStartupDisabled.value.includes(name);
+	const isExperimental = (name: string) =>
+		FASTSTART_PATCHES.some((patch) => patch.name === name && "experimental" in patch);
+	const isOn = (name: string) =>
+		isExperimental(name)
+			? fastStartupExperimental.value.includes(name)
+			: !fastStartupDisabled.value.includes(name);
 
 	function toggle(name: string, on: boolean) {
+		if (isExperimental(name)) {
+			const others = fastStartupExperimental.value.filter((item) => item !== name);
+			fastStartupExperimental.value = on ? [...others, name] : others;
+			return;
+		}
 		const rest = fastStartupDisabled.value.filter((item) => item !== name);
 		fastStartupDisabled.value = on ? rest : [...rest, name];
 	}
 
 	const offCount = $derived(
-		FASTSTART_PATCHES.filter((patch) => fastStartupDisabled.value.includes(patch.name)).length,
+		FASTSTART_PATCHES.filter((patch) => !isExperimental(patch.name) && !isOn(patch.name))
+			.length,
 	);
 </script>
 
@@ -66,8 +81,12 @@
 				<button
 					type="button"
 					class="btn btn-ghost btn-xs shrink-0"
-					disabled={fastStartupDisabled.value.length === 0}
-					onclick={() => (fastStartupDisabled.value = [])}
+					disabled={fastStartupDisabled.value.length === 0 &&
+						fastStartupExperimental.value.length === 0}
+					onclick={() => {
+						fastStartupDisabled.value = [];
+						fastStartupExperimental.value = [];
+					}}
 				>
 					<RotateCcw size={12} />
 					{m.common_reset()}
@@ -93,7 +112,15 @@
 									toggle(patch.name, event.currentTarget.checked)}
 							/>
 							<span class="min-w-0">
-								<span class="block font-mono text-xs">{patch.name}</span>
+								<span class="flex items-center gap-2 font-mono text-xs">
+									{patch.name}
+									{#if isExperimental(patch.name)}
+										<span
+											class="badge badge-xs badge-warning badge-soft font-sans"
+											>{m.settings_fast_startup_experimental()}</span
+										>
+									{/if}
+								</span>
 								<span class="text-base-content/60 block text-xs"
 									>{descriptions[patch.name]()}</span
 								>

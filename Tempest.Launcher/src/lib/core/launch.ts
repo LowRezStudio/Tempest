@@ -11,6 +11,7 @@ import { openRiftLogin, showRiftBan } from "$lib/stores/rift.svelte";
 import {
 	fastStartup,
 	fastStartupDisabled,
+	fastStartupExperimental,
 	gamescopeArgs,
 	openSslCapFix,
 	protonPath,
@@ -22,7 +23,7 @@ import {
 import { watchAntivirusBlocks } from "./antivirus.svelte";
 import { createCommand, processArgs } from "./command";
 import { checkForCrash, watchGameLogFolders } from "./crash.svelte";
-import { fastStartupDisableList } from "./faststart";
+import { fastStartupDisableList, fastStartupEnableList } from "./faststart";
 import { launchArgs } from "./presets";
 import type { GameLogFolders } from "$ipc/contract";
 import type { Instance } from "$lib/types/instance";
@@ -272,9 +273,11 @@ const startGame = async (instance: Instance, noDlls: boolean, wait: () => Promis
 	const proton =
 		runtime === "proton" ? protonPath.get() : runtime === "wine" ? "wine" : undefined;
 	const disabledPatches = fastStartupDisableList(fastStartupDisabled.get());
+	const experimentalPatches = fastStartupEnableList(fastStartupExperimental.get());
 	const env: Record<string, string> = {
 		TEMPEST_CRASH_DIAGNOSTICS: "1",
 		...(disabledPatches ? { TEMPEST_FASTSTART_DISABLE: disabledPatches } : {}),
+		...(experimentalPatches ? { TEMPEST_FASTSTART_ENABLE: experimentalPatches } : {}),
 		...(wine ? { WINE: wine } : {}),
 		...(proton ? { PROTON: proton } : {}),
 	};

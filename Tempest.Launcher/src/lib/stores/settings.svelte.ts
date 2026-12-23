@@ -27,6 +27,8 @@ export const openSslCapFix = persistedState<boolean>("openSslCapFix", true);
 export const fastStartup = persistedState<boolean>("fastStartup", true);
 /** faststart patches left out, by their `TEMPEST_FASTSTART_DISABLE` names. */
 export const fastStartupDisabled = persistedState<string[]>("fastStartupDisabled", []);
+/** Experimental faststart patches switched on, by their `TEMPEST_FASTSTART_ENABLE` names. */
+export const fastStartupExperimental = persistedState<string[]>("fastStartupExperimental", []);
 /** Whether the mod cooker's first-run setup wizard (key + API key) was completed or dismissed. */
 export const cookerOnboarded = persistedState<boolean>("cookerOnboarded", false);
 
