@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-26, windows-latest, ubuntu-22.04]
+        runner: [macos-15-intel, windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
@@ -64,7 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-26, windows-latest, ubuntu-22.04]
+        runner: [macos-15-intel, windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     defaults:
@@ -73,6 +73,10 @@ jobs:
         working-directory: Tempest.StudioNative
     steps:
       - uses: actions/checkout@v7
+
+      # As studio-native-release.yml does.
+      - if: runner.os == 'macOS'
+        run: echo "CARGO_BUILD_TARGET=aarch64-apple-darwin" >> "$GITHUB_ENV"
 
       - run: ../.github/scripts/pin-studio-toolchain.sh
 

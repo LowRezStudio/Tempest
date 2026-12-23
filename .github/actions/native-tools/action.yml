@@ -15,7 +15,7 @@ runs:
         hash=$(git ls-tree -r HEAD Tempest.UnrealScript Tempest.Utils Tempest.CLI/inject \
           Tempest.Launcher/scripts/native-tools.js .github/actions/native-tools \
           | grep -v '\.md$' | git hash-object --stdin)
-        echo "key=native-tools-$ImageOS-$RUNNER_ARCH-$hash" >> "$GITHUB_OUTPUT"
+        echo "key=native-tools-$ImageOS-${CARGO_BUILD_TARGET:-$RUNNER_ARCH}-$hash" >> "$GITHUB_OUTPUT"
 
     - name: Restore the built tools
       id: tools
@@ -28,7 +28,7 @@ runs:
       if: steps.tools.outputs.cache-hit != 'true'
       shell: bash
       run: |
-        rustup toolchain install stable --profile minimal --no-self-update
+        rustup toolchain install stable --profile minimal --no-self-update ${CARGO_BUILD_TARGET:+--target "$CARGO_BUILD_TARGET"}
         rustup default stable
         echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
 

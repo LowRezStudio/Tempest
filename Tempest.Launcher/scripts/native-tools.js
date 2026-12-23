@@ -15,6 +15,8 @@ import { fileURLToPath } from "node:url";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const windows = process.platform === "win32";
+// Cargo reads it too, and then builds into a folder of that name.
+const target = process.env.CARGO_BUILD_TARGET ?? "";
 
 export const upkName = windows ? "upk.exe" : "upk";
 export const faststartName = "faststart-windows_x86_64.dll";
@@ -43,7 +45,7 @@ export async function buildUpk(dir) {
 		["build", "--release", "-p", "tempest-assets", "--bin", "upk"],
 		"Tempest.UnrealScript",
 	);
-	const built = path.join(repo, "Tempest.UnrealScript", "target", "release", upkName);
+	const built = path.join(repo, "Tempest.UnrealScript", "target", target, "release", upkName);
 	fs.copyFileSync(built, path.join(dir, upkName));
 }
 

@@ -72,12 +72,18 @@ jobs:
       matrix:
         include:
           - { os: windows, runner: windows-latest }
-          - { os: macos, runner: macos-26 }
+          - { os: macos, runner: macos-15-intel }
           - { os: linux, runner: ubuntu-22.04 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+
+      # Every Mac we ship for has an Apple chip, but GitHub is often out of those: its Intel ones
+      # build for them.
+      - name: Build for Apple silicon
+        if: runner.os == 'macOS'
+        run: echo "CARGO_BUILD_TARGET=aarch64-apple-darwin" >> "$GITHUB_ENV"
 
       # upk, and the injectors of the tempest CLI, which the mod cooker runs.
       - uses: ./.github/actions/native-tools
@@ -120,6 +126,12 @@ jobs:
       - name: Bundle
         shell: bash
         run: Tempest.StudioNative/scripts/bundle.sh dist
+
+      - name: Check the macOS programs
+        if: runner.os == 'macOS'
+        run: |
+          ditto -x -k dist/Tempest-Studio-Native-*-macos-arm64.zip "$RUNNER_TEMP/bundle"
+          .github/scripts/check-mac-programs.sh "$RUNNER_TEMP"/bundle/*.app/Contents/MacOS
 
       - uses: actions/upload-artifact@v7
         with:

@@ -22,13 +22,19 @@ jobs:
       matrix:
         include:
           - { os: windows, arch: x64, runner: windows-latest }
-          - { os: macos, arch: arm64, runner: macos-26 }
+          - { os: macos, arch: arm64, runner: macos-15-intel }
           - { os: linux, arch: x64, runner: ubuntu-22.04 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v7
+
+      # Every Mac we ship for has an Apple chip, but GitHub is often out of those: its Intel ones
+      # build for them.
+      - name: Build for Apple silicon
+        if: runner.os == 'macOS'
+        run: echo "CARGO_BUILD_TARGET=aarch64-apple-darwin" >> "$GITHUB_ENV"
 
       - uses: ./.github/actions/native-tools
 
@@ -46,6 +52,10 @@ jobs:
 
       - name: Build the packages
         run: pnpm -C Tempest.Launcher electron:build
+
+      - name: Check the macOS programs
+        if: runner.os == 'macOS'
+        run: .github/scripts/check-mac-programs.sh Tempest.Launcher/dist/mac-arm64/*.app/Contents/MacOS Tempest.Launcher/electron/resources/binaries
 
       # tempest, upk and the libraries they load from next to themselves: the launcher's own
       # sidecar folder, so the CLI and mod tooling run without the launcher.

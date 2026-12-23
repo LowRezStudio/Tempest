@@ -24,13 +24,16 @@ if (prebuilt) {
 	}
 }
 
+// The packages for macOS are for Apple silicon, whatever Mac builds them.
+const runtime = process.platform === "darwin" ? ["-r", "osx-arm64"] : [];
+
 // The three pieces do not depend on each other and each is mostly one long
 // compile job, so they run at the same time (a few cores is enough to keep
 // them busy): the build takes as long as the slowest of them instead of the
 // sum.
 await Promise.all([
 	// AOT publish, with the zig injector it ships for Wine (BuildZigInject).
-	$`dotnet publish ../Tempest.CLI -c Release -o ${binariesDir} -p:TempestVersion=${version} -p:Version=${version}`.cwd(
+	$`dotnet publish ../Tempest.CLI -c Release ${runtime} -o ${binariesDir} -p:TempestVersion=${version} -p:Version=${version}`.cwd(
 		root,
 	),
 	...(prebuilt ? [] : [buildUpk(binariesDir), buildFaststart(binariesDir)]),

@@ -17,6 +17,7 @@
 #
 # Prebuilt parts skip their build: STUDIO_BIN (the app), UPK (upk binary),
 # CLI_DIR (a `dotnet publish` folder of Tempest.CLI).
+# CARGO_BUILD_TARGET=aarch64-apple-darwin bundles for Apple silicon on an Intel Mac.
 # macOS signing: APPLE_SIGNING_IDENTITY (else ad-hoc); with
 # APPLE_NOTARY_PROFILE (a `notarytool store-credentials` profile) the app is
 # notarized and stapled too.
@@ -34,10 +35,12 @@ case "$(uname -s)" in
 	MINGW* | MSYS* | CYGWIN*) os=windows ;;
 	*) os=linux ;;
 esac
-case "$(uname -m)" in
-	arm64 | aarch64) arch=arm64 ;;
+case "${CARGO_BUILD_TARGET:-$(uname -m)}" in
+	arm64 | aarch64*) arch=arm64 ;;
 	*) arch=x64 ;;
 esac
+# Cargo builds into a folder of its own for a target it is given.
+release=target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release
 exe=""
 [[ $os == windows ]] && exe=.exe
 name="Tempest-Studio-Native-$version-$os-$arch"
@@ -46,17 +49,19 @@ echo "Bundling Tempest Studio Native $version for $os-$arch into $out"
 if [[ -z ${STUDIO_BIN:-} ]]; then
 	"$here/scripts/fetch-ruffle.sh"
 	(cd "$here" && cargo build --release)
-	STUDIO_BIN=$here/target/release/tempest-studio$exe
+	STUDIO_BIN=$here/$release/tempest-studio$exe
 fi
 if [[ -z ${UPK:-} ]]; then
 	# TEMPEST_VERSION / -p:Version: the product version upk and tempest carry on Windows (code signing).
 	(cd "$repo/Tempest.UnrealScript" && TEMPEST_VERSION=$version cargo build --release -p tempest-assets --bin upk)
-	UPK=$repo/Tempest.UnrealScript/target/release/upk$exe
+	UPK=$repo/Tempest.UnrealScript/$release/upk$exe
 fi
 if [[ -z ${CLI_DIR:-} ]]; then
 	CLI_DIR=$out/cli-publish
 	rm -rf "$CLI_DIR"
-	dotnet publish "$repo/Tempest.CLI" -c Release -o "$CLI_DIR" -p:Version="$version"
+	publish=(dotnet publish "$repo/Tempest.CLI" -c Release -o "$CLI_DIR" -p:Version="$version")
+	[[ $os == macos ]] && publish+=(-r "osx-$arch")
+	"${publish[@]}"
 fi
 
 stage=$out/stage

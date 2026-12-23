@@ -16,5 +16,6 @@ await Promise.all([
 ]);
 rmSync(resolve(electronRoot, "build"), { recursive: true, force: true });
 cpSync(resolve(root, "build"), resolve(electronRoot, "build"), { recursive: true });
-await $`electron-builder --publish never`.cwd(electronRoot);
+const arch = process.platform === "darwin" ? ["--arm64"] : [];
+await $`electron-builder ${arch} --publish never`.cwd(electronRoot);
 checkPackages(resolve(root, "dist"));
