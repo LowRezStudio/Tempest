@@ -5,11 +5,14 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { app, safeStorage } from "electron";
+import { ResponseBodyError } from "oauth4webapi";
 import { handle } from "./ipc/handle.js";
 import { electronFetch, fetchRiftDiscovery } from "./login-servers.js";
 import {
+	AccountBannedError,
 	SignInRequiredError,
 	TicketUnauthorizedError,
+	accountBannedError,
 	buildPkceAuthorizationRequest,
 	completeAuthCodeFlow,
 	computeTokenRefreshDelayMs,
@@ -282,6 +285,8 @@ async function refreshSession(serverUrl: string, account: StoredRiftAccount): Pr
 				`Your session for ${account.displayName} has expired. Sign in again.`,
 			);
 		}
+		const banned = error instanceof ResponseBodyError ? accountBannedError(error.cause) : null;
+		if (banned) throw banned;
 		throw new Error(describeOidcError(error, "Could not refresh the session."));
 	}
 
@@ -542,6 +547,7 @@ handle("rift-auth:launch-args", async (_event, { serverUrl, accountId }) => {
 
 		return ["-user=unused", `-pass=${issued.ticket}`];
 	} catch (error) {
+		if (error instanceof AccountBannedError) return { ban: error.ban };
 		if (error instanceof SignInRequiredError) return null;
 		throw error;
 	}

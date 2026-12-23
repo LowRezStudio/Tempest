@@ -6,7 +6,7 @@ import { hostState } from "$lib/stores/host-state.svelte";
 import { instanceMap, lastLaunchedInstanceId, updateInstance } from "$lib/stores/instance.svelte";
 import { loginServers } from "$lib/stores/login-servers.svelte";
 import { appendProcessLog, logCommandOutput, processesList } from "$lib/stores/processes.svelte";
-import { openRiftLogin } from "$lib/stores/rift.svelte";
+import { openRiftLogin, showRiftBan } from "$lib/stores/rift.svelte";
 import {
 	fastStartup,
 	fastStartupDisabled,
@@ -208,6 +208,10 @@ const startGame = async (instance: Instance, noDlls: boolean, wait: () => Promis
 			});
 			if (!ticketArgs) {
 				openRiftLogin(loginServer, m.rift_login_required({ name: loginServer.name }));
+				return;
+			}
+			if ("ban" in ticketArgs) {
+				showRiftBan(loginServer, ticketArgs.ban);
 				return;
 			}
 			authArgs = ticketArgs;

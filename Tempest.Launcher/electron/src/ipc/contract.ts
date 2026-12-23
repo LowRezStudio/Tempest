@@ -189,6 +189,14 @@ export type RiftAccount = {
 
 export type RiftAccountList = { accounts: RiftAccount[]; selectedId: string | null };
 
+/** Why a login server refuses to start the game for an account. */
+export type RiftBan = {
+	/** Empty when the server gives no reason. */
+	reason: string;
+	/** Milliseconds since the epoch, or null for a permanent ban. */
+	expiresAt: number | null;
+};
+
 /** Result of starting a Rift OpenID login, selecting the best supported flow. */
 export type RiftLoginStartResult =
 	| {
@@ -423,7 +431,8 @@ export interface IpcContract {
 	};
 	"rift-auth:launch-args": {
 		args: { serverUrl: string; accountId?: string };
-		result: string[] | null;
+		/** Null when the account has to sign in first. */
+		result: string[] | { ban: RiftBan } | null;
 	};
 
 	// ---- Mods ----

@@ -5,6 +5,7 @@ import http from "node:http";
 import { describe, it } from "node:test";
 import {
 	DEVICE_CODE_GRANT,
+	AccountBannedError,
 	TicketError,
 	TicketUnauthorizedError,
 	buildPkceAuthorizationRequest,
@@ -12,6 +13,7 @@ import {
 	computeTokenRefreshDelayMs,
 	createLoopbackCallbackServer,
 	discoverOidc,
+	accountBannedError,
 	exchangeTicket,
 	initiateDeviceFlow,
 	parseRiftMetadata,
@@ -23,6 +25,13 @@ import {
 	selectOidcFlow,
 	selectScopes,
 } from "../dist/rift-core.js";
+
+const bannedBody = {
+	error: "account_banned",
+	error_description: "Your account is suspended.",
+	reason: "Abusive chat",
+	expires_at: 1_798_070_400,
+};
 
 function base64Url(input) {
 	return Buffer.from(input).toString("base64url");
@@ -180,6 +189,7 @@ async function withMockOidcServer({ grantTypes, deviceEndpoint = true, authEndpo
 
 			if (grantType === "refresh_token") {
 				lastRefreshToken = form.get("refresh_token");
+				if (lastRefreshToken === "refresh-banned") return sendJson(400, bannedBody);
 				return sendJson(200, makeTokens("refresh-rotated"));
 			}
 
@@ -200,6 +210,10 @@ async function withMockOidcServer({ grantTypes, deviceEndpoint = true, authEndpo
 			res.writeHead(200);
 			res.end();
 			return;
+		}
+
+		if (url.pathname === "/banned-ticket" && req.method === "POST") {
+			return sendJson(403, bannedBody);
 		}
 
 		if (url.pathname === "/ticket" && req.method === "POST") {
@@ -419,6 +433,35 @@ describe("oauth4webapi flows", () => {
 				assert.deepEqual(state().revokedTokens, ["refresh-rotated"]);
 			},
 		);
+	});
+
+	it("reports a ban instead of a ticket", async () => {
+		await withMockOidcServer(
+			{ grantTypes: ["authorization_code"], deviceEndpoint: false },
+			async ({ baseUrl }) => {
+				await assert.rejects(
+					() => exchangeTicket(`${baseUrl}/banned-ticket`, "access-token-secret"),
+					(err) => {
+						assert.ok(err instanceof AccountBannedError);
+						assert.deepEqual(err.ban, {
+							reason: "Abusive chat",
+							expiresAt: 1_798_070_400_000,
+						});
+						return true;
+					},
+				);
+				const ctx = await discoverOidc(baseUrl);
+				await assert.rejects(
+					() => performRefreshGrant(ctx, "refresh-banned"),
+					(err) => accountBannedError(err.cause)?.ban.reason === "Abusive chat",
+				);
+			},
+		);
+		assert.equal(accountBannedError({ error: "invalid_grant" }), null);
+		assert.deepEqual(accountBannedError({ error: "account_banned", expires_at: 0 }).ban, {
+			reason: "",
+			expiresAt: null,
+		});
 	});
 
 	it("rejects mismatched state during authorization code callback", async () => {

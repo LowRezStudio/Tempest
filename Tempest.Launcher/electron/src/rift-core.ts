@@ -4,6 +4,7 @@ import http from "node:http";
 import * as oauth from "oauth4webapi";
 import type {
 	RiftAuthType,
+	RiftBan,
 	RiftDiscovery,
 	RiftOidcFlow,
 	RiftOidcMetadata,
@@ -64,6 +65,40 @@ export class TicketError extends Error {
 		this.name = "TicketError";
 		this.status = status;
 	}
+}
+
+export class AccountBannedError extends Error {
+	readonly ban: RiftBan;
+
+	constructor(ban: RiftBan, message: string) {
+		super(message);
+		this.name = "AccountBannedError";
+		this.ban = ban;
+	}
+}
+
+/**
+ * Reads the ban out of a refusal from the token or the ticket endpoint.
+ * @param body - The parsed JSON body of the refusal.
+ * @returns The error to throw, or null when the refusal is about something else.
+ */
+export function accountBannedError(body: unknown): AccountBannedError | null {
+	if (!body || typeof body !== "object") return null;
+	const record = body as Record<string, unknown>;
+	if (record.error !== "account_banned") return null;
+	const expiresAt = record.expires_at;
+	return new AccountBannedError(
+		{
+			reason: typeof record.reason === "string" ? record.reason.trim() : "",
+			expiresAt:
+				typeof expiresAt === "number" && Number.isFinite(expiresAt) && expiresAt > 0
+					? expiresAt * 1000
+					: null,
+		},
+		typeof record.error_description === "string" && record.error_description
+			? record.error_description
+			: "This account is banned.",
+	);
 }
 
 export function isLoopbackHost(hostname: string): boolean {
@@ -585,11 +620,13 @@ export async function exchangeTicket(
 	}
 	if (!response.ok) {
 		let reason = `HTTP ${response.status}`;
+		let banned: AccountBannedError | null = null;
 		try {
 			const body = (await response.json()) as {
 				error?: unknown;
 				error_description?: unknown;
 			};
+			banned = accountBannedError(body);
 			if (typeof body.error_description === "string" && body.error_description) {
 				reason = `${body.error_description} (HTTP ${response.status})`;
 			} else if (typeof body.error === "string" && body.error) {
@@ -598,6 +635,7 @@ export async function exchangeTicket(
 		} catch {
 			/* ignore non-JSON error body */
 		}
+		if (banned) throw banned;
 		throw new TicketError(`Ticket request failed: ${reason}.`, response.status);
 	}
 
