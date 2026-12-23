@@ -25,7 +25,7 @@ listed, so it is neither counted nor offered in its ⋯ menu); other files),
 `studio_state.lastUpgrade`): picks a mod and where the new package goes, runs `mod.upgrade` into a
 temporary folder, packs it with `tempest mod pack` and signs it when the signing key exists,
 like a build; the toast gives the sizes, kept files come as warnings with their reason,
-Details (name, version, author, icon, readme; Advanced: id, dependencies, Build only's compression)
+Details (name, version, author, icon, readme; Advanced: id, dependencies, incompatible mods, who installs it, deprecation, Build only's compression)
 and Publish (listing, game patches, changelog, a pointer to the website for images and visibility,
 where the game patches are picked like on the website's upload form: Every patch (from the first
 known patch, no end), A range (two clicks on the timeline; Also future patches leaves the end open)

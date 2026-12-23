@@ -5518,7 +5518,8 @@ impl Server {
         Ok(json!({ "items": out }))
     }
 
-    /// `mod.cook {dir, id, name, version, authors, readme, dependencies, icon,
+    /// `mod.cook {dir, id, name, version, authors, readme, dependencies, side,
+    /// incompatible, deprecated: {replacement, reason}, icon,
     /// items: [{source, target, kind, mode}], extras: [{src, dest}], tool,
     /// toolVersion}`: write
     /// a launcher mod folder (what `tempest mod pack` packages):
@@ -5543,13 +5544,22 @@ impl Server {
             std::fs::write(dir.join("README.md"), readme.trim())?;
             m.push_str("readme = \"README.md\"\n");
         }
-        let deps: Vec<String> = p.get("dependencies").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
-        if !deps.is_empty() {
-            m.push_str("dependencies = [\n");
-            for d in &deps {
-                m.push_str(&format!("    {},\n", esc(d)));
+        for key in ["dependencies", "incompatible"] {
+            let list: Vec<&str> = p.get(key).and_then(|v| v.as_array()).into_iter().flatten().filter_map(|x| x.as_str()).map(str::trim).filter(|x| !x.is_empty()).collect();
+            if !list.is_empty() {
+                m.push_str(&format!("{key} = [\n"));
+                for d in list {
+                    m.push_str(&format!("    {},\n", esc(d)));
+                }
+                m.push_str("]\n");
             }
-            m.push_str("]\n");
+        }
+        if let Some(side) = opt_s(p, "side").filter(|x| !x.is_empty()) {
+            m.push_str(&format!("side = {}\n", esc(&side)));
+        }
+        if let Some(deprecated) = p.get("deprecated").filter(|d| d.is_object()) {
+            let field = |key: &str| esc(deprecated[key].as_str().unwrap_or("").trim());
+            m.push_str(&format!("deprecated = {{ replacement = {}, reason = {} }}\n", field("replacement"), field("reason")));
         }
         m.push('\n');
         for a in p.get("authors").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
