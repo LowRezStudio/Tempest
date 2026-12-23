@@ -29,8 +29,12 @@ included. Started by hand on a tag that is not published yet, it makes the draft
 | runner | files |
 | --- | --- |
 | `windows-latest` (x64) | `Tempest-Launcher-Setup-<version>.exe` (NSIS), its `.blockmap`, `latest.yml` |
-| `macos-15-intel`, for arm64 | `Tempest-Launcher-<version>-arm64.dmg`, its `.blockmap`, `latest-mac.yml` |
 | `ubuntu-22.04` (x64) | `Tempest-Launcher-<version>.AppImage`, the deb and rpm, `latest-linux.yml` |
+
+There are no macOS releases for now, of the launcher or of Studio Native: GitHub is too often out of
+Macs, and one missing build holds up the whole release. To bring them back, put the line their build
+matrix has in a comment (`launcher-build.yml`, `studio-native-release.yml`) back into it. Installed Mac
+launchers find no `latest-mac.yml` in a release without one, so they stay on the version they have.
 
 The deb and rpm are named after `electron/package.json`'s `name`, not the product name:
 `tempest-launcher-electron_<version>_amd64.deb` and

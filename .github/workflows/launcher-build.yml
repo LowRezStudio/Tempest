@@ -1,7 +1,7 @@
 name: Launcher build
 
-# Builds the launcher's packages and the standalone CLI on every platform, unsigned, and leaves
-# them on the run as artifacts. Called by launcher-ci.yml and release.yml, so a release is built
+# Builds the launcher's packages and the standalone CLI on every platform we release for, unsigned,
+# and leaves them on the run as artifacts. Called by launcher-ci.yml and release.yml, so a release is built
 # the way every push to master is.
 on:
   workflow_call:
@@ -20,9 +20,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # No macOS for now, GitHub is too often out of Macs. The steps below still handle it:
+        #   - { os: macos, arch: arm64, runner: macos-15-intel }
         include:
           - { os: windows, arch: x64, runner: windows-latest }
-          - { os: macos, arch: arm64, runner: macos-15-intel }
           - { os: linux, arch: x64, runner: ubuntu-22.04 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45

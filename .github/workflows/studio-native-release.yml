@@ -70,9 +70,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # No macOS for now, GitHub is too often out of Macs. The steps below still handle it, and
+        # studio-native-ci.yml's release-cache needs it back too:
+        #   - { os: macos, runner: macos-15-intel }
         include:
           - { os: windows, runner: windows-latest }
-          - { os: macos, runner: macos-15-intel }
           - { os: linux, runner: ubuntu-22.04 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
