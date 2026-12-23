@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, windows-latest, ubuntu-22.04]
+        runner: [macos-26, windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
@@ -64,7 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, windows-latest, ubuntu-22.04]
+        runner: [macos-26, windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     defaults:

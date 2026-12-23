@@ -29,7 +29,7 @@ included. Started by hand on a tag that is not published yet, it makes the draft
 | runner | files |
 | --- | --- |
 | `windows-latest` (x64) | `Tempest-Launcher-Setup-<version>.exe` (NSIS), its `.blockmap`, `latest.yml` |
-| `macos-15` (arm64) | `Tempest-Launcher-<version>-arm64.dmg`, its `.blockmap`, `latest-mac.yml` |
+| `macos-26` (arm64) | `Tempest-Launcher-<version>-arm64.dmg`, its `.blockmap`, `latest-mac.yml` |
 | `ubuntu-22.04` (x64) | `Tempest-Launcher-<version>.AppImage`, the deb and rpm, `latest-linux.yml` |
 
 The deb and rpm are named after `electron/package.json`'s `name`, not the product name:
