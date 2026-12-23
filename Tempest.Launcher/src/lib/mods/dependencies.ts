@@ -1,5 +1,6 @@
 import { getAppVersion } from "$lib/core/appVersion";
-import { enableMod, listMods } from "$lib/core/mods";
+import { listMods } from "$lib/core/mods";
+import { enableModAsking, ModChangeCancelledError } from "$lib/mods/enable";
 import { isGameRunning } from "$lib/mods/installQueue.svelte";
 import { installFromRepo } from "$lib/mods/repoInstall";
 import { confirmDependencies } from "$lib/mods/ui.svelte";
@@ -19,7 +20,7 @@ import {
 } from "$lib/utils/deps";
 import { isCompatible } from "$lib/utils/version";
 import type { ModRecord } from "$lib/core/mods";
-import type { RepoResolvedDependency } from "$lib/queries/repo";
+import type { RepoResolvedDependency, RepoVersion } from "$lib/queries/repo";
 import type { Dependency } from "$lib/utils/deps";
 
 /** How installs treat what a mod needs: ask first, install without asking, or leave it alone. */
@@ -105,7 +106,13 @@ async function provide(
 	if (dep.enableName) {
 		// Enabling rewrites game files at once, and there is no queue for it.
 		if (waitForGame && isGameRunning(gamePath)) return false;
-		const res = await enableMod(gamePath, dep.enableName);
+		let res;
+		try {
+			res = await enableModAsking(gamePath, dep.enableName);
+		} catch (error) {
+			if (error instanceof ModChangeCancelledError) return false;
+			throw error;
+		}
 		void getQueryClient()?.invalidateQueries({ queryKey: ["mods", gamePath] });
 		if (!res.Success) {
 			addToast({ title: dep.name, message: res.Message, tone: "error" });
@@ -259,6 +266,21 @@ async function installAll(gamePath: string, needed: DependencyToInstall[]): Prom
 	return true;
 }
 
+// The newest approved version for the patch that fits the requirement.
+export const newestVersion = (
+	versions: RepoVersion[],
+	patch: string | undefined,
+	requirement = "",
+): RepoVersion | undefined =>
+	versions
+		.filter(
+			(v) =>
+				v.status === "approved" &&
+				isCompatible(v.compat, patch) &&
+				satisfies(v.version, requirement),
+		)
+		.sort((a, b) => compareSemver(b.version, a.version))[0];
+
 // For each missing dependency: the installed copy to turn back on when one fits, else the newest
 // approved repository version that fits its requirement and the instance's patch; one the
 // repository cannot provide either gets a warning toast instead.
@@ -277,14 +299,7 @@ async function lookUp(
 			continue;
 		}
 		const versions = await getRepoVersions(dep.id).catch(() => []);
-		const pick = versions
-			.filter(
-				(v) =>
-					v.status === "approved" &&
-					isCompatible(v.compat, patch) &&
-					satisfies(v.version, dep.requirement),
-			)
-			.sort((a, b) => compareSemver(b.version, a.version))[0];
+		const pick = newestVersion(versions, patch, dep.requirement);
 		if (pick) {
 			needed.push({
 				id: dep.id,

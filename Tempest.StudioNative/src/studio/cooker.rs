@@ -144,6 +144,12 @@ pub struct Meta {
     pub tags: Entity<InputState>,
     pub repository: Entity<InputState>,
     pub deps: Entity<TextareaState>,
+    pub incompatible: Entity<TextareaState>,
+    /// `client`, `server` or `both`; empty leaves it out of the manifest, which means a client mod.
+    pub side: String,
+    pub deprecated: bool,
+    pub replacement: Entity<InputState>,
+    pub reason: Entity<InputState>,
     pub readme: Entity<TextareaState>,
     /// The game patches it works with (saved as `patches`, `patchFrom`, `patchTo`).
     pub compat: modmeta::Compat,
@@ -164,6 +170,8 @@ const FIELDS: &[(&str, &str)] = &[
     ("summary", "One line that says what the mod does"),
     ("tags", "skin, maeve"),
     ("repository", "https://github.com/you/your-mod"),
+    ("replacement", "id of the mod to use instead"),
+    ("reason", "Why players should stop using it"),
 ];
 
 impl Meta {
@@ -176,6 +184,8 @@ impl Meta {
             "link" => &self.link,
             "summary" => &self.summary,
             "tags" => &self.tags,
+            "replacement" => &self.replacement,
+            "reason" => &self.reason,
             _ => &self.repository,
         }
     }
@@ -185,8 +195,16 @@ impl Meta {
     }
 
     pub fn deps(&self, cx: &App) -> Vec<String> {
-        self.deps.read(cx).value().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
+        lines(&self.deps, cx)
     }
+
+    pub fn incompatible(&self, cx: &App) -> Vec<String> {
+        lines(&self.incompatible, cx)
+    }
+}
+
+fn lines(area: &Entity<TextareaState>, cx: &App) -> Vec<String> {
+    area.read(cx).value().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
 }
 
 /// tempest: $TEMPEST_CLI, next to this program, or the repository's build.
@@ -387,6 +405,7 @@ impl Cooker {
             })
         };
         let deps = area("dependencies", "one per line, e.g. other-mod >=1.2.0", 2, window, cx);
+        let incompatible = area("incompatible", "one per line, e.g. old-hud <2.0.0", 2, window, cx);
         let readme = area("readme", "What the mod does, in Markdown (its readme)", 3, window, cx);
         let changelog = area("changelog", "What changed in this version (optional)", 2, window, cx);
         let api_key = cx.new(|cx| InputState::new(window, cx).placeholder("API key from your account settings").masked(true));
@@ -400,8 +419,13 @@ impl Cooker {
             summary: take(),
             tags: take(),
             repository: take(),
+            replacement: take(),
+            reason: take(),
             compat,
             deps,
+            incompatible,
+            side: saved["side"].as_str().filter(|s| modmeta::SIDES.contains(s)).unwrap_or_default().to_string(),
+            deprecated: saved["deprecated"].as_bool().unwrap_or(false),
             readme,
             changelog,
             api_key,
@@ -416,7 +440,7 @@ impl Cooker {
             }
         };
         let mut subs: Vec<Subscription> = FIELDS.iter().map(|(k, _)| cx.subscribe(meta.input(k), move |this: &mut Cooker, _, ev: &InputEvent, cx| on_change(this, ev, cx))).collect();
-        for t in [&meta.deps, &meta.readme, &meta.changelog] {
+        for t in [&meta.deps, &meta.incompatible, &meta.readme, &meta.changelog] {
             subs.push(cx.subscribe(t, move |this: &mut Cooker, _, ev: &InputEvent, cx| on_change(this, ev, cx)));
         }
         subs.push(cx.subscribe(&meta.api_key, |_, _, ev: &InputEvent, cx| {
@@ -534,6 +558,9 @@ impl Cooker {
     fn meta_json(&self, cx: &App) -> J {
         let mut v = json!({
             "dependencies": self.meta.deps.read(cx).value().to_string(),
+            "incompatible": self.meta.incompatible.read(cx).value().to_string(),
+            "side": self.meta.side,
+            "deprecated": self.meta.deprecated,
             "readme": self.meta.readme.read(cx).value().to_string(),
             "changelog": self.meta.changelog.read(cx).value().to_string(),
             "icon": self.meta.icon,
@@ -815,6 +842,24 @@ impl Cooker {
                 }
             }
         }
+        for d in self.meta.incompatible(cx) {
+            let named = modmeta::dependency_id(&d);
+            if let Some(why) = modmeta::incompatible_problem(&d) {
+                p.push(format!("Incompatible mod: {why}"));
+            } else if named.as_ref() == Some(&id) {
+                p.push(format!("Incompatible mod: the mod lists itself ({id})"));
+            } else if named.is_some_and(|n| needed.contains(&n)) {
+                p.push(format!("Incompatible mod: {d} is also among the mods it needs"));
+            }
+        }
+        if self.meta.deprecated {
+            let replacement = self.meta.text("replacement", cx);
+            if !replacement.is_empty() && !modmeta::id_ok(&replacement) {
+                p.push(format!("Replacement: \"{replacement}\" is not a mod id"));
+            } else if replacement == id {
+                p.push(format!("Replacement: the mod names itself ({id})"));
+            }
+        }
         if let Some((_, Some(why))) = &self.disk().icon {
             p.push(why.clone());
         }
@@ -869,7 +914,8 @@ impl Cooker {
             deps.push("tempest-scripting>=1.0.0".into());
         }
         let authors = if author.is_empty() { json!([]) } else { json!([{ "name": author, "link": link }]) };
-        (count, json!({ "dir": staging.to_string_lossy(), "id": id, "name": name, "version": version, "authors": authors, "readme": readme, "icon": icon, "dependencies": deps, "items": items, "compression": compression, "extras": extras, "tool": "tempest-studio", "toolVersion": env!("CARGO_PKG_VERSION") }))
+        let deprecated = self.meta.deprecated.then(|| json!({ "replacement": self.meta.text("replacement", cx), "reason": self.meta.text("reason", cx) }));
+        (count, json!({ "dir": staging.to_string_lossy(), "id": id, "name": name, "version": version, "authors": authors, "readme": readme, "icon": icon, "dependencies": deps, "side": self.meta.side, "incompatible": self.meta.incompatible(cx), "deprecated": deprecated, "items": items, "compression": compression, "extras": extras, "tool": "tempest-studio", "toolVersion": env!("CARGO_PKG_VERSION") }))
     }
 
     fn build_inner(&mut self, install_after: bool, fast_override: bool, cx: &mut Context<Self>) {
@@ -2705,6 +2751,22 @@ impl Render for Cooker {
                 let id_fix = Some(super::project::id_of(&typed_id)).filter(|f| !typed_id.is_empty() && *f != typed_id && modmeta::id_ok(f));
                 let lua = self.ships_lua();
                 let fast = self.meta.fast;
+                let deprecated = self.meta.deprecated;
+                let side = if self.meta.side.is_empty() { "client" } else { self.meta.side.as_str() }.to_string();
+                let on_side = |value: &'static str, label: &'static str, tip: &'static str, cx: &mut Context<Self>| {
+                    Button::new(SharedString::from(format!("cook-side-{value}"))).small().label(label).tooltip(tip).ghost().selected(side == value).on_click(cx.listener(move |this, _, _, cx| {
+                        this.meta.side = value.into();
+                        this.save_meta(cx);
+                        cx.notify();
+                    }))
+                };
+                let deprecate = |id: &'static str, label: &'static str, value: bool, cx: &mut Context<Self>| {
+                    Button::new(id).small().label(label).ghost().selected(deprecated == value).on_click(cx.listener(move |this, _, _, cx| {
+                        this.meta.deprecated = value;
+                        this.save_meta(cx);
+                        cx.notify();
+                    }))
+                };
                 let pick = |id: &'static str, label: &'static str, tip: &'static str, value: bool, cx: &mut Context<Self>| {
                     Button::new(id).small().label(label).tooltip(tip).ghost().selected(fast == value).on_click(cx.listener(move |this, _, _, cx| {
                         this.meta.fast = value;
@@ -2750,6 +2812,27 @@ impl Render for Cooker {
                                 }),
                         )
                         .child(v_flex().gap_1().child(crate::studio::ui::field("Mods it needs", "optional", Textarea::new(&self.meta.deps), &theme)).child(crate::studio::ui::hint(if lua { "tempest-scripting>=1.0.0 is added for you: the mod ships Lua." } else { "One per line: an id, then a version requirement like >=1.2.0, ^2 or ~1.2." }, &theme)))
+                        .child(v_flex().gap_1().child(crate::studio::ui::field("Mods it does not work with", "optional", Textarea::new(&self.meta.incompatible), &theme)).child(crate::studio::ui::hint("Written the same way. The launcher asks which of the two to keep.", &theme)))
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(div().text_xs().text_color(theme.muted_foreground).child("Installed by"))
+                                .child(
+                                    h_flex()
+                                        .gap_1()
+                                        .child(on_side("client", "Players", "Only the player's game needs it, like most mods", cx))
+                                        .child(on_side("server", "Servers", "Only the game server needs it", cx))
+                                        .child(on_side("both", "Both", "A server that has it asks its players to install it too", cx)),
+                                ),
+                        )
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(div().text_xs().text_color(theme.muted_foreground).child("Status"))
+                                .child(h_flex().gap_1().child(deprecate("cook-current", "Current", false, cx)).child(deprecate("cook-deprecated", "Deprecated", true, cx)))
+                                .when(deprecated, |d| d.child(h_flex().items_start().gap_3().child(crate::studio::ui::field("Use instead", "optional", input(&self.meta.replacement), &theme)).child(crate::studio::ui::field("Reason", "optional", input(&self.meta.reason), &theme))))
+                                .child(crate::studio::ui::hint("Players with a deprecated mod are told to stop using it, and can switch to the one named here in one click.", &theme)),
+                        )
                         .child(
                             v_flex()
                                 .gap_1()

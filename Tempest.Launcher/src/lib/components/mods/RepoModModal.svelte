@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { Check, Download, ExternalLink, LifeBuoy, Star } from "@lucide/svelte";
+	import { Check, Download, ExternalLink, LifeBuoy, Star, TriangleAlert } from "@lucide/svelte";
 	import { createQuery } from "@tanstack/svelte-query";
 	import ModFileTree from "$lib/components/mods/ModFileTree.svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import { kindLabel } from "$lib/mods/listing";
+	import { deprecationOf, describeDeprecation, switchToReplacement } from "$lib/mods/replacement";
 	import { installFromRepo } from "$lib/mods/repoInstall";
 	import { holdModVersion } from "$lib/mods/updates.svelte";
 	import { m } from "$lib/paraglide/messages";
@@ -38,7 +39,7 @@
 
 	let {
 		open = $bindable(false),
-		modId,
+		modId = $bindable(),
 		gamePath,
 		patch,
 		installedVersion,
@@ -83,7 +84,9 @@
 	const luaRoot = $derived(installedMod ? `.tempest/v2/mods/${installedMod.Id}` : "");
 	const luaPaths = $derived(
 		installedMod
-			? (installedMod.LuaFiles ?? []).map((file) => `${luaRoot}/${file.replaceAll("\\", "/")}`)
+			? (installedMod.LuaFiles ?? []).map(
+					(file) => `${luaRoot}/${file.replaceAll("\\", "/")}`,
+				)
 			: [],
 	);
 	// What the offered version needs: other mods (installed alongside) and a launcher version.
@@ -97,6 +100,23 @@
 			!!about.data?.appVersion &&
 			!satisfies(about.data.appVersion, needsTempest),
 	);
+	const incompatible = $derived(primaryVersion?.incompatible ?? []);
+	const deprecation = $derived(deprecationOf(installedMod, modQuery.data));
+	let switching = $state(false);
+
+	async function useReplacement(replacement: string) {
+		if (switching) return;
+		if (!installedMod) {
+			modId = replacement;
+			return;
+		}
+		switching = true;
+		try {
+			await switchToReplacement(gamePath, installedMod, replacement);
+		} finally {
+			switching = false;
+		}
+	}
 	let shotIndex = $state(0);
 	$effect(() => {
 		void modId;
@@ -170,6 +190,12 @@
 						{/if}
 						<RepoTrustBadge latest={mod.latest} />
 						<span class="badge badge-ghost badge-sm">{kindLabel(mod.kind)}</span>
+						{#if mod.latest?.side === "server"}
+							<span
+								class="badge badge-ghost badge-sm"
+								title={m.repo_side_server_hint()}>{m.repo_side_server()}</span
+							>
+						{/if}
 						{#each mod.tags as tag (tag)}<span class="badge badge-ghost badge-sm"
 								>#{tag}</span
 							>{/each}
@@ -210,6 +236,26 @@
 					{/if}
 				{/if}
 			</div>
+			{#if deprecation}
+				<div class="alert alert-warning alert-soft py-2 text-sm">
+					<TriangleAlert size={16} />
+					<span class="wrap-break-word">{describeDeprecation(deprecation)}</span>
+					{#if deprecation.replacement}
+						{@const replacement = deprecation.replacement}
+						<button
+							class="btn btn-sm"
+							disabled={switching || (!!installedMod && isRunning)}
+							onclick={() => useReplacement(replacement)}
+						>
+							{#if switching}<span class="loading loading-spinner loading-xs"
+								></span>{/if}
+							{installedMod
+								? m.mod_deprecated_switch({ id: replacement })
+								: m.mod_deprecated_view({ id: replacement })}
+						</button>
+					{/if}
+				</div>
+			{/if}
 			{#if requires.length > 0 || needsTempest !== undefined}
 				<p class="text-base-content/70 flex flex-wrap items-center gap-1.5 text-xs">
 					<span class="font-semibold">{m.repo_requires()}</span>
@@ -223,6 +269,16 @@
 					{#each requires as dep (dep.id)}
 						<span class="badge badge-ghost badge-sm font-mono"
 							>{dep.id} {describeRequirement(dep.requirement)}</span
+						>
+					{/each}
+				</p>
+			{/if}
+			{#if incompatible.length > 0}
+				<p class="text-base-content/70 flex flex-wrap items-center gap-1.5 text-xs">
+					<span class="font-semibold">{m.repo_incompatible_with()}</span>
+					{#each incompatible as other (other.id)}
+						<span class="badge badge-ghost badge-sm font-mono"
+							>{other.id} {other.requirement}</span
 						>
 					{/each}
 				</p>
@@ -298,13 +354,13 @@
 				</div>
 			{:else if tab === "lua-scripts" && installedMod}
 				<div class="min-h-0 flex-1 overflow-hidden">
-						<ModFileTree
-							files={luaPaths}
-							basePath={gamePath}
-							displayBasePath={luaRoot}
-							modId={installedMod.Id}
-							ownedFiles={luaPaths}
-						/>
+					<ModFileTree
+						files={luaPaths}
+						basePath={gamePath}
+						displayBasePath={luaRoot}
+						modId={installedMod.Id}
+						ownedFiles={luaPaths}
+					/>
 				</div>
 			{:else if tab === "files" && installedMod}
 				<ModFileTree

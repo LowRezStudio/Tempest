@@ -34,6 +34,9 @@ export type RepoVersion = {
 	code: { lua: number; dll: { win32: number; win64: number } };
 	compat: RepoCompat;
 	dependencies: RepoDependency[];
+	/** Where the mod has to be installed; null when the package does not say. */
+	side?: "client" | "server" | "both" | null;
+	incompatible?: RepoDependency[];
 	downloads: number;
 	assets?: { banner: RepoImage | null; screenshots: RepoImage[] };
 };
@@ -51,6 +54,8 @@ export type RepoMod = {
 	updatedAt: string;
 	latest: RepoVersion | null;
 	url: string;
+	/** The author asks players to stop using it; absent on repositories without the field. */
+	deprecated?: { replacement: string | null; reason: string | null } | null;
 };
 export type RepoPage = { items: RepoMod[]; total: number; page: number; perPage: number };
 export type RepoUpdate = {

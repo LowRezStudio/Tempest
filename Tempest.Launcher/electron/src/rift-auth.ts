@@ -10,6 +10,7 @@ import { handle } from "./ipc/handle.js";
 import { electronFetch, fetchRiftDiscovery } from "./login-servers.js";
 import {
 	AccountBannedError,
+	ModsRefusedError,
 	SignInRequiredError,
 	TicketUnauthorizedError,
 	accountBannedError,
@@ -20,6 +21,7 @@ import {
 	describeOidcError,
 	discoverOidc,
 	exchangeTicket,
+	fetchServerMods,
 	initiateDeviceFlow,
 	isInvalidGrantError,
 	performPasswordFlow,
@@ -502,7 +504,7 @@ handle("rift-auth:remove", async (_event, { serverUrl, accountId }) => {
 	return listAccountsForServer(normalized);
 });
 
-handle("rift-auth:launch-args", async (_event, { serverUrl, accountId }) => {
+handle("rift-auth:launch-args", async (_event, { serverUrl, accountId, mods }) => {
 	const normalized = normalizeServerUrl(serverUrl);
 	try {
 		const rift = await fetchRiftDiscovery(normalized);
@@ -525,7 +527,7 @@ handle("rift-auth:launch-args", async (_event, { serverUrl, accountId }) => {
 		const token = await accessTokenFor(normalized, account, true);
 		let issued: { ticket: string; expiresIn: number };
 		try {
-			issued = await exchangeTicket(ticketEndpoint, token, electronFetch);
+			issued = await exchangeTicket(ticketEndpoint, token, mods, electronFetch);
 		} catch (error) {
 			if (error instanceof TicketUnauthorizedError) {
 				const key = cacheKey(normalized, account.accountId);
@@ -548,7 +550,13 @@ handle("rift-auth:launch-args", async (_event, { serverUrl, accountId }) => {
 		return ["-user=unused", `-pass=${issued.ticket}`];
 	} catch (error) {
 		if (error instanceof AccountBannedError) return { ban: error.ban };
+		if (error instanceof ModsRefusedError) return { modsRefused: error.refusal };
 		if (error instanceof SignInRequiredError) return null;
 		throw error;
 	}
+});
+
+handle("rift-mods:required", async (_event, { serverUrl }) => {
+	const rift = await fetchRiftDiscovery(normalizeServerUrl(serverUrl));
+	return rift?.modsEndpoint ? await fetchServerMods(rift.modsEndpoint, electronFetch) : null;
 });

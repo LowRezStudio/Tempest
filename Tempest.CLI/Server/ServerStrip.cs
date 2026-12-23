@@ -33,6 +33,10 @@ internal static class ServerStrip
         MarkServerForm(gameRoot);
     }
 
+    /// <summary>Converts every package of one folder where it is, leaving none out.</summary>
+    public static Task ConvertInPlaceAsync(string folder, CancellationToken cancellationToken) =>
+        RunAsync([folder, "--in-place", "--keep-client-only"], cancellationToken);
+
     /// <summary>Writes converted packages of a client's cooked folder into <paramref name="serverGameRoot"/>.</summary>
     public static Task ConvertAsync(string clientCooked, string serverGameRoot, CancellationToken cancellationToken)
     {

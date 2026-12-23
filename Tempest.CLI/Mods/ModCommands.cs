@@ -267,9 +267,9 @@ internal class ModCommands
     }
 
     /// <summary>Installs one package under <paramref name="modLock"/> and records it; the install result is returned as is.</summary>
-    private static async Task<ModInstallResult> InstallOneAsync(string path, string modFile, bool replace, bool allowUntrusted, bool ignoreTempestVersion, ModLock modLock, bool defer = false)
+    internal static async Task<ModInstallResult> InstallOneAsync(string path, string modFile, bool replace, bool allowUntrusted, bool ignoreTempestVersion, ModLock modLock, bool defer = false, IModInstaller? installer = null)
     {
-        var installer = ModInstallerFactory.CreateForFile(modFile);
+        installer ??= ModInstallerFactory.CreateForFile(modFile);
         // Legacy packages have no checks to run ahead; deferring them only reports so.
         if (defer && installer is not ModV2Installer)
             return new ModInstallResult { Success = false, Deferred = true, Message = $"'{Path.GetFileName(modFile)}' was not installed (--defer)." };
@@ -462,6 +462,8 @@ internal class ModCommands
                 var trust = mod.Latest?.Signer?.Trust switch { "first-party" => " [Tempest team]", "trusted" => " [trusted]", "unknown" => " [unknown signer]", _ => "" };
                 Console.WriteLine($"{mod.Id}{latest}  {mod.Name} by {mod.Owner.DisplayName}  ({mod.Kind}{trust}, {mod.Downloads} installs)");
                 Console.WriteLine($"    {mod.Summary}");
+                if (mod.Deprecated is { } deprecated)
+                    Console.WriteLine($"    Deprecated{(string.IsNullOrEmpty(deprecated.Replacement) ? "" : $", use {deprecated.Replacement} instead")}{(string.IsNullOrEmpty(deprecated.Reason) ? "" : $": {deprecated.Reason}")}");
             }
             if (page.Total > page.Items.Count) Console.WriteLine($"... {page.Total} results, showing {page.Items.Count}. See {repo.BaseUri}mods");
             return 0;
@@ -738,6 +740,21 @@ internal class ModCommands
             {
                 var ok = new ModInstallResult { Success = true, Message = $"Mod '{modName}' is already enabled." };
                 PrintResult(ok, json);
+                return;
+            }
+
+            var incompatible = ModIncompatibility.Find(mod.Id, mod.Version, mod.Incompatible, mods);
+            if (incompatible.Count > 0)
+            {
+                PrintResult(new ModInstallResult
+                {
+                    Success = false,
+                    Conflict = true,
+                    IsModConflict = true,
+                    Message = $"Mod '{mod.Name}' is incompatible with {string.Join(", ", incompatible.Select(m => $"'{m.Name}'"))}. Disable {(incompatible.Count == 1 ? "it" : "them")} first.",
+                    ConflictingMods = incompatible.Select(m => new ModConflictInfo { ModId = m.Id, ModName = m.Name, ModVersion = m.Version, Incompatible = true }).ToList(),
+                    NewModName = mod.Name,
+                }, json);
                 return;
             }
 

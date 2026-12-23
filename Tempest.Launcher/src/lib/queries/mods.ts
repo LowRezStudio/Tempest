@@ -1,5 +1,6 @@
 import { createMutation, createQueries, createQuery, useQueryClient } from "@tanstack/svelte-query";
-import { disableMod, enableMod, installMod, listMods, removeMod } from "$lib/core/mods";
+import { disableMod, installMod, listMods, removeMod } from "$lib/core/mods";
+import { enableModAsking } from "$lib/mods/enable";
 import { trackInstall } from "$lib/mods/pendingInstalls.svelte";
 import { invoke } from "$lib/platform/api";
 import type { ModInstallResult, ModRecord, PatchProgress } from "$lib/core/mods";
@@ -145,7 +146,7 @@ type ModNameVariables = { gamePath: string; modName: string };
 
 export const createEnableModMutation = () =>
 	createModMutation<ModNameVariables>("enable", ({ gamePath, modName }, onProgress) =>
-		enableMod(gamePath, modName, onProgress),
+		enableModAsking(gamePath, modName, onProgress),
 	);
 
 export const createDisableModMutation = () =>

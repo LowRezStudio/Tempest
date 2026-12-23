@@ -7,15 +7,18 @@
 		Layers,
 		PackageX,
 		Power,
+		Replace,
 		ShieldX,
 		Trash,
 		TriangleAlert,
 	} from "@lucide/svelte";
 	import { trustOf } from "$lib/mods/listing";
 	import { pendingStatus } from "$lib/mods/pendingInstalls.svelte";
+	import { describeDeprecation } from "$lib/mods/replacement";
 	import { m } from "$lib/paraglide/messages";
 	import type { ModRecord } from "$lib/core/mods";
 	import type { PendingInstall } from "$lib/mods/pendingInstalls.svelte";
+	import type { Deprecation } from "$lib/mods/replacement";
 	import type { RepoMod, RepoUpdate } from "$lib/queries/repo";
 	import type { Dependency } from "$lib/utils/deps";
 
@@ -44,6 +47,10 @@
 		onViewConfig: (mod: ModRecord, config: string) => void;
 		onRemove: (mod: ModRecord) => void;
 		onFetchMissing: (mod: ModRecord) => void;
+		deprecation: Deprecation | null;
+		/** The mod is being turned on or off, or replaced */
+		replacing: boolean;
+		onReplace: (mod: ModRecord, replacement: string) => void;
 	}
 
 	let {
@@ -65,6 +72,9 @@
 		onViewConfig,
 		onRemove,
 		onFetchMissing,
+		deprecation,
+		replacing,
+		onReplace,
 	}: Props = $props();
 
 	const trust = $derived(repo?.latest?.signer?.trust);
@@ -176,6 +186,26 @@
 				>
 					<ShieldX size={12} />
 					{m.repo_trust_revoked()}
+				</span>
+			{/if}
+			{#if deprecation?.replacement}
+				{@const replacement = deprecation.replacement}
+				<button
+					class="badge badge-warning badge-soft badge-sm min-w-0 cursor-pointer gap-1"
+					title={describeDeprecation(deprecation)}
+					disabled={isRunning || !!busy || locked || replacing}
+					onclick={() => onReplace(mod, replacement)}
+				>
+					<Replace size={12} class="shrink-0" />
+					<span class="truncate">{m.mod_deprecated_switch({ id: replacement })}</span>
+				</button>
+			{:else if deprecation}
+				<span
+					class="badge badge-warning badge-soft badge-sm shrink-0 gap-1"
+					title={describeDeprecation(deprecation)}
+				>
+					<TriangleAlert size={12} />
+					{m.mod_deprecated()}
 				</span>
 			{/if}
 			{#if missing && mod.Enabled}

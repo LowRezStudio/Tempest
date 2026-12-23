@@ -25,8 +25,15 @@ public class ModRecord
     public bool Verified { get; set; }
     /// <summary>SHA-256 of the mod folder's CHECKSUMS content when it was last verified; pins it against being swapped out.</summary>
     public string ManifestHash { get; set; } = string.Empty;
+    /// <summary>SHA-256 of the package the mod was installed from; empty on mods installed before it was kept.</summary>
+    public string PackageHash { get; set; } = string.Empty;
     /// <summary>`[mod].dependencies` of the manifest at install time; "tempest" entries are the launcher version requirement.</summary>
     public List<ModDependency> Dependencies { get; set; } = [];
+    /// <summary>`[mod].side` of the manifest (<see cref="ModSide"/>); empty when it does not say.</summary>
+    public string Side { get; set; } = string.Empty;
+    /// <summary>`[mod].incompatible` of the manifest at install time.</summary>
+    public List<ModDependency> Incompatible { get; set; } = [];
+    public ModDeprecation? Deprecated { get; set; }
     /// <summary>When the mod was first installed (UTC). Updates and reinstalls keep it, so the list stays in the order mods were added.</summary>
     public DateTime? InstalledAt { get; set; }
 }
@@ -38,6 +45,8 @@ public class ModConflictInfo
     public string ModVersion { get; set; } = string.Empty;
     public List<string> ConflictingFiles { get; set; } = [];
     public bool IsSameMod { get; set; } = false;
+    /// <summary>One of the two manifests names the other as incompatible; <see cref="ConflictingFiles"/> can be empty then.</summary>
+    public bool Incompatible { get; set; }
 }
 
 /// <summary>`tempest mod check`: what made a mod and whether it is of today's format.</summary>

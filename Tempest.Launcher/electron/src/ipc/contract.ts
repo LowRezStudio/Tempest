@@ -159,7 +159,33 @@ export type RiftDiscovery = {
 	authTypes: RiftAuthType[];
 	discoveryEndpoint: string;
 	ticketEndpoint?: string;
+	/** Lists the mods the server asks of its players; absent on servers without mod support. */
+	modsEndpoint?: string;
 	oidc?: RiftOidcMetadata;
+};
+
+/** A mod a login server asks of its players, at exactly this version. */
+export type ServerMod = {
+	id: string;
+	name: string;
+	version: string;
+	sha256: string;
+};
+
+/** An enabled mod, as reported to a login server. */
+export type EnabledMod = {
+	id: string;
+	version: string;
+	/** Left out for mods installed before the CLI kept it. */
+	sha256?: string;
+};
+
+/** A login server refused a ticket because of the player's mods. */
+export type RiftModsRefusal = {
+	kind: "required" | "not-allowed";
+	/** The mods to turn off, for `not-allowed`. */
+	ids: string[];
+	message: string;
 };
 
 /** Connection details fetched from a login server before the renderer saves it. */
@@ -430,9 +456,14 @@ export interface IpcContract {
 		result: RiftAccountList;
 	};
 	"rift-auth:launch-args": {
-		args: { serverUrl: string; accountId?: string };
+		args: { serverUrl: string; accountId?: string; mods?: EnabledMod[] };
 		/** Null when the account has to sign in first. */
-		result: string[] | { ban: RiftBan } | null;
+		result: string[] | { ban: RiftBan } | { modsRefused: RiftModsRefusal } | null;
+	};
+	"rift-mods:required": {
+		args: { serverUrl: string };
+		/** Null when the server does not support mods. */
+		result: ServerMod[] | null;
 	};
 
 	// ---- Mods ----

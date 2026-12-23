@@ -1,4 +1,5 @@
 import { launchAfterModOperations } from "$lib/mods/launch.svelte";
+import { prepareServerMods, settleModsRefusal } from "$lib/mods/serverMods.svelte";
 import { m } from "$lib/paraglide/messages";
 import { Command, invoke, type Child } from "$lib/platform/api";
 import { openEpicLogin } from "$lib/stores/epic.svelte";
@@ -25,6 +26,7 @@ import { fastStartupDisableList } from "./faststart";
 import { launchArgs } from "./presets";
 import type { GameLogFolders } from "$ipc/contract";
 import type { Instance } from "$lib/types/instance";
+import type { LoginServer } from "$lib/types/login-server";
 import type { Process } from "$lib/types/process";
 
 const sessionNumbers = new Map<string, number>();
@@ -184,6 +186,36 @@ export const restoreRunningGames = async () => {
 	saveRunning();
 };
 
+/**
+ * Gets a game ticket, once the instance has the mods the server asks for.
+ * @param instance - Instance being launched.
+ * @param server - Its login server.
+ * @returns The game's arguments for the sign-in, or null when the launch cannot go on.
+ */
+const riftTicketArgs = async (
+	instance: Instance,
+	server: LoginServer,
+): Promise<string[] | null> => {
+	for (;;) {
+		const prepared = await prepareServerMods(instance, server);
+		if (!prepared.ready) return null;
+		const answer = await invoke("rift-auth:launch-args", {
+			serverUrl: server.baseUrl,
+			mods: prepared.mods,
+		});
+		if (!answer) {
+			openRiftLogin(server, m.rift_login_required({ name: server.name }));
+			return null;
+		}
+		if ("ban" in answer) {
+			showRiftBan(server, answer.ban);
+			return null;
+		}
+		if (!("modsRefused" in answer)) return answer;
+		if (!(await settleModsRefusal(instance, server, answer.modsRefused))) return null;
+	}
+};
+
 export const launchGame = (instance: Instance, { noDlls = false } = {}) =>
 	launchAfterModOperations(instance, (wait) => startGame(instance, noDlls, wait));
 
@@ -203,18 +235,11 @@ const startGame = async (instance: Instance, noDlls: boolean, wait: () => Promis
 	do {
 		await wait();
 		if (usesRiftTicket && loginServer) {
-			const ticketArgs = await invoke("rift-auth:launch-args", {
-				serverUrl: loginServer.baseUrl,
-			});
-			if (!ticketArgs) {
-				openRiftLogin(loginServer, m.rift_login_required({ name: loginServer.name }));
-				return;
-			}
-			if ("ban" in ticketArgs) {
-				showRiftBan(loginServer, ticketArgs.ban);
-				return;
-			}
+			const ticketArgs = await riftTicketArgs(instance, loginServer);
+			if (!ticketArgs) return;
 			authArgs = ticketArgs;
+		} else if (loginServerSelected && loginServer?.rift) {
+			if (!(await prepareServerMods(instance, loginServer)).ready) return;
 		} else if (!loginServerSelected && options.auth?.provider === "steam") {
 			authArgs = ["-steam"];
 		} else if (!loginServerSelected && options.auth?.provider === "epic") {

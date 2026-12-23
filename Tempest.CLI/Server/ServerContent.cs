@@ -187,6 +187,9 @@ internal static class ServerContent
         return ClientOnlyPieces.Any(piece => stem.Contains(piece, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>Whether a package is one the engine loads at startup: the script packages and the ones they need.</summary>
+    public static bool IsPreloadedPackage(string name) => PreloadedPackages.Contains(Path.GetFileNameWithoutExtension(name));
+
     private static string? CookedPrefix(string relative)
         => CookedPrefixes.FirstOrDefault(prefix => relative.StartsWith(prefix, StringComparison.Ordinal));
 

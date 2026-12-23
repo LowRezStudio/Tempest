@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import {
 	DEVICE_CODE_GRANT,
 	AccountBannedError,
+	ModsRefusedError,
 	TicketError,
 	TicketUnauthorizedError,
 	buildPkceAuthorizationRequest,
@@ -15,8 +16,10 @@ import {
 	discoverOidc,
 	accountBannedError,
 	exchangeTicket,
+	fetchServerMods,
 	initiateDeviceFlow,
 	parseRiftMetadata,
+	parseServerMods,
 	performPasswordFlow,
 	performRefreshGrant,
 	performTokenRevocation,
@@ -216,6 +219,30 @@ async function withMockOidcServer({ grantTypes, deviceEndpoint = true, authEndpo
 			return sendJson(403, bannedBody);
 		}
 
+		if (url.pathname === "/mods") {
+			return sendJson(200, {
+				repository: "https://mods.example.com",
+				required: [{ id: "frozen-gate", version: "2.3.0", sha256: "AB".repeat(32) }],
+			});
+		}
+
+		if (url.pathname === "/modded-ticket" && req.method === "POST") {
+			const chunks = [];
+			for await (const chunk of req) chunks.push(chunk);
+			const { mods } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+			if (req.headers["content-type"] !== "application/json") return sendJson(400, {});
+			if (mods.length === 0) {
+				return sendJson(403, {
+					error: "mods_required",
+					error_description: "This server needs these mods: Frozen Gate 2.3.0.",
+				});
+			}
+			if (mods.some((mod) => mod.id === "wallhack")) {
+				return sendJson(403, { error: "mods_not_allowed", not_allowed: ["wallhack", 3] });
+			}
+			return sendJson(200, { ticket: "one-time-ticket-secret", expires_in: 120 });
+		}
+
 		if (url.pathname === "/ticket" && req.method === "POST") {
 			lastTicketAuth = req.headers.authorization;
 			if (req.headers.authorization !== "Bearer access-token-secret") {
@@ -274,6 +301,23 @@ describe("parseRiftMetadata", () => {
 			discoveryEndpoint: "https://rift.example.com/Discovery",
 			ticketEndpoint: "https://rift.example.com/account/v1/ticket",
 		});
+	});
+
+	it("reads the mods endpoint and refuses malformed mods", () => {
+		const parsed = parseRiftMetadata(
+			{
+				auth_types: ["password"],
+				discovery_endpoint: "https://rift.example.com/Discovery",
+				mods_endpoint: "https://rift.example.com/api/mods",
+			},
+			"https://rift.example.com",
+		);
+		assert.equal(parsed.modsEndpoint, "https://rift.example.com/api/mods");
+		const mod = { id: "frozen-gate", version: "2.3.0", sha256: "ab".repeat(32) };
+		assert.throws(() => parseServerMods({}));
+		assert.throws(() => parseServerMods({ required: [{ ...mod, id: "../evil" }] }));
+		assert.throws(() => parseServerMods({ required: [{ ...mod, version: "1/../2" }] }));
+		assert.throws(() => parseServerMods({ required: [{ ...mod, sha256: "" }] }));
 	});
 
 	it("rejects insecure non-loopback ticket endpoints", () => {
@@ -431,6 +475,41 @@ describe("oauth4webapi flows", () => {
 
 				await performTokenRevocation(ctx, refreshed.refresh_token);
 				assert.deepEqual(state().revokedTokens, ["refresh-rotated"]);
+			},
+		);
+	});
+
+	it("reports the player's mods with the ticket request", async () => {
+		await withMockOidcServer(
+			{ grantTypes: ["authorization_code"], deviceEndpoint: false },
+			async ({ baseUrl }) => {
+				const ask = (mods) => exchangeTicket(`${baseUrl}/modded-ticket`, "token", mods);
+				const refused = (expected) => (err) => {
+					assert.ok(err instanceof ModsRefusedError);
+					assert.deepEqual(err.refusal, expected);
+					return true;
+				};
+				const mod = { id: "frozen-gate", version: "2.3.0", sha256: "ab".repeat(32) };
+				assert.equal((await ask([mod])).ticket, "one-time-ticket-secret");
+				await assert.rejects(
+					() => ask([]),
+					refused({
+						kind: "required",
+						ids: [],
+						message: "This server needs these mods: Frozen Gate 2.3.0.",
+					}),
+				);
+				await assert.rejects(
+					() => ask([mod, { id: "wallhack", version: "1.0.0" }]),
+					refused({
+						kind: "not-allowed",
+						ids: ["wallhack"],
+						message: "This server does not accept your mods.",
+					}),
+				);
+				assert.deepEqual(await fetchServerMods(`${baseUrl}/mods`), [
+					{ ...mod, name: "frozen-gate" },
+				]);
 			},
 		);
 	});

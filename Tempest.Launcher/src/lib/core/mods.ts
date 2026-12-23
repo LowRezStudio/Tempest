@@ -115,6 +115,12 @@ export type ModRecord = {
 	ReadmeContent?: string;
 	/** From the manifest at install time; absent on records older than dependencies. */
 	Dependencies?: ModDependency[];
+	/** SHA-256 of the installed package; empty or absent on records older than the field. */
+	PackageHash?: string;
+	/** "client", "server" or "both"; empty when the manifest does not say. */
+	Side?: string;
+	Incompatible?: ModDependency[];
+	Deprecated?: { Replacement: string; Reason: string } | null;
 };
 
 export type ModConflictInfo = {
@@ -122,6 +128,8 @@ export type ModConflictInfo = {
 	ModName: string;
 	ModVersion?: string;
 	ConflictingFiles: string[];
+	/** One of the two says it does not work with the other; no files need to overlap. */
+	Incompatible?: boolean;
 };
 
 export type ModInstallResult = {

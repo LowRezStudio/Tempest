@@ -21,6 +21,9 @@ pub fn author_link_problem(url: &str) -> Option<String> {
     }
 }
 
+/// Where a mod can be installed, as its manifest says it.
+pub const SIDES: [&str; 3] = ["client", "server", "both"];
+
 /// Tags a listing keeps.
 pub const MAX_TAGS: usize = 8;
 
@@ -192,6 +195,14 @@ pub fn dependency_problem(line: &str) -> Option<String> {
         return Some(format!("\"{req}\" is not a version requirement (for example >=1.0.0, ^2 or ~1.2)"));
     }
     None
+}
+
+/// Why a line cannot be in the list of mods this one does not work with: written like a dependency, and never the launcher.
+pub fn incompatible_problem(line: &str) -> Option<String> {
+    if dependency_id(line).as_deref() == Some("tempest") {
+        return Some("tempest is the launcher, not a mod".into());
+    }
+    dependency_problem(line)
 }
 
 /// Why a file cannot be a package's icon: packages carry it as `icon.png`, so it must really be one, and small.
@@ -401,6 +412,12 @@ mod tests {
         for bad in ["", ">=1.0", "A", "abc foo", "abc >=1.2-beta", "abc >="] {
             assert!(dependency_problem(bad).is_some(), "{bad}");
         }
+    }
+
+    #[test]
+    fn incompatible() {
+        assert_eq!(incompatible_problem("old-hud<2.0.0"), None);
+        assert!(incompatible_problem("tempest>=1.0").is_some() && incompatible_problem("abc foo").is_some());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { listMods } from "$lib/core/mods";
 import { installQueue, isGameRunning } from "$lib/mods/installQueue.svelte";
 import { installFromRepo } from "$lib/mods/repoInstall";
+import { isServerMod } from "$lib/mods/serverMods.svelte";
 import { getQueryClient } from "$lib/queries/client";
 import { checkRepoUpdates, repoUpdatesKey, updatableMods } from "$lib/queries/repo";
 import { isFlagEnabled } from "$lib/stores/flags.svelte";
@@ -90,7 +91,8 @@ async function checkInstance(gamePath: string, patch: string): Promise<boolean> 
 			mod.Enabled &&
 			update.updateAvailable &&
 			update.latest &&
-			!isHeld(gamePath, mod)
+			!isHeld(gamePath, mod) &&
+			!isServerMod(gamePath, mod.Id)
 			? [{ mod, version: update.latest.version }]
 			: [];
 	});
