@@ -4,10 +4,13 @@ import http from "node:http";
 import * as oauth from "oauth4webapi";
 import type {
 	RiftAuthType,
+	EnabledMod,
 	RiftBan,
 	RiftDiscovery,
 	RiftOidcFlow,
 	RiftOidcMetadata,
+	RiftModsRefusal,
+	ServerMod,
 } from "./ipc/contract.js";
 import type { AddressInfo } from "node:net";
 
@@ -101,6 +104,37 @@ export function accountBannedError(body: unknown): AccountBannedError | null {
 	);
 }
 
+export class ModsRefusedError extends Error {
+	readonly refusal: RiftModsRefusal;
+
+	constructor(refusal: RiftModsRefusal) {
+		super(refusal.message);
+		this.name = "ModsRefusedError";
+		this.refusal = refusal;
+	}
+}
+
+/**
+ * Reads a refusal of the player's mods from the ticket endpoint.
+ * @param body - The parsed JSON body of the refusal.
+ * @returns The error to throw, or null when the refusal is about something else.
+ */
+function modsRefusedError(body: unknown): ModsRefusedError | null {
+	if (!body || typeof body !== "object") return null;
+	const record = body as Record<string, unknown>;
+	if (record.error !== "mods_required" && record.error !== "mods_not_allowed") return null;
+	return new ModsRefusedError({
+		kind: record.error === "mods_required" ? "required" : "not-allowed",
+		ids: Array.isArray(record.not_allowed)
+			? record.not_allowed.filter((id): id is string => typeof id === "string")
+			: [],
+		message:
+			typeof record.error_description === "string" && record.error_description
+				? record.error_description
+				: "This server does not accept your mods.",
+	});
+}
+
 export function isLoopbackHost(hostname: string): boolean {
 	const host = hostname.replaceAll(/^\[|\]$/g, "").toLowerCase();
 	return host === "localhost" || host === "127.0.0.1" || host === "::1";
@@ -175,6 +209,11 @@ export function parseRiftMetadata(json: unknown, baseUrl: string): RiftDiscovery
 		ticketEndpoint = ticketUrl.href;
 	}
 
+	const modsEndpoint =
+		typeof record.mods_endpoint === "string" && record.mods_endpoint.trim()
+			? parseAbsoluteHttpUrl(record.mods_endpoint, "mods_endpoint").href
+			: undefined;
+
 	if (authTypes.includes("ticket") && !ticketEndpoint) {
 		throw new Error("Missing ticket_endpoint in /.well-known/rift for ticket authentication.");
 	}
@@ -194,7 +233,55 @@ export function parseRiftMetadata(json: unknown, baseUrl: string): RiftDiscovery
 		authTypes,
 		discoveryEndpoint,
 		...(ticketEndpoint ? { ticketEndpoint } : {}),
+		...(modsEndpoint ? { modsEndpoint } : {}),
 	};
+}
+
+const SERVER_MOD_ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
+const SERVER_MOD_VERSION = /^[0-9A-Za-z.-]{1,64}$/;
+
+/**
+ * Reads the mods a server asks of its players.
+ * @param json - The parsed answer of the mods endpoint.
+ * @returns The mods, in the order to install them.
+ */
+export function parseServerMods(json: unknown): ServerMod[] {
+	const required = (json as { required?: unknown } | null)?.required;
+	if (!Array.isArray(required)) throw new TypeError("The server's list of mods is invalid.");
+	return required.map((entry: unknown) => {
+		const mod = (entry ?? {}) as Record<string, unknown>;
+		const { id, name, version, sha256 } = mod;
+		if (
+			typeof id !== "string" ||
+			!SERVER_MOD_ID.test(id) ||
+			typeof version !== "string" ||
+			!SERVER_MOD_VERSION.test(version) ||
+			typeof sha256 !== "string" ||
+			!/^[0-9a-f]{64}$/i.test(sha256)
+		) {
+			throw new TypeError("The server's list of mods is invalid.");
+		}
+		return {
+			id,
+			name: typeof name === "string" && name.trim() ? name.trim() : id,
+			version,
+			sha256: sha256.toLowerCase(),
+		};
+	});
+}
+
+export async function fetchServerMods(
+	modsEndpoint: string,
+	fetchImpl: typeof fetch = fetch,
+	timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<ServerMod[]> {
+	const response = await fetchImpl(modsEndpoint, {
+		headers: { Accept: "application/json" },
+		signal: AbortSignal.timeout(timeoutMs),
+		redirect: "error",
+	});
+	if (!response.ok) throw new Error(`The server's list of mods: HTTP ${response.status}.`);
+	return parseServerMods(await response.json());
 }
 
 /**
@@ -579,6 +666,7 @@ export async function resolveAccountIdentity(
 export async function exchangeTicket(
 	ticketEndpoint: string,
 	accessToken: string,
+	mods?: EnabledMod[],
 	fetchImpl: typeof fetch = fetch,
 	timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<{ ticket: string; expiresIn: number }> {
@@ -592,8 +680,11 @@ export async function exchangeTicket(
 			accessToken,
 			"POST",
 			url,
-			new Headers({ Accept: "application/json" }),
-			undefined,
+			new Headers({
+				Accept: "application/json",
+				...(mods ? { "Content-Type": "application/json" } : {}),
+			}),
+			mods ? JSON.stringify({ mods }) : undefined,
 			{
 				signal: AbortSignal.timeout(timeoutMs),
 				...(allowInsecure ? { [oauth.allowInsecureRequests]: true } : {}),
@@ -620,13 +711,13 @@ export async function exchangeTicket(
 	}
 	if (!response.ok) {
 		let reason = `HTTP ${response.status}`;
-		let banned: AccountBannedError | null = null;
+		let refused: AccountBannedError | ModsRefusedError | null = null;
 		try {
 			const body = (await response.json()) as {
 				error?: unknown;
 				error_description?: unknown;
 			};
-			banned = accountBannedError(body);
+			refused = accountBannedError(body) ?? modsRefusedError(body);
 			if (typeof body.error_description === "string" && body.error_description) {
 				reason = `${body.error_description} (HTTP ${response.status})`;
 			} else if (typeof body.error === "string" && body.error) {
@@ -635,7 +726,7 @@ export async function exchangeTicket(
 		} catch {
 			/* ignore non-JSON error body */
 		}
-		if (banned) throw banned;
+		if (refused) throw refused;
 		throw new TicketError(`Ticket request failed: ${reason}.`, response.status);
 	}
 

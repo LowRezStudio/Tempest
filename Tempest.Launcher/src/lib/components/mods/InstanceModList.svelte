@@ -17,7 +17,9 @@
 		offerMissingDependencies,
 		turnedOff,
 	} from "$lib/mods/dependencies";
+	import { ModChangeCancelledError } from "$lib/mods/enable";
 	import { justInstalled, pendingInstalls } from "$lib/mods/pendingInstalls.svelte";
+	import { deprecationOf, switchToReplacement } from "$lib/mods/replacement";
 	import { m } from "$lib/paraglide/messages";
 	import { invoke } from "$lib/platform/api";
 	import {
@@ -129,6 +131,7 @@
 				modName: mod.Name,
 			});
 		} catch (error) {
+			if (error instanceof ModChangeCancelledError) return;
 			addToast({ message: `${mod.Name}: ${errorMessage(error)}`, tone: "error" });
 		} finally {
 			togglingModIds.delete(mod.Id);
@@ -138,6 +141,16 @@
 	function fetchMissing(mod: ModRecord) {
 		const missing = missingByMod.get(mod.Id);
 		if (missing) void offerMissingDependencies(gamePath, mod.Name, missing);
+	}
+
+	async function replaceDeprecated(mod: ModRecord, replacement: string) {
+		if (togglingModIds.has(mod.Id)) return;
+		togglingModIds.add(mod.Id);
+		try {
+			await switchToReplacement(gamePath, mod, replacement);
+		} finally {
+			togglingModIds.delete(mod.Id);
+		}
 	}
 
 	function viewConfig(mod: ModRecord, config: string) {
@@ -266,6 +279,9 @@
 							onViewConfig={viewConfig}
 							onRemove={(mod) => onRemoveMod(mod.Name)}
 							onFetchMissing={fetchMissing}
+							deprecation={deprecationOf(mod, repo)}
+							replacing={togglingModIds.has(mod.Id)}
+							onReplace={replaceDeprecated}
 						/>
 					{/each}
 					{#if shown.length === 0}

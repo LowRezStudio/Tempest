@@ -25,6 +25,8 @@ public class ModRecord
     public bool Verified { get; set; }
     /// <summary>SHA-256 of the mod folder's CHECKSUMS content when it was last verified; pins it against being swapped out.</summary>
     public string ManifestHash { get; set; } = string.Empty;
+    /// <summary>SHA-256 of the package the mod was installed from; empty on mods installed before it was kept.</summary>
+    public string PackageHash { get; set; } = string.Empty;
     /// <summary>`[mod].dependencies` of the manifest at install time; "tempest" entries are the launcher version requirement.</summary>
     public List<ModDependency> Dependencies { get; set; } = [];
     /// <summary>`[mod].side` of the manifest (<see cref="ModSide"/>); empty when it does not say.</summary>

@@ -4,6 +4,7 @@
 	import DependenciesDialog from "$lib/components/mods/DependenciesDialog.svelte";
 	import InstanceSelectModal from "$lib/components/mods/InstanceSelectModal.svelte";
 	import ReplaceModDialog from "$lib/components/mods/ReplaceModDialog.svelte";
+	import ServerModsDialog from "$lib/components/mods/ServerModsDialog.svelte";
 	import UnverifiedModDialog from "$lib/components/mods/UnverifiedModDialog.svelte";
 	import AntivirusBlockedDialog from "$lib/components/ui/AntivirusBlockedDialog.svelte";
 	import CrashReportDialog from "$lib/components/ui/CrashReportDialog.svelte";
@@ -15,7 +16,9 @@
 		resolveDependencies,
 		resolvePickInstance,
 		resolveReplaceMod,
+		resolveServerMods,
 		resolveUnverifiedMod,
+		serverModsDialogStore,
 		unverifiedDialogStore,
 	} from "$lib/mods/ui.svelte";
 	import { instanceWizardOpen } from "$lib/stores/ui.svelte";
@@ -44,6 +47,7 @@
 	modName={replaceDialogStore.value.modName}
 	newModName={replaceDialogStore.value.newModName}
 	conflictingMods={replaceDialogStore.value.conflictingMods}
+	enabling={replaceDialogStore.value.enabling}
 	onconfirm={(choice) => resolveReplaceMod(choice)}
 	oncancel={() => resolveReplaceMod("cancel")}
 />
@@ -62,6 +66,13 @@
 	items={dependenciesDialogStore.value.items}
 	onconfirm={(choice) => resolveDependencies(choice)}
 	oncancel={() => resolveDependencies("cancel")}
+/>
+<ServerModsDialog
+	bind:open={serverModsDialogStore.value.open}
+	serverName={serverModsDialogStore.value.serverName}
+	steps={serverModsDialogStore.value.steps}
+	onconfirm={() => resolveServerMods(true)}
+	oncancel={() => resolveServerMods(false)}
 />
 <UpdateDialog />
 <LegacyTauriDialog />

@@ -28,8 +28,7 @@
 	// Deep-link support: /instance/<id>?tab=settings (or browse/presets) opens directly there.
 	$effect(() => {
 		const tab = page.url.searchParams.get("tab");
-		activeTab =
-			tab === "settings" || tab === "browse" || tab === "presets" ? tab : "content";
+		activeTab = tab === "settings" || tab === "browse" || tab === "presets" ? tab : "content";
 	});
 
 	const instance = $derived(instanceMap.value[page.params.id!]);
@@ -209,7 +208,7 @@
 	<RepoModModal
 		bind:open={repoModOpen}
 		bind:tab={repoModTab}
-		modId={repoModId}
+		bind:modId={repoModId}
 		gamePath={instance.path}
 		patch={instance.version}
 		installedVersion={modsList.find((mod) => mod.Id === repoModId)?.Version}

@@ -69,6 +69,17 @@ current sources.
   CPU and RAM only, without DxDiag or device/driver scans. Both send/save use the same attachments.
   Focused tests: `node --test Tempest.Launcher/electron/tests/*.test.mjs` (Node 22.18+).
 
+- **Server mods** (`src/lib/mods/serverMods.svelte.ts`, planned by `src/lib/utils/serverMods.ts`):
+  a login server with a `mods_endpoint` in `/.well-known/rift` lists the mods its players need.
+  Each launch reads that list before the ticket request, and one dialog offers every change:
+  install, move to the server's version, turn on, or turn off a mod that does not work with them.
+  Packages always come from the mod repository in Settings, checked against the server's SHA-256,
+  with the usual signature questions. The ticket request reports the enabled mods; a
+  `mods_not_allowed` refusal offers to turn those off and asks again. Automatic updates skip the
+  mods of the instance's selected server. Nothing changes while the instance's game runs.
+- **Deprecated mods** (`src/lib/mods/replacement.ts`): the repository's `deprecated` wins over the
+  installed manifest's. Switching turns the old mod off, installs the replacement, then removes the
+  old one, or turns it back on when the install did not happen.
 - **Mod updates** (`src/lib/mods/updates.svelte.ts`, `ModUpdatesPrompt.svelte`): at start and each
   time the window regains focus (`+layout.svelte`; repository answers are reused for 60 s) every
   prepared instance is checked. With **Automatically install updates** (`autoInstallModUpdates`, on

@@ -195,7 +195,10 @@ public sealed class RepoMod
     public string UpdatedAt { get; set; } = "";
     public RepoVersion? Latest { get; set; }
     public string Url { get; set; } = "";
+    public RepoDeprecation? Deprecated { get; set; }
 }
+
+public sealed class RepoDeprecation { public string? Replacement { get; set; } public string? Reason { get; set; } }
 
 public sealed class RepoSigner { public string Fingerprint { get; set; } = ""; public string Name { get; set; } = ""; public string Trust { get; set; } = ""; }
 
@@ -220,6 +223,9 @@ public sealed class RepoVersion
     public RepoSigner? Signer { get; set; }
     public RepoCompat Compat { get; set; } = new();
     public List<RepoDependency> Dependencies { get; set; } = [];
+    /// <summary>One of <see cref="ModSide"/>, or null when the package does not say.</summary>
+    public string? Side { get; set; }
+    public List<RepoDependency> Incompatible { get; set; } = [];
     public long Downloads { get; set; }
 }
 

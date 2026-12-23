@@ -1,12 +1,14 @@
 import type { DependencyToInstall } from "$lib/mods/dependencies";
 import type { RepoCompat } from "$lib/queries/repo";
 import type { Instance } from "$lib/types/instance";
+import type { ServerModStep } from "$lib/utils/serverMods";
 
 export type ConflictModInfo = {
 	ModId: string;
 	ModName: string;
 	ModVersion?: string;
 	ConflictingFiles: string[];
+	Incompatible?: boolean;
 };
 
 export type ReplaceModChoice = "cancel" | "replace";
@@ -26,6 +28,8 @@ export const replaceDialogStore = $state({
 		newModName: "",
 		conflictingMods: [] as ConflictModInfo[],
 		isModConflict: true,
+		/** An installed mod is being turned on: the others are turned off, not removed. */
+		enabling: false,
 	},
 });
 
@@ -36,6 +40,7 @@ export const confirmReplaceMod = (
 	isModConflict = true,
 	conflictingMods: ConflictModInfo[] = [],
 	newModName?: string,
+	enabling = false,
 ): Promise<ReplaceModChoice> => {
 	if (!isModConflict) {
 		return Promise.resolve("replace");
@@ -49,6 +54,7 @@ export const confirmReplaceMod = (
 					newModName: newModName ?? modName,
 					conflictingMods,
 					isModConflict,
+					enabling,
 				};
 				activeResolver = resolve;
 			}),
@@ -64,6 +70,7 @@ export const resolveReplaceMod = (value: ReplaceModChoice) => {
 		newModName: "",
 		conflictingMods: [],
 		isModConflict: true,
+		enabling: false,
 	};
 	resolve?.(value);
 };
@@ -134,6 +141,28 @@ export const resolveDependencies = (value: DependenciesChoice) => {
 	const resolve = activeDependenciesResolver;
 	activeDependenciesResolver = undefined;
 	dependenciesDialogStore.value = { open: false, modName: "", items: [] };
+	resolve?.(value);
+};
+
+export const serverModsDialogStore = $state({
+	value: { open: false, serverName: "", steps: [] as ServerModStep[] },
+});
+
+let activeServerModsResolver: ((value: boolean) => void) | undefined = undefined;
+
+export const confirmServerMods = (serverName: string, steps: ServerModStep[]): Promise<boolean> =>
+	nextDialog(
+		() =>
+			new Promise<boolean>((resolve) => {
+				serverModsDialogStore.value = { open: true, serverName, steps };
+				activeServerModsResolver = resolve;
+			}),
+	);
+
+export const resolveServerMods = (value: boolean) => {
+	const resolve = activeServerModsResolver;
+	activeServerModsResolver = undefined;
+	serverModsDialogStore.value = { open: false, serverName: "", steps: [] };
 	resolve?.(value);
 };
 

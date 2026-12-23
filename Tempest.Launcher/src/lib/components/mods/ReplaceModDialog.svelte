@@ -15,7 +15,10 @@
 			ModVersion?: string;
 			ConflictingFiles: string[];
 			IsSameMod?: boolean;
+			Incompatible?: boolean;
 		}>;
+		/** The new mod is installed already and being turned on */
+		enabling?: boolean;
 		onconfirm: (choice: Choice) => void;
 		oncancel: () => void;
 	}
@@ -25,6 +28,7 @@
 		modName,
 		newModName,
 		conflictingMods = [],
+		enabling = false,
 		onconfirm,
 		oncancel,
 	}: Props = $props();
@@ -35,6 +39,9 @@
 	let fileCount = $derived(uniqueFiles.length);
 	let expanded = $state(true);
 	let isSameModConflict = $derived(conflictingMods.some((c) => c.IsSameMod === true));
+
+	// Said by the mods themselves, not found by comparing files.
+	let incompatible = $derived(hasDetailedConflicts && fileCount === 0 && !isSameModConflict);
 
 	function handleConfirm(choice: Choice) {
 		onconfirm(choice);
@@ -72,6 +79,8 @@
 					<p class="text-sm opacity-60">
 						{#if isSameModConflict}
 							{m.conflict_same_mod_subtitle()}
+						{:else if incompatible}
+							{m.conflict_incompatible_subtitle()}
 						{:else}
 							{m.conflict_header_subtitle()}
 						{/if}
@@ -101,7 +110,11 @@
 							{displayNew}
 						</p>
 						<p class="truncate text-[11px] opacity-60">
-							{m.conflict_will_be_installed({ count: fileCount })}
+							{enabling
+								? m.conflict_will_be_enabled()
+								: incompatible
+									? m.conflict_will_be_installed_whole()
+									: m.conflict_will_be_installed({ count: fileCount })}
 						</p>
 					</div>
 				</div>
@@ -128,7 +141,11 @@
 								{conflictingMods[0].ModName}
 							</p>
 							<p class="truncate text-[11px] opacity-60">
-								{m.conflict_will_be_removed({ count: fileCount })}
+								{enabling
+									? m.conflict_will_be_disabled()
+									: incompatible
+										? m.conflict_will_be_removed_whole()
+										: m.conflict_will_be_removed({ count: fileCount })}
 							</p>
 						{:else}
 							<p class="truncate text-sm leading-tight font-semibold">
@@ -163,9 +180,11 @@
 									{cm.ModName}
 								</p>
 								<p class="truncate text-xs opacity-50">
-									{m.conflict_row_overlapping_files({
-										count: cm.ConflictingFiles.length,
-									})}
+									{cm.ConflictingFiles.length === 0
+										? m.conflict_row_incompatible()
+										: m.conflict_row_overlapping_files({
+												count: cm.ConflictingFiles.length,
+											})}
 								</p>
 							</div>
 							<span class="badge badge-ghost badge-sm font-mono text-[11px]"
@@ -177,65 +196,67 @@
 			{/if}
 
 			<!-- Overlapping files - interactive -->
-			<div class="border-base-300 bg-base-200/70 overflow-hidden rounded-2xl border">
-				<button
-					type="button"
-					class="hover:bg-base-300/50 flex w-full items-center gap-3 px-4 py-3 text-left transition-colors"
-					onclick={() => (expanded = !expanded)}
-				>
-					<div
-						class="bg-warning/15 text-warning border-warning/20 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border"
+			{#if fileCount > 0}
+				<div class="border-base-300 bg-base-200/70 overflow-hidden rounded-2xl border">
+					<button
+						type="button"
+						class="hover:bg-base-300/50 flex w-full items-center gap-3 px-4 py-3 text-left transition-colors"
+						onclick={() => (expanded = !expanded)}
 					>
-						<File size={14} />
-					</div>
-					<div class="min-w-0 flex-1">
-						<p class="text-sm leading-none font-bold">
-							{m.conflict_overlapping_components({ count: fileCount })}
-						</p>
-						<p class="text-xs opacity-60">
-							{expanded ? m.conflict_tap_hide() : m.conflict_tap_inspect()}
-						</p>
-					</div>
-					<div class="flex shrink-0 items-center gap-2">
-						<span class="badge badge-warning badge-sm px-2 font-mono text-xs"
-							>{fileCount}</span
+						<div
+							class="bg-warning/15 text-warning border-warning/20 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border"
 						>
-						<span
-							class="text-base-content/30 transition-transform {expanded
-								? 'rotate-180'
-								: ''}">▾</span
-						>
-					</div>
-				</button>
-
-				{#if expanded}
-					<div class="px-3 pb-3">
-						<div class="custom-scrollbar grid max-h-40 gap-1.5 overflow-auto pr-1">
-							{#each uniqueFiles as f (f)}
-								<div
-									class="group bg-base-100 border-base-300 hover:border-warning/30 hover:bg-warning/5 flex cursor-default items-center gap-2.5 rounded-xl border px-3 py-2 transition-all"
-									title={f}
-								>
-									<div
-										class="bg-base-200 group-hover:bg-warning/10 border-base-300 group-hover:border-warning/20 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition-colors"
-									>
-										<File
-											size={12}
-											class="group-hover:text-warning opacity-60 transition-colors group-hover:opacity-100"
-										/>
-									</div>
-									<span class="flex-1 truncate font-mono text-xs">{f}</span>
-									<span
-										class="badge badge-ghost badge-xs hidden font-mono text-[10px] opacity-50 group-hover:opacity-100 sm:inline-flex"
-									>
-										{fileIcon(f)}
-									</span>
-								</div>
-							{/each}
+							<File size={14} />
 						</div>
-					</div>
-				{/if}
-			</div>
+						<div class="min-w-0 flex-1">
+							<p class="text-sm leading-none font-bold">
+								{m.conflict_overlapping_components({ count: fileCount })}
+							</p>
+							<p class="text-xs opacity-60">
+								{expanded ? m.conflict_tap_hide() : m.conflict_tap_inspect()}
+							</p>
+						</div>
+						<div class="flex shrink-0 items-center gap-2">
+							<span class="badge badge-warning badge-sm px-2 font-mono text-xs"
+								>{fileCount}</span
+							>
+							<span
+								class="text-base-content/30 transition-transform {expanded
+									? 'rotate-180'
+									: ''}">▾</span
+							>
+						</div>
+					</button>
+
+					{#if expanded}
+						<div class="px-3 pb-3">
+							<div class="custom-scrollbar grid max-h-40 gap-1.5 overflow-auto pr-1">
+								{#each uniqueFiles as f (f)}
+									<div
+										class="group bg-base-100 border-base-300 hover:border-warning/30 hover:bg-warning/5 flex cursor-default items-center gap-2.5 rounded-xl border px-3 py-2 transition-all"
+										title={f}
+									>
+										<div
+											class="bg-base-200 group-hover:bg-warning/10 border-base-300 group-hover:border-warning/20 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition-colors"
+										>
+											<File
+												size={12}
+												class="group-hover:text-warning opacity-60 transition-colors group-hover:opacity-100"
+											/>
+										</div>
+										<span class="flex-1 truncate font-mono text-xs">{f}</span>
+										<span
+											class="badge badge-ghost badge-xs hidden font-mono text-[10px] opacity-50 group-hover:opacity-100 sm:inline-flex"
+										>
+											{fileIcon(f)}
+										</span>
+									</div>
+								{/each}
+							</div>
+						</div>
+					{/if}
+				</div>
+			{/if}
 		{:else}
 			<div class="flex items-start gap-3">
 				<div class="text-warning mt-0.5 shrink-0">
@@ -263,7 +284,7 @@
 			onclick={() => handleConfirm("replace")}
 		>
 			<Replace size={16} />
-			{m.conflict_replace_mod_btn()}
+			{enabling ? m.conflict_switch_mod_btn() : m.conflict_replace_mod_btn()}
 		</button>
 	{/snippet}
 </Modal>

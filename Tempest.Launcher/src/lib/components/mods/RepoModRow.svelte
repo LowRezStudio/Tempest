@@ -12,6 +12,7 @@
 	import { compatibleWith } from "$lib/mods/browse.svelte";
 	import { cardImageOf, formatCount, kindLabel, relativeDate } from "$lib/mods/listing";
 	import { pendingStatus } from "$lib/mods/pendingInstalls.svelte";
+	import { describeDeprecation } from "$lib/mods/replacement";
 	import { m } from "$lib/paraglide/messages";
 	import { compareVersions, describeCompat } from "$lib/utils/version";
 	import RepoModIcon from "./RepoModIcon.svelte";
@@ -123,6 +124,17 @@
 				</span>
 			{/if}
 			<span class="shrink-0"><RepoTrustBadge latest={mod.latest} /></span>
+			{#if mod.deprecated}
+				<span
+					class="badge badge-warning badge-soft badge-sm shrink-0"
+					title={describeDeprecation(mod.deprecated)}>{m.mod_deprecated()}</span
+				>
+			{/if}
+			{#if mod.latest?.side === "server"}
+				<span class="badge badge-ghost badge-sm shrink-0" title={m.repo_side_server_hint()}
+					>{m.repo_side_server()}</span
+				>
+			{/if}
 		</div>
 		<p class="text-base-content/70 line-clamp-1 text-sm">{mod.summary}</p>
 		<div

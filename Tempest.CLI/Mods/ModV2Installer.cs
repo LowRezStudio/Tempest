@@ -682,6 +682,10 @@ var authorString = string.Join(", ", manifest.Authors.Select(a => a.Name));
             // The game files the deltas apply to; built by the resolver once this record is saved.
             var deltaFiles = newDeltas.Keys.Select(t => ResolveUnder(resolvedGame, t)).Order(StringComparer.OrdinalIgnoreCase).ToList();
 
+            string packageHash;
+            await using (var package = File.OpenRead(modFilePath))
+                packageHash = Convert.ToHexStringLower(await SHA256.HashDataAsync(package));
+
             var modRecord = new ModRecord
             {
                 Id = modId,
@@ -700,6 +704,7 @@ var authorString = string.Join(", ", manifest.Authors.Select(a => a.Name));
                 Signer = verification.Key == null ? "" : ModSigning.Fingerprint(verification.Key),
                 Verified = true,
                 ManifestHash = checksumsEntry == null ? "" : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(await ReadEntryAsync(checksumsEntry)))),
+                PackageHash = packageHash,
                 Dependencies = manifest.Dependencies,
                 Side = manifest.Side,
                 Incompatible = manifest.Incompatible,

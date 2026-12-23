@@ -462,6 +462,8 @@ internal class ModCommands
                 var trust = mod.Latest?.Signer?.Trust switch { "first-party" => " [Tempest team]", "trusted" => " [trusted]", "unknown" => " [unknown signer]", _ => "" };
                 Console.WriteLine($"{mod.Id}{latest}  {mod.Name} by {mod.Owner.DisplayName}  ({mod.Kind}{trust}, {mod.Downloads} installs)");
                 Console.WriteLine($"    {mod.Summary}");
+                if (mod.Deprecated is { } deprecated)
+                    Console.WriteLine($"    Deprecated{(string.IsNullOrEmpty(deprecated.Replacement) ? "" : $", use {deprecated.Replacement} instead")}{(string.IsNullOrEmpty(deprecated.Reason) ? "" : $": {deprecated.Reason}")}");
             }
             if (page.Total > page.Items.Count) Console.WriteLine($"... {page.Total} results, showing {page.Items.Count}. See {repo.BaseUri}mods");
             return 0;
