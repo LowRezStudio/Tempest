@@ -151,6 +151,7 @@ internal class LauncherCommands
         // Hashed before the start so the game gets them as early as possible: it checks a
         // replaced script package as soon as it opens it.
         List<PackageHashes.Patch> hashPatches = [];
+        var modsChanged = PackageHashes.ModsChangedAt(path);
         try
         {
             hashPatches = PackageHashes.ForMods(exePath, path);
@@ -168,7 +169,10 @@ internal class LauncherCommands
         {
             process.UseWine(isServer, !isServer && steamRuntime).Start();
         }
-        PackageHashes.Apply(process, hashPatches);
+        if (OperatingSystem.IsWindows())
+            PackageHashes.Apply(process, hashPatches);
+        else
+            _ = PackageHashes.FollowUnderWineAsync(process, exePath, path, is64Bit, hashPatches, modsChanged);
         if (!isServer)
         {
             diagnostics?.Start(process, path);

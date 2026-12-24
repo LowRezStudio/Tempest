@@ -174,8 +174,11 @@ key: edit `keys/*.keys`, then `just keys-publish`; no release needed.
 The client refuses script packages (and the startup maps) whose SHA-1 differs from the table in its
 executable (RCDATA 1010, "SHA Verification failed ... Bad hash"). At launch,
 `Tempest.CLI/Launcher/PackageHashes.cs` writes the hash of every listed file an enabled mod replaced
-into the started process, so mods can ship recompiled script packages; Windows only for now (Wine
-launches print a notice).
+into the started process, so mods can ship recompiled script packages, with or without DLLs injected.
+Under Wine `inject32/64.exe --hashes` (`inject/hashes.zig`) does the writing inside the game's prefix,
+and the CLI that launched the game follows `mods.json` to keep the hashes current while it runs. Only
+files of enabled mods are covered: a modified file no enabled mod owns is still refused (unless
+Tempest Scripting is loaded, whose `sha.rs` turns the check off altogether).
 
 The private signing key lives at `$TEMPEST_SIGNING_KEY`, else `<app
 data>/com.lowrezstudio.tempest/signing/tempest.key`; never commit it. CLI ↔ repository: `tempest mod

@@ -1,7 +1,7 @@
 // The native programs that ship next to the tempest CLI:
 //   upk            applies mod deltas for the CLI, compresses packages for the cooker
 //   faststart      the startup-fix DLL the CLI injects into the 8.1 Win64 client
-//   inject32/64    start that client's DLLs under Wine (not shipped on Windows)
+//   inject32/64    start that client's DLLs and write its package hashes under Wine (not shipped on Windows)
 //
 // None of them holds the app's version (see stamp-version.js), so CI keeps them between releases
 // for as long as their sources do not change.

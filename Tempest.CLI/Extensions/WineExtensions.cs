@@ -377,12 +377,7 @@ internal static class WineExtensions
             {
                 var env = File.ReadAllText(Path.Combine(procDir, "environ")).Split('\0');
                 if (!env.Any(markers.Contains)) continue;
-                // Wine names a Windows process after its exe and shows the exe's path as its first
-                // argument. Only that counts: Proton's own command line has the exe as a later argument.
-                var comm = File.ReadAllText(Path.Combine(procDir, "comm")).Trim();
-                var argv0 = File.ReadAllText(Path.Combine(procDir, "cmdline")).Split('\0')[0];
-                var isGame = comm.Equals(exeName, StringComparison.OrdinalIgnoreCase) ||
-                             argv0.Split('/', '\\')[^1].Equals(exeName, StringComparison.OrdinalIgnoreCase);
+                var isGame = IsWindowsProcess(procDir, exeName);
                 var launch = env.FirstOrDefault(e => e.StartsWith($"{LaunchMarkerVariable}=", StringComparison.Ordinal));
                 found.Add((pid, isGame, launch?[(LaunchMarkerVariable.Length + 1)..]));
             }
@@ -392,6 +387,41 @@ internal static class WineExtensions
             }
         }
         return found;
+    }
+
+    /// <summary>
+    /// Whether a /proc entry is a Windows process of this exe. Wine names a process after its exe and
+    /// shows the exe's path as its first argument. Only that counts: Proton's own command line has the
+    /// exe as a later argument.
+    /// </summary>
+    private static bool IsWindowsProcess(string procDir, string exeName)
+    {
+        var comm = File.ReadAllText(Path.Combine(procDir, "comm")).Trim();
+        var argv0 = File.ReadAllText(Path.Combine(procDir, "cmdline")).Split('\0')[0];
+        return comm.Equals(exeName, StringComparison.OrdinalIgnoreCase) ||
+               argv0.Split('/', '\\')[^1].Equals(exeName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Whether a process of this exe may run under some Wine, answered without starting one: a helper
+    /// run before Proton has the prefix up holds back the launch. Always true without a /proc.
+    /// </summary>
+    public static bool IsStarted(string exeName)
+    {
+        if (!OperatingSystem.IsLinux()) return true;
+        foreach (var procDir in Directory.EnumerateDirectories("/proc"))
+        {
+            if (!int.TryParse(Path.GetFileName(procDir), out _)) continue;
+            try
+            {
+                if (IsWindowsProcess(procDir, exeName)) return true;
+            }
+            catch
+            {
+                // process already gone or not ours to read
+            }
+        }
+        return false;
     }
 
     public static async Task<int> GetProcessId(this Process process)

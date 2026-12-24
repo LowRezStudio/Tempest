@@ -1,5 +1,6 @@
 const std = @import("std");
 const windows = std.os.windows;
+const hashes = @import("hashes.zig");
 
 const PROCESS_CREATE_THREAD = 0x0002;
 const PROCESS_QUERY_INFORMATION = 0x0400;
@@ -31,8 +32,11 @@ extern "kernel32" fn CloseHandle(hObject: windows.HANDLE) callconv(.winapi) wind
 
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
+    if (args.len >= 6 and args.len % 3 == 0 and std.mem.eql(u8, args[1], "--hashes")) {
+        std.process.exit(@intFromEnum(try hashes.write(init.arena.allocator(), args[2], args[3..])));
+    }
     if (args.len != 3) {
-        std.debug.print("Usage: <pid> <dll_path>\n", .{});
+        std.debug.print("Usage: <pid> <dll_path>\n       --hashes <exe> (<name> <rva> <sha1>)...\n", .{});
         std.process.exit(1);
     }
 

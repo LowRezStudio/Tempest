@@ -58,6 +58,7 @@
 
     <ItemGroup>
         <ZigReference Include="inject\main.zig" />
+        <ZigReference Include="inject\hashes.zig" />
         <ZigReference Include="inject\build.zig" />
     </ItemGroup>
 

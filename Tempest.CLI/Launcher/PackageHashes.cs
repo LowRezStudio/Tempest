@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using Tempest.CLI.Extensions;
 using Tempest.CLI.Mods;
 
 namespace Tempest.CLI.Launcher;
@@ -12,6 +13,7 @@ namespace Tempest.CLI.Launcher;
 /// listed file differs ("SHA Verification failed ... Bad hash"). FSHA1::InitializeFileHashesFromBuffer
 /// keeps pointers into the resource rather than copies, so a mod's replacement of a listed file is let
 /// through by writing its hash over the entry in the started process before the file is opened.
+/// On Windows the CLI writes it itself; under Wine inject32/64.exe does, run in the game's prefix.
 /// </summary>
 internal static class PackageHashes
 {
@@ -41,15 +43,86 @@ internal static class PackageHashes
             using var stream = File.OpenRead(file);
             var hash = SHA1.HashData(stream);
             if (!hash.AsSpan().SequenceEqual(entry.Hash))
-                patches.Add(new Patch(name, entry.Rva, hash));
+                patches.Add(new Patch(entry.Name, entry.Rva, hash));
         }
         return patches;
+    }
+
+    /// <summary>When the installed mods last changed.</summary>
+    public static DateTime ModsChangedAt(string gamePath) => File.GetLastWriteTimeUtc(ModCommands.GetMetadataPath(gamePath));
+
+    /// <summary>
+    /// Under Wine: writes <paramref name="patches"/> into the game as soon as it is up, then keeps its
+    /// hashes current while mods change. The CLI that launched the game does the latter, rather than
+    /// the mod command as on Windows, because only it knows which Wine and prefix the game runs in.
+    /// </summary>
+    /// <param name="modsChanged"><see cref="ModsChangedAt"/> from before the patches were computed.</param>
+    public static async Task FollowUnderWineAsync(Process process, string exePath, string gamePath, bool is64Bit, List<Patch> patches, DateTime modsChanged)
+    {
+        try
+        {
+            await WriteUnderWineAsync(process, exePath, is64Bit, patches, starting: true);
+            var written = patches;
+            while (!process.HasExited)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1));
+                if (ModsChangedAt(gamePath) == modsChanged) continue;
+
+                List<Patch> wanted;
+                // The mod command still rebuilds game files after it wrote the list; this waits for it.
+                using (await ModLock.AcquireAsync(gamePath))
+                {
+                    modsChanged = ModsChangedAt(gamePath);
+                    wanted = ForMods(exePath, gamePath);
+                }
+                var table = ReadTable(exePath);
+                var restored = written.Where(w => wanted.All(p => p.Name != w.Name)).Select(w => w with { Hash = table[w.Name].Hash });
+                await WriteUnderWineAsync(process, exePath, is64Bit, [.. wanted, .. restored], starting: false);
+                written = wanted;
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[hashes] could not update the game's SHA-1 table: {ex.Message}");
+        }
+    }
+
+    /// <param name="starting">Whether the game is only starting, so that another window of it which
+    /// has the hashes already is not taken for it.</param>
+    private static async Task WriteUnderWineAsync(Process process, string exePath, bool is64Bit, List<Patch> patches, bool starting)
+    {
+        if (patches.Count == 0) return;
+        // inject32/64.exe --hashes <exe> (<name> <rva> <sha1>)...; the exit codes are those of inject/hashes.zig.
+        List<string> arguments = ["--hashes", @"\\?\unix" + Path.GetFullPath(exePath).Replace('/', '\\')];
+        foreach (var patch in patches)
+            arguments.AddRange([patch.Name, patch.Rva.ToString("x"), Convert.ToHexStringLower(patch.Hash)]);
+
+        var unchanged = false;
+        var started = Stopwatch.StartNew();
+        // As long as DLL injection waits: Proton may have a prefix to set up first.
+        while (!process.HasExited && started.Elapsed < TimeSpan.FromSeconds(90))
+        {
+            if (WineExtensions.IsStarted(Path.GetFileName(exePath)))
+            {
+                var (exitCode, output) = await ProcessExtensions.RunInjectorAsync(is64Bit, arguments);
+                foreach (var line in output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                    Console.Error.WriteLine($"[hashes] {line}");
+                if (exitCode == 0) return;
+                unchanged = exitCode == 3;
+                if (unchanged && !starting) return;
+                if (!unchanged && exitCode != 2) break;
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(250));
+        }
+        if (!unchanged && !process.HasExited)
+            Console.Error.WriteLine($"[hashes] could not update the SHA-1 of {string.Join(", ", patches.Select(p => p.Name))}: the game may refuse to load what a mod replaced");
     }
 
     /// <summary>
     /// For a mod change made while the game runs: writes the current hash of each of
     /// <paramref name="files"/> the running game lists into it, so the file a mod replaced (or a
-    /// removal restored) passes the check the next time the game opens it.
+    /// removal restored) passes the check the next time the game opens it. Under Wine
+    /// <see cref="FollowUnderWineAsync"/> does this from the CLI that launched the game.
     /// </summary>
     public static void ApplyToRunning(string gamePath, IEnumerable<string> files)
     {
@@ -69,7 +142,7 @@ internal static class PackageHashes
                         var name = Path.GetFileName(file);
                         if (!table.TryGetValue(name, out var entry)) continue;
                         using var stream = File.OpenRead(file);
-                        patches.Add(new Patch(name, entry.Rva, SHA1.HashData(stream)));
+                        patches.Add(new Patch(entry.Name, entry.Rva, SHA1.HashData(stream)));
                     }
                     Apply(process, patches);
                 }
@@ -106,14 +179,14 @@ internal static class PackageHashes
         return found;
     }
 
-    /// <summary>Writes the hashes into the started game, which only a native Windows launch allows.</summary>
+    /// <summary>Writes the hashes into the started game, on native Windows.</summary>
     public static void Apply(Process process, IReadOnlyList<Patch> patches)
     {
         if (patches.Count == 0) return;
         var names = string.Join(", ", patches.Select(p => p.Name));
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
         {
-            Console.Error.WriteLine($"[hashes] {names} replaced by a mod: the game will refuse to load it (its SHA-1 check can only be updated on Windows)");
+            Console.Error.WriteLine($"[hashes] {names} replaced by a mod: the game will refuse to load it (its SHA-1 check can only be updated by a 64-bit CLI)");
             return;
         }
 
@@ -139,10 +212,10 @@ internal static class PackageHashes
         }
     }
 
-    /// <summary>File name (as listed, lower case) to the RVA and value of its hash.</summary>
-    private static Dictionary<string, (uint Rva, byte[] Hash)> ReadTable(string exePath)
+    /// <summary>File name to its spelling in the table and the RVA and value of its hash.</summary>
+    private static Dictionary<string, Patch> ReadTable(string exePath)
     {
-        var table = new Dictionary<string, (uint, byte[])>(StringComparer.OrdinalIgnoreCase);
+        var table = new Dictionary<string, Patch>(StringComparer.OrdinalIgnoreCase);
         using var fs = File.OpenRead(exePath);
         using var reader = new BinaryReader(fs);
         uint U32(long at)
@@ -204,7 +277,8 @@ internal static class PackageHashes
         {
             var end = Array.IndexOf(data, (byte)0, p);
             if (end <= p || end + 1 + HashLength > data.Length) break;
-            table[Encoding.ASCII.GetString(data, p, end - p)] = ((uint)(dataRva + end + 1), data[(end + 1)..(end + 1 + HashLength)]);
+            var listed = Encoding.ASCII.GetString(data, p, end - p);
+            table[listed] = new Patch(listed, (uint)(dataRva + end + 1), data[(end + 1)..(end + 1 + HashLength)]);
             p = end + 1 + HashLength;
         }
         return table;

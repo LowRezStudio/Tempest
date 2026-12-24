@@ -34,7 +34,7 @@ internal static class ProcessExtensions
         Console.Error.WriteLine($"[inject] PID {pid}: {path}");
         var loaded = OperatingSystem.IsWindows()
             ? await RemoteLoadLibrary.InjectAsync(pid, path, is64Bit)
-            : await RunInjectorAsync(pid, path, is64Bit);
+            : await InjectUnderWineAsync(pid, path, is64Bit);
         if (loaded)
             return true;
 
@@ -48,7 +48,25 @@ internal static class ProcessExtensions
     }
 
     /// <summary>Loads the DLL through inject32/64.exe, run in the game's Wine prefix.</summary>
-    private static async Task<bool> RunInjectorAsync(int pid, string path, bool is64Bit)
+    private static async Task<bool> InjectUnderWineAsync(int pid, string path, bool is64Bit)
+    {
+        var (exitCode, err) = await RunInjectorAsync(is64Bit, [pid.ToString(), path]);
+        if (exitCode < 0)
+        {
+            Console.Error.WriteLine($"[inject] {err}");
+            return false;
+        }
+        if (!string.IsNullOrEmpty(err))
+            Console.Error.WriteLine($"[inject stderr]\n{err.TrimEnd()}");
+        Console.Error.WriteLine($"[inject] exit code: {exitCode}");
+        return exitCode == 0;
+    }
+
+    /// <summary>
+    /// Runs inject32/64.exe in the game's Wine prefix.
+    /// </summary>
+    /// <returns>Its exit code and what it wrote to stderr, or -1 and why it could not be started.</returns>
+    internal static async Task<(int ExitCode, string Error)> RunInjectorAsync(bool is64Bit, IEnumerable<string> arguments)
     {
         string executable;
         try
@@ -57,13 +75,12 @@ internal static class ProcessExtensions
         }
         catch (FileNotFoundException ex)
         {
-            Console.Error.WriteLine($"[inject] {ex.Message}");
-            return false;
+            return (-1, ex.Message);
         }
 
         var inject = new Process();
         inject.StartInfo.FileName = executable;
-        inject.StartInfo.Arguments = $"{pid} \"{path}\"";
+        foreach (var argument in arguments) inject.StartInfo.ArgumentList.Add(argument);
         inject.StartInfo.RedirectStandardError = true;
         inject.StartInfo.UseShellExecute = false;
         // A failed injection must not take the launch down with it: the game is already running
@@ -74,17 +91,12 @@ internal static class ProcessExtensions
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"[inject] failed to start {Path.GetFileName(executable)}: {ex.Message}");
-            return false;
+            return (-1, $"failed to start {Path.GetFileName(executable)}: {ex.Message}");
         }
 
         var stderr = inject.StandardError.ReadToEndAsync();
         await inject.WaitForExitAsync();
-        var err = await stderr;
-        if (!string.IsNullOrEmpty(err))
-            Console.Error.WriteLine($"[inject stderr]\n{err.TrimEnd()}");
-        Console.Error.WriteLine($"[inject] exit code: {inject.ExitCode}");
-        return inject.ExitCode == 0;
+        return (inject.ExitCode, await stderr);
     }
 
     private static string GetExecutablePath(string fileName)
