@@ -55,18 +55,45 @@ internal static class RigbyOutputLayout
         if (!Directory.Exists(outRoot))
             return 0;
 
-        var deletedFiles = 0;
-        foreach (var path in Directory.EnumerateFiles(outRoot, "*", SearchOption.AllDirectories))
+        // A folder can be linked to from several places: each is gone through once, and a file is
+        // expected whichever of its paths the manifest spells.
+        var comparer = GetPathComparer();
+        var realDirectories = new Dictionary<string, string>(comparer);
+        string RealDirectory(string dir)
         {
-            var fullPath = Path.GetFullPath(path);
-            if (expectedFiles.Contains(fullPath))
-                continue;
-
-            File.Delete(fullPath);
-            deletedFiles += 1;
+            if (!IsPathWithinRoot(outRoot, dir) || Path.GetRelativePath(outRoot, dir) == ".") return dir;
+            if (realDirectories.TryGetValue(dir, out var known)) return known;
+            var info = new DirectoryInfo(dir);
+            var target = info.LinkTarget == null ? null : info.ResolveLinkTarget(true)?.FullName;
+            return realDirectories[dir] = target != null
+                ? RealDirectory(target)
+                : Path.Combine(RealDirectory(Path.GetDirectoryName(dir)!), Path.GetFileName(dir));
         }
 
-        foreach (var dir in Directory.EnumerateDirectories(outRoot, "*", SearchOption.AllDirectories).OrderByDescending(static x => x.Length))
+        var expected = expectedFiles
+            .Select(f => Path.Combine(RealDirectory(Path.GetDirectoryName(f)!), Path.GetFileName(f)))
+            .ToHashSet(comparer);
+
+        var directories = new List<string>();
+        var seen = new HashSet<string>(comparer);
+        var pending = new Stack<string>([Path.GetFullPath(outRoot)]);
+        var deletedFiles = 0;
+        while (pending.TryPop(out var dir))
+        {
+            var real = RealDirectory(dir);
+            if (!seen.Add(real)) continue;
+            directories.Add(dir);
+            foreach (var path in Directory.GetFiles(dir))
+            {
+                if (expected.Contains(Path.Combine(real, Path.GetFileName(path)))) continue;
+                File.Delete(path);
+                deletedFiles += 1;
+            }
+            foreach (var child in Directory.GetDirectories(dir)) pending.Push(child);
+        }
+
+        // Parents come before what they contain. The root itself stays.
+        foreach (var dir in directories.Skip(1).Reverse())
         {
             if (!Directory.EnumerateFileSystemEntries(dir).Any())
                 Directory.Delete(dir);
