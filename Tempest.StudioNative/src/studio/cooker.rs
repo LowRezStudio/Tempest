@@ -18,11 +18,26 @@ use serde_json::{json, Value as J};
 use super::{file_name, modmeta, state_file, Studio, Tone};
 use crate::backend::Backend;
 
+mod server;
+
+/// What a build is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    /// The package.
+    Build,
+    /// The package, installed into this game.
+    Install,
+    /// A look at what a server makes of it; the last build stays the last build.
+    Check,
+}
+
 struct Target {
     target: String,
     rel: String,
     kind: String,
     script: bool,
+    /// Made in the Studio: the game has no such file.
+    new: bool,
     /// The sources (id, path, origin) and which one ships.
     sources: Vec<(String, String, String)>,
     chosen: usize,
@@ -84,6 +99,10 @@ pub struct Cooker {
     installed: bool,
     /// The last build's log is unfolded.
     show_log: bool,
+    /// What the last Check on a server found.
+    server: Option<server::ServerCheck>,
+    /// The log is of a check, not of a build.
+    checked: bool,
     /// Whether the visual patch timeline is unfolded in `CompatMode::Range`.
     show_timeline: bool,
     /// How the game patches are picked, as on the website: every patch, a range, or some.
@@ -145,7 +164,7 @@ pub struct Meta {
     pub repository: Entity<InputState>,
     pub deps: Entity<TextareaState>,
     pub incompatible: Entity<TextareaState>,
-    /// `client`, `server` or `both`; empty leaves it out of the manifest, which means a client mod.
+    /// `client`, `server` or `both` as picked; empty: by what the mod ships (`Cooker::side`).
     pub side: String,
     pub deprecated: bool,
     pub replacement: Entity<InputState>,
@@ -237,8 +256,13 @@ pub(crate) fn signing_key() -> PathBuf {
 
 /// `tempest mod <args>`: exit code, stdout and stderr.
 pub(crate) fn run_cli_split(args: &[String]) -> Result<(i32, String, String), String> {
+    run_tool("mod", args)
+}
+
+/// `tempest <group> <args>`: exit code, stdout and stderr.
+fn run_tool(group: &str, args: &[String]) -> Result<(i32, String, String), String> {
     let cli = cli_path().ok_or("tempest was not found (build Tempest.CLI, or set TEMPEST_CLI)")?;
-    let out = std::process::Command::new(cli).arg("mod").args(args).output().map_err(|e| e.to_string())?;
+    let out = std::process::Command::new(cli).arg(group).args(args).output().map_err(|e| e.to_string())?;
     Ok((out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string()))
 }
 
@@ -451,7 +475,7 @@ impl Cooker {
         }));
         let extras = saved["extras"].as_array().into_iter().flatten().filter_map(|x| Some((x["src"].as_str()?.to_string(), x["dest"].as_str()?.to_string()))).collect();
         let dismissed = saved["dismissed"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_u64()?))).collect();
-        let mut c = Cooker { backend, studio, movies, unapplied_particles: 0, applying_particles: false, dir, targets: Vec::new(), loading: true, meta, busy: None, log: Vec::new(), built: None, built_fast: false, built_as: None, game_patch, project, extras, dismissed, unmatched: None, choose: Vec::new(), account: None, seen: crate::backend::EDITS.load(std::sync::atomic::Ordering::SeqCst), tab: ModTab::Changes, installed: false, show_log: false, show_timeline: false, compat_mode: CompatMode::Range, anchor: None, disk: Default::default(), _subs: subs };
+        let mut c = Cooker { backend, studio, movies, unapplied_particles: 0, applying_particles: false, dir, targets: Vec::new(), loading: true, meta, busy: None, log: Vec::new(), built: None, built_fast: false, built_as: None, game_patch, project, extras, dismissed, unmatched: None, choose: Vec::new(), account: None, seen: crate::backend::EDITS.load(std::sync::atomic::Ordering::SeqCst), tab: ModTab::Changes, installed: false, show_log: false, server: None, checked: false, show_timeline: false, compat_mode: CompatMode::Range, anchor: None, disk: Default::default(), _subs: subs };
         c.compat_mode = CompatMode::of(&c.meta.compat);
         c.refresh(cx);
         c.load_account(cx);
@@ -666,6 +690,7 @@ impl Cooker {
                     script: f["script"].as_bool().unwrap_or(false),
                     sources: vec![src],
                     chosen: 0,
+                    new: f["base"]["kind"] == "new",
                     whole: f["base"]["kind"] == "new",
                     included: true,
                     base: match f["base"]["kind"].as_str() {
@@ -878,23 +903,23 @@ impl Cooker {
 
     /// Build, asking first when the project already has a package of this version.
     fn build(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.build_with(false, false, window, cx);
+        self.build_with(Purpose::Build, false, window, cx);
     }
 
-    fn build_with(&mut self, install_after: bool, fast_override: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn build_with(&mut self, purpose: Purpose, fast_override: bool, window: &mut Window, cx: &mut Context<Self>) {
         let (id, version) = (self.mod_id(cx), self.version(cx));
         if let Some(out) = self.project.as_ref().map(|p| p.builds().join(format!("{id}-{version}.tempest"))).filter(|o| o.exists()) {
             let me = cx.entity().downgrade();
             super::dialogs::confirm(window, cx, format!("Replace the build of {version}?"), format!("{} already exists. Build again over it, or change the version first (a version already published cannot be uploaded again).", file_name(&out.to_string_lossy())), "Build again", false, move |_, cx| {
-                let _ = me.update(cx, |this, cx| this.build_inner(install_after, fast_override, cx));
+                let _ = me.update(cx, |this, cx| this.build_inner(purpose, fast_override, cx));
             });
             return;
         }
-        self.build_inner(install_after, fast_override, cx);
+        self.build_inner(purpose, fast_override, cx);
     }
 
     pub(super) fn build_now(&mut self, cx: &mut Context<Self>) {
-        self.build_inner(false, false, cx);
+        self.build_inner(Purpose::Build, false, cx);
     }
 
     fn cook_request(&self, staging: &Path, compression: &str, cx: &App) -> (usize, J) {
@@ -908,6 +933,8 @@ impl Cooker {
         let icon = self.meta.icon.clone();
         let items: Vec<J> = self.targets.iter().filter(|t| t.included).map(Self::item).collect();
         let count = items.len();
+        // A client mod is one without a side.
+        let side = Some(self.side().0).filter(|s| s != "client" || !self.meta.side.is_empty()).unwrap_or_default();
         let mut deps = self.meta.deps(cx);
         // Lua needs the scripting runtime.
         if self.ships_lua() && !deps.iter().any(|d| d.to_ascii_lowercase().starts_with("tempest-scripting")) {
@@ -915,10 +942,10 @@ impl Cooker {
         }
         let authors = if author.is_empty() { json!([]) } else { json!([{ "name": author, "link": link }]) };
         let deprecated = self.meta.deprecated.then(|| json!({ "replacement": self.meta.text("replacement", cx), "reason": self.meta.text("reason", cx) }));
-        (count, json!({ "dir": staging.to_string_lossy(), "id": id, "name": name, "version": version, "authors": authors, "readme": readme, "icon": icon, "dependencies": deps, "side": self.meta.side, "incompatible": self.meta.incompatible(cx), "deprecated": deprecated, "items": items, "compression": compression, "extras": extras, "tool": "tempest-studio", "toolVersion": env!("CARGO_PKG_VERSION") }))
+        (count, json!({ "dir": staging.to_string_lossy(), "id": id, "name": name, "version": version, "authors": authors, "readme": readme, "icon": icon, "dependencies": deps, "side": side, "incompatible": self.meta.incompatible(cx), "deprecated": deprecated, "items": items, "compression": compression, "extras": extras, "tool": "tempest-studio", "toolVersion": env!("CARGO_PKG_VERSION") }))
     }
 
-    fn build_inner(&mut self, install_after: bool, fast_override: bool, cx: &mut Context<Self>) {
+    fn build_inner(&mut self, purpose: Purpose, fast_override: bool, cx: &mut Context<Self>) {
         self.refresh_disk();
         if !self.problems(cx).is_empty() {
             return;
@@ -927,13 +954,19 @@ impl Cooker {
         let docs = std::env::var_os("HOME").map(|h| Path::new(&h).join("Documents")).filter(|p| p.is_dir()).unwrap_or_else(std::env::temp_dir);
         // A project builds into its builds/ folder; Build & install of an unnamed
         // mod into a temporary one; otherwise ask where.
-        let fixed = self.project.as_ref().map(|p| p.builds().join(format!("{id}-{version}.tempest"))).or_else(|| install_after.then(|| std::env::temp_dir().join("tempest-studio-native").join("builds").join(format!("{id}-{version}.tempest"))));
+        let file = format!("{id}-{version}.tempest");
+        let temporary = |folder: &str| std::env::temp_dir().join("tempest-studio-native").join(folder).join(&file);
+        let fixed = match purpose {
+            Purpose::Check => Some(temporary("server-check")),
+            _ => self.project.as_ref().map(|p| p.builds().join(&file)).or_else(|| (purpose == Purpose::Install).then(|| temporary("builds"))),
+        };
         let target = fixed.is_none().then(|| cx.prompt_for_new_path(&docs, Some(&format!("{id}-{version}.tempest"))));
         let use_fast = self.meta.fast || fast_override;
         let compression = if use_fast { "fast" } else { "small" };
         let staging = std::env::temp_dir().join("tempest-studio-native").join("staging").join(&id);
         let (item_count, req) = self.cook_request(&staging, compression, cx);
         let made_as = (id.clone(), version.clone());
+        let edits = crate::backend::EDITS.load(std::sync::atomic::Ordering::SeqCst);
         cx.spawn(async move |this, cx| {
             let out = match (fixed, target) {
                 (Some(f), _) => {
@@ -952,8 +985,11 @@ impl Cooker {
             let Ok(call) = this.update(cx, |this, cx| {
                 this.busy = Some("Building…".into());
                 this.log.clear();
-                this.built = None;
-                this.built_fast = false;
+                this.checked = purpose == Purpose::Check;
+                if !this.checked {
+                    this.built = None;
+                    this.built_fast = false;
+                }
                 this.say(Line::Info, format!("Building {item_count} file{}…", if item_count == 1 { "" } else { "s" }), cx);
                 this.backend.call("mod.cook", req)
             }) else { return };
@@ -1016,11 +1052,15 @@ impl Cooker {
                     Some(Err(e)) => this.say(Line::Error, super::ui::explain_error(&e), cx),
                     None => this.say(Line::Info, "No signing key: the package is unsigned (fine for assets, refused for code)", cx),
                 }
+                if purpose == Purpose::Check {
+                    this.check_package(out, edits, cx);
+                    return;
+                }
                 this.say(Line::Ok, format!("Built {}", out), cx);
                 this.built = Some((out.clone(), signed_ok));
                 this.built_fast = use_fast;
                 this.built_as = Some(made_as);
-                if install_after {
+                if purpose == Purpose::Install {
                     this.install_here(cx);
                 } else {
                     this.toast(Tone::Success, format!("Mod built: {}", file_name(&out)), cx);
@@ -1131,7 +1171,7 @@ impl Cooker {
 
     /// Build & install: a fast build, then into this game (leaving the saved compression choice untouched).
     pub(crate) fn build_and_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.build_with(true, true, window, cx);
+        self.build_with(Purpose::Install, true, window, cx);
     }
 
     /// After Build & install: into this game, unless files saved in place would hide whether the mod works.
@@ -1241,6 +1281,9 @@ impl Cooker {
         match verb {
             "refresh" => self.refresh(cx),
             "build" => self.build_now(cx),
+            "check-server" => self.check_on_server(cx),
+            "side" => self.meta.side = modmeta::SIDES.iter().find(|s| **s == rest.trim()).map(|s| s.to_string()).unwrap_or_default(),
+            "dump" => println!("{}", self.summary(cx)),
             "apply-movies" => self.apply_unapplied_movies(cx),
             "apply-particles" => self.apply_unapplied_particles(cx),
             "tab" => {
@@ -1976,6 +2019,7 @@ impl Cooker {
                         })
                     };
                     menu.item(item("Build only…", !blocked, |this, w, cx| this.build(w, cx)))
+                        .item(item("Check on a server", !blocked, |this, _, cx| this.check_on_server(cx)))
                         .item(item("Install here anyway", can_use, |this, w, cx| this.install(w, cx)))
                         .item(item("Install elsewhere…", can_use, |this, _, cx| this.install_elsewhere(cx)))
                         .item(item("Save a copy…", can_use, |this, _, cx| this.save_built_copy(cx)))
@@ -2241,6 +2285,7 @@ impl Cooker {
                 .child(div().text_xs().text_color(if errors { theme.danger } else { theme.muted_foreground }).whitespace_normal().child(match &built {
                     Some((path, signed)) => format!("{}{}{}", file_name(path), if *signed { ", signed" } else { ", unsigned" }, if temp_fast { " · fast test build" } else { "" }),
                     None if self.busy.is_some() => self.busy.clone().unwrap_or_default(),
+                    None if !errors && self.checked => "Not built yet: the log is of the check on a server.".into(),
                     None => "It did not finish: see the log.".into(),
                 }))
                 .child(
@@ -2271,7 +2316,7 @@ impl Cooker {
                 .child(Button::new("cook-publish").icon(gpui_component::Icon::new(gpui_kit_assets::IconName::Send)).label("Publish…").disabled(self.built.is_none() || self.busy.is_some()).tooltip(pub_tip).on_click(cx.listener(|this, _, window, cx| this.publish_dialog(window, cx))))
                 .when(self.built.is_none(), |d| d.child(div().flex_1().min_w_0().child(crate::studio::ui::hint("Build the mod first (Build & install, or ⋯ ▸ Build only…), then publish it here.", &theme))))
         });
-        v_flex().flex_none().w(px(RAIL)).gap_4().child(preview).children(publish).child(check).children(last).into_any_element()
+        v_flex().flex_none().w(px(RAIL)).gap_4().child(preview).children(publish).child(check).child(self.render_server(!problems.is_empty(), cx)).children(last).into_any_element()
     }
 }
 
@@ -2752,9 +2797,11 @@ impl Render for Cooker {
                 let lua = self.ships_lua();
                 let fast = self.meta.fast;
                 let deprecated = self.meta.deprecated;
-                let side = if self.meta.side.is_empty() { "client" } else { self.meta.side.as_str() }.to_string();
+                let side = self.meta.side.clone();
+                let (goes, why) = self.side();
+                let side_hint = if side.is_empty() { format!("Automatic: {}. {why}", server::side_name(&goes)) } else { why };
                 let on_side = |value: &'static str, label: &'static str, tip: &'static str, cx: &mut Context<Self>| {
-                    Button::new(SharedString::from(format!("cook-side-{value}"))).small().label(label).tooltip(tip).ghost().selected(side == value).on_click(cx.listener(move |this, _, _, cx| {
+                    Button::new(SharedString::from(format!("cook-side-{}", if value.is_empty() { "auto" } else { value }))).small().label(label).tooltip(tip).ghost().selected(side == value).on_click(cx.listener(move |this, _, _, cx| {
                         this.meta.side = value.into();
                         this.save_meta(cx);
                         cx.notify();
@@ -2820,10 +2867,12 @@ impl Render for Cooker {
                                 .child(
                                     h_flex()
                                         .gap_1()
+                                        .child(on_side("", "Automatic", "By what the mod ships: game data, maps and new packages go to servers too", cx))
                                         .child(on_side("client", "Players", "Only the player's game needs it, like most mods", cx))
                                         .child(on_side("server", "Servers", "Only the game server needs it", cx))
                                         .child(on_side("both", "Both", "A server that has it asks its players to install it too", cx)),
-                                ),
+                                )
+                                .child(crate::studio::ui::hint(side_hint, &theme)),
                         )
                         .child(
                             v_flex()
@@ -2885,6 +2934,8 @@ impl Cooker {
             "version": self.version(cx),
             "problems": self.problems(cx),
             "busy": self.busy,
+            "side": { "picked": self.meta.side, "installedBy": self.side().0, "why": self.side().1 },
+            "serverCheck": self.server.as_ref().map(|c| match &c.result { Ok(r) => r.clone(), Err(e) => json!({ "error": e }) }),
             "built": self.built.as_ref().map(|(p, signed)| json!({ "path": p, "signed": signed })),
             "log": self.log.iter().map(|(_, t)| t.clone()).collect::<Vec<_>>(),
         })

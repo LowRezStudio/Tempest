@@ -31,6 +31,43 @@ lets it be edited. `behavior_trees.dat` is not a marshal.
 
 ### Content creation (`mcts/create.rs`)
 
+`mcts.create {kind, template, name, …}` makes a complete object: one undo step per file, and nothing
+changed when it fails (`one_step`, `mcts/content.rs`). Besides the copied rows:
+
+- **Store lists.** The client fills each cosmetics page from one loot table ("Inventory Vendor -
+  Titles" 1192, avatars 526, … `STORES`). An item goes in the lists its template is in, else in the
+  usual one of its type, without the template's `REQUIRED_ITEM_ID` and `SUB_LOOT_TABLE_ID`.
+  `listed: false` leaves it out.
+- **Price** (`mcts/sale.rs`). `sale` is `"usual"` (the server prices it by type and rarity), `[{currency,
+  price}, …]` or `"never"` (nobody can buy it, the server gives it to players). It is kept in the shop
+  entry's own `DATA_SET_PRICES` (`CURRENCY_TYPE_VALUE_ID`, `PRICE`, `QUANTITY`): no rows is usual, only
+  zeros is never. The game's own entries have none, and the client skips them. `mcts.sale {item | bot}` reads it,
+  `mcts.setSale {item | bot, sale}` changes it in every shop list with the item (or puts the item in the
+  one of its type), `mcts.currencies` names the currencies. Copies never take over a price.
+- **Pictures.** `picture` (a PNG or DDS file; items, abilities and cards) becomes the icon
+  (`serve/content.rs`): a copy of the template's in *every* package that holds it, new
+  `DATA_SET_ICONS` and `DATA_SET_RESOURCES` rows. Avatars, loading frames and death cards are movies
+  (`..\Avatars\X.swf`) in `GameUI_SF` and `LobbyUI_SF` that draw external images: the movie and its
+  main image are copied, and one that is animated or drawn from several pictures gives way to a plain
+  one of its group. A loading screen has two: the full screen (`CARD_ICON_ID`) and its thumbnail
+  with black bars; both are made. `mcts.picture {template | map: true}` tells which picture that is,
+  and its size. The copies are added to the packages' `ObjectReferencer`s, without which the game
+  unloads them. One undo step per package, apart from the assembly's.
+- **Maps** (`{kind: "map", file, name, mode, dir?, picture?}`). A map is a resource `<file>.tgm`
+  (type 10291) whose `RES_ID` is its id, and two messages next to each other: `map_game_name` and
+  `map_game_friendly_name`. Servers send map ids (and the picture's ids) as 16 bits, so they come from
+  59417–65535 whatever the id range, picked by the name; mods share those 6119 ids. Servers read the
+  mode from the file name (`mode_of`), so the file is written to `dir` as `<MODE>_<Name>_P.upk`. The
+  levels it streams that lie next to it are copied too, and all are listed in `mod.changes`. Light maps
+  are in the texture caches under the name of the package the game shipped: for a level renamed since,
+  `write_level` finds that name by the sizes the caches hold and moves the textures into the file.
+- **Champions** keep the template's `REFERENCE_NAME` (packages and classes are found by it), and their
+  `DEFAULT_*_ITEM_ID`s and skin parts (props 2117, 2120) are the new copies. When all 60 champion
+  select buttons are taken, `hide: <bot>` must name the champion that gives up its own.
+
+`mcts.check {item | device | bot | map}` tells what an object lacks to show in the game: `{ok, name,
+problems: [{code: id|text|store|icon|skin|file, message}]}`.
+
 Devices (abilities, weapons, cards and talents are all `DATA_SET_DEVICES` + `DATA_SET_ITEMS` rows
 with one id), items and champions are cloned from a template row: ids past the current maxima,
 nested `DEVICE_MODE_ID`s reallocated, messages created in every language. `scaffold` writes the mod

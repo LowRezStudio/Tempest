@@ -398,6 +398,7 @@ impl Workspace {
         let own_msgs: Vec<u16> = ["NAME_MSG_ID", "DESC_MSG_ID", "SHORT_DESC_MSG_ID"].iter().filter_map(|f| self.tokens.token(f)).collect();
         let mut row = like.cloned().or_else(|| entries.iter().rev().find(|e| e.str(active_t) == Some("y")).cloned()).unwrap_or_default();
         row.entries.retain(|(t, _)| !own_msgs.contains(t));
+        super::sale::without_price(self, &mut row);
         Self::set_num(&mut row, self.t("LOOT_TABLE_ID")?, COLLECTION_VENDOR);
         Self::set_num(&mut row, self.t("ITEM_ID")?, item);
         Self::set_num(&mut row, self.t("SUB_LOOT_TABLE_ID")?, sub);

@@ -398,6 +398,19 @@ pub fn set_external_image_file(code: u16, d: &[u8], file_name: &str) -> Option<V
     Some(out)
 }
 
+/// A `GFxExporterInfo` (1000) naming the movie `name`: version, flags (since
+/// 1.10), bitmap format, prefix, then the name. `None` when it reads otherwise.
+pub fn set_exporter_name(d: &[u8], name: &str) -> Option<Vec<u8>> {
+    let head = if u16_at(d, 0)? >= 0x10A { 6 } else { 2 } + 2;
+    let (_, at) = pstr(d, head)?;
+    let (_, rest) = pstr(d, at)?;
+    let mut out = d[..at].to_vec();
+    out.push(u8::try_from(name.len()).ok()?);
+    out.extend_from_slice(name.as_bytes());
+    out.extend_from_slice(&d[rest..]);
+    Some(out)
+}
+
 // ----------------------------------------------------------------------------
 // ActionScript 2
 // ----------------------------------------------------------------------------
@@ -1018,6 +1031,22 @@ pub fn apply(m: &mut Movie, edits: &[J]) -> Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exporter_info_is_renamed() {
+        for (version, flags) in [(0x10Au16, 4usize), (0x109, 0)] {
+            let mut d = version.to_le_bytes().to_vec();
+            d.extend(vec![7u8; flags]);
+            d.extend([14, 0, 2, b'p', b'/', 3, b'O', b'l', b'd', 9, 9]);
+            let head = d.len() - 6;
+            let new = set_exporter_name(&d, "Avatar_New").unwrap();
+            assert_eq!(new[..head], d[..head]);
+            assert_eq!(new[head..], *b"\x0aAvatar_New\x09\x09");
+            assert_eq!(set_exporter_name(&new, "Old").unwrap(), d);
+        }
+        assert_eq!(set_exporter_name(&[1], "x"), None);
+    }
+
 
     fn import2(url: &str, symbols: &[(u16, &str)]) -> Tag {
         let mut d = url.as_bytes().to_vec();

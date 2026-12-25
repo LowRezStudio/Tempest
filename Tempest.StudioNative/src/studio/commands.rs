@@ -37,6 +37,7 @@ pub enum Cmd {
     ShowAssembly,
     ShowMod,
     BuildAndInstall,
+    CheckOnServer,
     ShowMap,
     MapAddActor,
     MapCollision,
@@ -47,6 +48,7 @@ pub enum Cmd {
     AsmNewRow,
     AsmNewContent,
     AsmVendor,
+    AsmPrice,
     AsmSkins,
     AsmExportMod,
     AsmReload,
@@ -139,6 +141,7 @@ impl Cmd {
         Cmd::ShowAssembly,
         Cmd::ShowMod,
         Cmd::BuildAndInstall,
+        Cmd::CheckOnServer,
         Cmd::ShowMap,
         Cmd::MapAddActor,
         Cmd::MapCollision,
@@ -149,6 +152,7 @@ impl Cmd {
         Cmd::AsmNewRow,
         Cmd::AsmNewContent,
         Cmd::AsmVendor,
+        Cmd::AsmPrice,
         Cmd::AsmSkins,
         Cmd::AsmExportMod,
         Cmd::AsmReload,
@@ -233,6 +237,7 @@ impl Cmd {
             Cmd::ShowAssembly => i("Show the game data", "View", "⌘3", "the content tables (items, abilities, cards, skins, loot…) and the game's texts"),
             Cmd::ShowMod => i("Build mod", "Mod", "⌘6", "what your changes become: details, build, install, publish"),
             Cmd::BuildAndInstall => i("Build & install into this game", "Mod", "⌘⇧B", "pack your mod fast and install it into the open game folder"),
+            Cmd::CheckOnServer => i("Check the mod on a server", "Mod", "", "build your mod and install it like a dedicated server does: what is stripped, left out or missing"),
             Cmd::ShowMap => i("Show the maps", "View", "⌘5", "a map in 3D with its scripts (Kismet) and cutscenes (Matinee)"),
             Cmd::MapAddActor => i("Add an actor to the map…", "Map", "⇧A", "a copy of an actor of any level, a new one of a class, or a mesh, where the view looks"),
             Cmd::MapCollision => i("Show collision in the map", "Map", "", "volumes' convex hulls and meshes' simple or complex collision, by what they block"),
@@ -243,6 +248,7 @@ impl Cmd {
             Cmd::AsmNewRow => i("New row", "Game data", "⌘⇧↩", "an empty row at the end of the table on screen, with a fresh id"),
             Cmd::AsmNewContent => i("New device, card, item, skin or champion…", "Game data", "", "from a template row, with new ids and messages in every language"),
             Cmd::AsmVendor => i("Champion vendor…", "Game data", "", "which champions the client lists; add an existing champion to it"),
+            Cmd::AsmPrice => i("Shop price…", "Game data", "", "what players pay for the selected item or champion, in any currency, or that nobody can buy it"),
             Cmd::AsmSkins => i("Skin collections…", "Game data", "", "which skins the client lists per champion; copy a collection or list a skin"),
             Cmd::AsmExportMod => i("Export a mod folder of the game data changes (advanced)…", "Game data", "", "a mod folder with the rows you changed"),
             Cmd::AsmReload => i("Reload the game data", "Game data", "", "read assembly.dat and the language files again from the game folder"),
@@ -319,11 +325,11 @@ impl Cmd {
             Cmd::Duplicate | Cmd::Delete if s.view == View::Map => s.map.is_some(),
             // In the Assembly view they act on the grid's rows, Save as and Discard on its files.
             Cmd::Duplicate | Cmd::Delete | Cmd::Discard | Cmd::SaveAs if s.view == View::Assembly => s.assembly.is_some(),
-            Cmd::AsmNewRow | Cmd::AsmNewContent | Cmd::AsmVendor | Cmd::AsmSkins | Cmd::AsmExportMod | Cmd::AsmReload | Cmd::AsmFindReplace => s.view == View::Assembly && s.assembly.is_some(),
+            Cmd::AsmNewRow | Cmd::AsmNewContent | Cmd::AsmVendor | Cmd::AsmPrice | Cmd::AsmSkins | Cmd::AsmExportMod | Cmd::AsmReload | Cmd::AsmFindReplace => s.view == View::Assembly && s.assembly.is_some(),
             // There it filters the rows of the table on screen.
             Cmd::GoToObject if s.view == View::Assembly => s.assembly.is_some(),
             Cmd::MapAddActor | Cmd::MapCollision | Cmd::MapBakeLighting | Cmd::MapNewMatinee | Cmd::MapOpenMatinee | Cmd::MapMatineeKey => s.view == View::Map && s.map.is_some(),
-            Cmd::ShowMap | Cmd::ShowHome | Cmd::ShowChampions | Cmd::ShowPackages | Cmd::ShowAssembly | Cmd::ShowMod | Cmd::BuildAndInstall => s.dir.is_some(),
+            Cmd::ShowMap | Cmd::ShowHome | Cmd::ShowChampions | Cmd::ShowPackages | Cmd::ShowAssembly | Cmd::ShowMod | Cmd::BuildAndInstall | Cmd::CheckOnServer => s.dir.is_some(),
             Cmd::Rename | Cmd::CopyPath | Cmd::Duplicate | Cmd::CopyTo | Cmd::Delete | Cmd::ExportObject | Cmd::ReplaceObject | Cmd::ReplaceWith | Cmd::ExtractRaw => object,
             Cmd::FindReplace => s.open.is_some() || (s.view == View::Assembly && s.assembly.is_some()),
             Cmd::AddObject | Cmd::AddGroup | Cmd::Verify | Cmd::SaveAs | Cmd::GoToObject | Cmd::Rewrite | Cmd::PackageInfo => s.open.is_some(),
@@ -368,7 +374,7 @@ impl Studio {
                 Cmd::SaveAll => "Nothing is edited",
                 Cmd::ExportSources => "Open a script package first",
                 Cmd::ProjectFolder => "No project is open",
-                Cmd::AsmNewRow | Cmd::AsmNewContent | Cmd::AsmVendor | Cmd::AsmSkins | Cmd::AsmExportMod | Cmd::AsmReload | Cmd::AsmFindReplace => "Open Game data first",
+                Cmd::AsmNewRow | Cmd::AsmNewContent | Cmd::AsmVendor | Cmd::AsmPrice | Cmd::AsmSkins | Cmd::AsmExportMod | Cmd::AsmReload | Cmd::AsmFindReplace => "Open Game data first",
                 _ if self.dir.is_none() => "Open a game folder first",
                 _ if self.open.is_none() => "Open a package first",
                 _ => "Select an object first",
@@ -392,7 +398,7 @@ impl Studio {
                 all.sort();
                 self.save_packages(all, window, cx);
             }
-            Cmd::SaveAs | Cmd::Discard | Cmd::Duplicate | Cmd::Delete | Cmd::AsmNewRow | Cmd::AsmNewContent | Cmd::AsmVendor | Cmd::AsmSkins | Cmd::AsmExportMod | Cmd::AsmReload | Cmd::AsmFindReplace | Cmd::FindReplace if self.view == View::Assembly => {
+            Cmd::SaveAs | Cmd::Discard | Cmd::Duplicate | Cmd::Delete | Cmd::AsmNewRow | Cmd::AsmNewContent | Cmd::AsmVendor | Cmd::AsmPrice | Cmd::AsmSkins | Cmd::AsmExportMod | Cmd::AsmReload | Cmd::AsmFindReplace | Cmd::FindReplace if self.view == View::Assembly => {
                 if let Some(a) = self.assembly.clone() {
                     a.update(cx, |a, cx| match cmd {
                         Cmd::SaveAs => a.export_copies(cx),
@@ -402,6 +408,7 @@ impl Studio {
                         Cmd::AsmNewRow => a.new_row(window, cx),
                         Cmd::AsmNewContent => a.new_content(window, cx),
                         Cmd::AsmVendor => a.champion_vendor(window, cx),
+                        Cmd::AsmPrice => a.shop_price(window, cx),
                         Cmd::AsmSkins => a.skins(window, cx),
                         Cmd::AsmExportMod => a.export_mod(window, cx),
                         // ⌘H in Game data finds and replaces in its texts.
@@ -410,7 +417,7 @@ impl Studio {
                     });
                 }
             }
-            Cmd::AsmNewRow | Cmd::AsmNewContent | Cmd::AsmVendor | Cmd::AsmSkins | Cmd::AsmExportMod | Cmd::AsmReload | Cmd::AsmFindReplace => {}
+            Cmd::AsmNewRow | Cmd::AsmNewContent | Cmd::AsmVendor | Cmd::AsmPrice | Cmd::AsmSkins | Cmd::AsmExportMod | Cmd::AsmReload | Cmd::AsmFindReplace => {}
             Cmd::SaveAs => {
                 if let Some(p) = self.open.as_ref().map(|t| t.path.clone()) {
                     self.save_copy(p, cx);
@@ -442,6 +449,11 @@ impl Studio {
                 self.set_view(View::Mod, window, cx);
                 let c = self.cooker_view(window, cx);
                 c.update(cx, |c, cx| c.build_and_install(window, cx));
+            }
+            Cmd::CheckOnServer => {
+                self.set_view(View::Mod, window, cx);
+                let c = self.cooker_view(window, cx);
+                c.update(cx, |c, cx| c.check_on_server(cx));
             }
             Cmd::ShowMap => self.set_view(View::Map, window, cx),
             Cmd::Duplicate if self.view == View::Map => {

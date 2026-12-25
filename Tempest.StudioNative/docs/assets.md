@@ -47,7 +47,7 @@ mesh / skeletal mesh / sound / UI movie from a file (drop or pick; `object.add` 
 object of the kind, offered from the open package then searched), material instance (parent, then an
 image per texture parameter, each a new texture made like the one it replaces +
 `material.setTexture`), copy of any object (`object.copy` + rename), package, group, and game
-content (skin, ability, card, item, champion: `mcts.create` with the champion and template picked by
+content (skin, champion, ability, card, cosmetics, map; see [Assembly](assembly.md): `mcts.create` with the champion and template picked by
 name from `mcts.choices`, a backend method listing bots (champions = Champion Vendor 475 entries), a
 bot's devices, items or skin collections with INT names). The package `+`, Add to the package, New
 package, Add group and the Assembly's New content open it. **Scripts** section: a Lua script

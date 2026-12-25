@@ -61,7 +61,10 @@ impl Assembly {
         let mono = theme.mono_font_family.clone();
         let title = crate::studio::ui::pane_header(
             "Row",
-            div().when_some(self.selected, |d, i| d.text_xs().font_family(mono.clone()).font_weight(gpui::FontWeight::NORMAL).child(format!("#{i}"))),
+            h_flex()
+                .gap_2()
+                .when(self.sale_target().is_some(), |d| d.child(Button::new("arow-price").xsmall().ghost().icon(Icon::new(IconName::Store)).label("Shop price…").tooltip("What players pay for it, or that nobody can buy it").on_click(cx.listener(|this, _, window, cx| this.shop_price(window, cx)))))
+                .when_some(self.selected, |d, i| d.child(div().text_xs().font_family(mono.clone()).font_weight(gpui::FontWeight::NORMAL).child(format!("#{i}")))),
             &theme,
         );
         let Some(row) = &self.row else {

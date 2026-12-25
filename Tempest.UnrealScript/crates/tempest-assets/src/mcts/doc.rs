@@ -268,6 +268,29 @@ impl Doc {
         Ok(())
     }
 
+    /// Where the undo list stands, for `join_since` and `take_back_since`.
+    pub fn undo_mark(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Make every edit since `mark` one undo step called `label`.
+    pub fn join_since(&mut self, mark: usize, label: &str) {
+        if self.undo.len() > mark {
+            let edits = self.undo.split_off(mark).into_iter().map(|(_, e)| e).collect();
+            self.undo.push((label.to_string(), Undo::Many(edits)));
+        }
+    }
+
+    /// Undo every edit since `mark` for good (an operation that failed half way).
+    pub fn take_back_since(&mut self, mark: usize) -> Result<()> {
+        while self.undo.len() > mark {
+            let (_, entry) = self.undo.pop().unwrap();
+            self.apply(entry)?;
+        }
+        self.dirty = self.clean_at != Some(self.undo.len());
+        Ok(())
+    }
+
     /// File a new edit for undo: what was undone can no longer be redone.
     fn record(&mut self, label: String, entry: Undo) {
         if self.clean_at.is_some_and(|c| self.undo.len() < c) {

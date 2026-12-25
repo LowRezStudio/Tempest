@@ -32,7 +32,7 @@ pub struct Editor<'a> {
     objects: HashMap<usize, Parsed>,
     dirty: HashSet<usize>,
     was_compressed: bool,
-    obscured: bool,
+    pub(crate) obscured: bool,
     /// The whole package was regenerated (script recompile) and not saved yet.
     rebuilt: bool,
     /// Undo journal: one entry per operation (`begin_undo`), newest last.

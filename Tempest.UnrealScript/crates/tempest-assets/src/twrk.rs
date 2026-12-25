@@ -98,7 +98,10 @@ pub fn game_root(cooked: &Path) -> PathBuf {
 /// `file` relative to the game root, with `/` separators, when it lies inside it.
 pub fn relative(root: &Path, file: &Path) -> Option<String> {
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    // A file that does not exist yet (a new map's place in the game) is where its folder is.
+    let file = std::fs::canonicalize(file)
+        .or_else(|_| Ok::<_, std::io::Error>(std::fs::canonicalize(file.parent().unwrap_or(file))?.join(file.file_name().unwrap_or_default())))
+        .unwrap_or_else(|_| file.to_path_buf());
     let rel = file.strip_prefix(&root).ok()?;
     Some(rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/"))
 }

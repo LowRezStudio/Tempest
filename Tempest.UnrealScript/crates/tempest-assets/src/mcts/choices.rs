@@ -13,11 +13,12 @@ use super::workspace::Workspace;
 use super::Row;
 
 impl Workspace {
-    /// `mcts.choices {kind: "bot"|"device"|"item"|"collection", bot?, query?, limit?}` →
-    /// `[{id, name, detail}]`, named rows first.
+    /// `mcts.choices {kind: "bot"|"device"|"item"|"collection", bot?, itemType?, query?, limit?}` →
+    /// `[{id, name, detail}]`, named rows first; `itemType` keeps the items of one type.
     pub fn choices(&mut self, p: &J) -> Result<J> {
         let kind = p.get("kind").and_then(|v| v.as_str()).unwrap_or("item").to_string();
         let bot = p.get("bot").and_then(|v| v.as_u64());
+        let item_type = p.get("itemType").and_then(|v| v.as_u64());
         let query = p.get("query").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
         let limit = p.get("limit").and_then(|v| v.as_u64()).unwrap_or(200) as usize;
         if kind == "collection" {
@@ -82,7 +83,7 @@ impl Workspace {
             }
             _ => {
                 for (&id, (_, r)) in &lk.items {
-                    if bot.is_some() && r.num(ref_bot_t) != bot {
+                    if (bot.is_some() && r.num(ref_bot_t) != bot) || (item_type.is_some() && r.num(type_t) != item_type) {
                         continue;
                     }
                     let owner = r.num(ref_bot_t).and_then(|b| lk.bots.get(&b)).map(|(_, b)| text(b)).unwrap_or_default();

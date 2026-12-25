@@ -176,6 +176,7 @@ pub fn set(cx: &mut App) {
             name: "Mod".into(),
             items: vec![
                 item(Cmd::BuildAndInstall),
+                item(Cmd::CheckOnServer),
                 item(Cmd::ShowMod),
                 MenuItem::separator(),
                 item(Cmd::NewProject),
@@ -212,6 +213,7 @@ pub fn set(cx: &mut App) {
                     vec![
                         item(Cmd::AsmNewRow),
                         item(Cmd::AsmNewContent),
+                        item(Cmd::AsmPrice),
                         item(Cmd::AsmVendor),
                         item(Cmd::AsmSkins),
                         MenuItem::separator(),

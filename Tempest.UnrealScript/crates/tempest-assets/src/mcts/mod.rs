@@ -29,7 +29,9 @@
 //! kind does not match the field's type class.
 
 pub mod choices;
+pub mod content;
 pub mod create;
+pub mod sale;
 pub mod skins;
 pub mod sounds;
 pub mod delta;

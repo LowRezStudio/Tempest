@@ -36,7 +36,7 @@ Assembly view (`assembly.rs` the entity, model and edits; `assembly/side.rs`, `g
   valid value names, Pick…, each message in every language file (edited, added where missing,
   opened in its `Lang_*.dat`), **Used by** on demand (`mcts.usages`: Find, then rows by path, field
   and label; a click goes to the nested row, ⌘-click a new tab).
-- Toolbar: New content, New row, Duplicate, Delete, columns, ⋯ (copy/paste, Skins, Champion vendor,
+- Toolbar: New content, New row, Duplicate, Delete, columns, ⋯ (copy/paste, Shop price, Skins, Champion vendor,
   Export a mod, Export copies of the changed files, Reload, Undo with its label, Discard), Save….
   Commands (`Cmd::Asm*`, and Duplicate/Delete/Discard/Export a copy act on the grid in this view);
   ⌘P lists the tables, ⌘⇧O filters the rows of the table on screen.
@@ -48,11 +48,34 @@ Assembly view (`assembly.rs` the entity, model and edits; `assembly/side.rs`, `g
   `state_json` with the selected row's cells); probes `asm-grid`, `asm-row`, `table-<name>`;
   `studio_state.assembly` is the same state.
 
-New content is the Create wizard (`wizard.rs`, content kinds): champion and template by name, then
+New content is the Create wizard (`wizard.rs`, content kinds: skin, champion, ability, card,
+cosmetic, map). The first page has the common cosmetics; **More cosmetics** opens a page of all of them (`COSMETICS`: title, avatar, loading frame
+and screen, death card, spray, emote, death stamp, announcer, music, mount, MVP pose, other item),
+each offering templates of its own type (`item_type`, `mcts.choices {itemType}`); `keeps` says what
+stays the template's (an emote's animation, an announcer's voice). The Picture step (optional; not
+for titles, which share one icon) shows the picture to replace and its size (`mcts.picture`).
+**Show it to players** is `listed`. **Map** takes a `.upk`, a name, a mode and a folder: the
+project's `maps/` (not `mod-files/`, which ships whole besides the listed files); the file name comes
+from `map_file`. Making content does not close the wizard: `Studio::content_made` marks the packages
+that got pictures as changed, and the last page (`Made`) lists the files, the warnings and what
+`mcts.check` found, with Show it and Make another. Skins and champions keep the template's pictures.
+Driver: `wizard picture <path>|listed on|off|sale usual|never|<currency>=<price> …|mode <id>|
+folder <path>|another`.
+
+**Shop price** (`sale.rs`, `SaleForm`): the server's usual price, a price in any currencies
+(`mcts.currencies`), or nobody can buy it. The wizard's Details step asks for skins, champions and
+shown cosmetics (`sale` in `mcts.create`); **Shop price…** (`Cmd::AsmPrice`, the row pane, the row
+menu, ⋯) changes it for the selected item or champion (`mcts.sale`, `mcts.setSale`: one undo step).
+Driver: `assembly shop-price`, then `assembly sale usual|never|<currency>=<price> …`.
+
+The other steps: champion and template by name, then
 name, short description, description, slot (picked from the valid values or typed), a skin's part
 names (from `mcts.collection`, following the skin's name until edited, `rename_part`), and the id
 range for new content (`prefs.id_range`, applied with `mcts.idRange` when the assembly opens, kept
-in workspace files, next ids shown from `mcts.nextIds`). Champion vendor (`mcts.vendor`/
+in workspace files, next ids shown from `mcts.nextIds`). A new champion while all 60 champion select
+buttons are taken asks which champion to hide (`mcts.vendor`, sent as `hide`; driver `wizard hide
+<bot>`). What `mcts.create` adds besides the rows, and `mcts.check`: [UnrealScript assembly
+reference](../../Tempest.UnrealScript/docs/assembly.md). Champion vendor (`mcts.vendor`/
 `vendorAdd`).
 
 **Find and replace in the game's texts** (`assembly/texts.rs`, Game data menu, ⌘H in Game data):

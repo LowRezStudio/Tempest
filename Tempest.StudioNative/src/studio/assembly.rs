@@ -331,6 +331,8 @@ pub struct Assembly {
     /// The cursor's column is scrolled into view at the next frame.
     reveal_col: bool,
     row_scroll: gpui::ScrollHandle,
+    /// The form of the open Shop price dialog, for the test driver.
+    sale_form: Option<gpui::WeakEntity<crate::studio::sale::SaleForm>>,
     /// ⌘B / ⌘J and the compact layout (the window's).
     panes: super::layout::Shared,
     /// The files and row panes' widths when the view opened.
@@ -434,6 +436,7 @@ impl Assembly {
             hscroll: gpui::ScrollHandle::new(),
             reveal_col: false,
             row_scroll: gpui::ScrollHandle::new(),
+            sale_form: None,
             panes,
             sizes,
             focus: cx.focus_handle(),
@@ -1971,6 +1974,12 @@ impl Assembly {
             "new-content" => self.new_content(window, cx),
             "vendor" => self.champion_vendor(window, cx),
             "skins" => self.skins(window, cx),
+            "shop-price" => self.shop_price(window, cx),
+            // In the open Shop price dialog: usual, never or <currency>=<price> …
+            "sale" => {
+                let form = self.sale_form.as_ref().and_then(|f| f.upgrade()).ok_or("the Shop price dialog is not open")?;
+                form.update(cx, |f, cx| f.drive(rest, window, cx));
+            }
             "export-mod" => self.export_mod(window, cx),
             "champions-only" => self.toggle_champions_only(cx),
             "sort" => self.set_sort(rest.to_string(), cx),

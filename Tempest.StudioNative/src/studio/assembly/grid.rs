@@ -468,6 +468,9 @@ impl Assembly {
                 menu = menu.item(item(format!("Go to the {} row", short(ref_of(&name).map(|r| r.0).unwrap_or_default())), Box::new(move |a, w, cx| a.follow(&field, &v, false, w, cx))));
             }
         }
+        if !many && self.sells_rows() {
+            menu = menu.item(item("Shop price…".into(), Box::new(|a, w, cx| a.shop_price(w, cx))));
+        }
         menu.separator()
             .item(item(format!("{}    {}", if many { "Copy the rows" } else { "Copy the row" }, key_hint("⌘C")), Box::new(|a, _, cx| a.copy_rows(cx))))
             .item(item("Copy as tab-separated text".into(), Box::new(|a, _, cx| a.copy_tsv(cx))))
@@ -879,6 +882,7 @@ impl Assembly {
                         .separator();
                     if in_assembly {
                         menu = menu
+                            .item(item("Shop price…".into(), |a, w, cx| a.shop_price(w, cx)).disabled(!has_selected))
                             .item(item("Skins…".into(), |a, w, cx| a.skins(w, cx)))
                             .item(item("Champion vendor…".into(), |a, w, cx| a.champion_vendor(w, cx)))
                             .item(item("Export a mod from the changes…".into(), |a, w, cx| a.export_mod(w, cx)))

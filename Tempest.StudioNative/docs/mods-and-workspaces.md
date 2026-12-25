@@ -11,7 +11,7 @@ Mod view (`cooker.rs`, `account.rs`, `modmeta.rs`), laid out like the website's 
 with the mod's icon (initials on a tone when it has none), name and facts, Name this mod… (an
 unnamed mod), Remove from game (shown once `mod list --json` finds the mod installed here; also in
 ⋯; `mod remove` by the installed name), Play in Tempest Launcher (`tempest://`: the Launcher owns
-launching), ⋯ (Build only…, Install here anyway, Install elsewhere…, Save a copy…, Remove from game,
+launching), ⋯ (Build only…, Check on a server, Install here anyway, Install elsewhere…, Save a copy…, Remove from game,
 Publish…) and **Build & install** (a fast build, into a temporary folder for an unnamed mod, then
 `mod install` into this game unless files saved in place would hide whether the mod works); tabs
 Files (game files you changed, each named in words with its counts on its line: `mod.preview`
@@ -34,6 +34,13 @@ or Specific (clicks pick and unpick), on a timeline of every patch in the Launch
 `patches`/`patchFrom`/`patchTo` and sent as `--patch`/`--from`/`--to`;
 signing and account); a right column on every tab with the mod card as the mod list shows it,
 Publish… (Publish tab), the problems with a way to each fix, and the last build with its log.
+**On a server** (`cooker/server.rs`, right column): where the mod is installed and why. Automatic
+unless a side is picked under Details ▸ Advanced (`Meta::side` empty): `side_of` says `both` for game
+data, server scripts, maps and new packages a server keeps, else `client` (left out of the manifest).
+**Check on a server** (`Cmd::CheckOnServer`, also in ⋯ and the Mod menu) builds the mod into a
+temporary package (`Purpose::Check`; the last build stays) and runs `tempest server check-mods` on
+the game folder: what is stripped, what only players load, files and mods that are missing. It needs
+no server and changes nothing.
 Underneath: `mod.changes` per game file (re-read whenever `backend::EDITS` moves), source and delta/whole choice, `mod.preview`, a `…` menu per file (show the
 changes, leave out, whole file, Discard my edits, Forget the copy, remove from the list or project:
 `dismissed` by modified time), Other files (Add files…: Lua → `scripts/`, DLLs → `dlls/64/`,

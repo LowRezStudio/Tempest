@@ -117,7 +117,11 @@ impl Workspace {
             device: item,
             skin: item,
             bot: self.after(self.max_of("DATA_SET_BOTS", "BOT_ID")?)?,
-            res: self.after(self.max_of("DATA_SET_RESOURCES", "RES_ID")?)?,
+            // The ids a map can have are left to the maps (`content.rs`).
+            res: match self.id_range {
+                Some(_) => self.after(self.max_of("DATA_SET_RESOURCES", "RES_ID")?)?,
+                None => (self.max_of("DATA_SET_RESOURCES", "RES_ID")? + 1).max(super::content::MAX_MAP_ID + 1),
+            },
             icon: self.after(self.max_of("DATA_SET_ICONS", "ICON_ID")?)?,
             fx: self.after(self.max_of("DATA_SET_SPECIAL_FX", "FX_ID")?)?,
             msg: self.after(msg)?,
@@ -303,10 +307,47 @@ impl Workspace {
         Ok(json!({ "itemId": new_id, "messages": msgs, "item": [["DATA_SET_ITEMS", at]], "skin": sat.map(|i| json!([["DATA_SET_SKINS", i]])) }))
     }
 
+    /// The `DEFAULT_*_ITEM_ID` fields of bot row `at` that name an item.
+    fn default_items(&self, at: usize) -> Result<Vec<(u16, u64)>> {
+        Ok(self
+            .row_of("DATA_SET_BOTS", at)?
+            .entries
+            .iter()
+            .filter_map(|(t, v)| match v {
+                Value::Num(n) if *n > 0 => Some((*t, *n)),
+                _ => None,
+            })
+            .filter(|(t, _)| {
+                let name = self.tokens.name(*t);
+                name.starts_with("DEFAULT_") && name.ends_with("_ITEM_ID")
+            })
+            .collect())
+    }
+
+    /// The props of an item that name the items it is made of: `(prop row, item)`.
+    pub(super) fn part_props(&self, item: &Row) -> Result<Vec<(usize, u64)>> {
+        /// "ACC Association" (a skin's head) and "Weapon Association".
+        const PARTS: [u64; 2] = [2117, 2120];
+        let (id_t, value_t) = (self.t("PROP_ID")?, self.t("VALUE")?);
+        let Some(props) = item.rows(self.t("DATA_SET_ITEM_PROPS")?) else { return Ok(Vec::new()) };
+        Ok(props
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.num(id_t).is_some_and(|id| PARTS.contains(&id)))
+            .filter_map(|(i, r)| {
+                // Every prop's value is a float (or its text), ids included.
+                let v = super::value_json(&self.tokens, value_t, r.get(value_t)?);
+                let id = v.as_f64().or_else(|| v.as_str()?.trim().parse().ok())? as u64;
+                (id > 0).then_some((i, id))
+            })
+            .collect())
+    }
+
     /// Clone a champion: the bot row, one new device per slot (clones of
     /// the template's), its Character Class and Weapon items and its
-    /// default skin, every one on the new bot id.
-    fn create_champion(&mut self, template: u64, name: &str, desc: &str, ids: &mut NextIds) -> Result<J> {
+    /// default skin, every one on the new bot id. `REFERENCE_NAME` stays the
+    /// template's: the game finds the champion's packages and classes by it.
+    fn create_champion(&mut self, template: u64, name: &str, desc: &str, listed: bool, ids: &mut NextIds) -> Result<J> {
         let bi = self.find_row("DATA_SET_BOTS", "BOT_ID", template)?.ok_or_else(|| Error::Format(format!("no bot {template}")))?;
         let new_bot = ids.bot;
         ids.bot += 1;
@@ -317,8 +358,6 @@ impl Workspace {
         rewrite.insert(self.t("REF_BOT_ID")?, new_bot);
         let mut bot = self.clone_row(&self.row_of("DATA_SET_BOTS", bi)?, &rewrite, &mut HashMap::new());
         let msgs = self.name_messages(&mut bot, "BOT", name, desc, "", &mut ids.msg)?;
-        let ref_name_t = self.t("REFERENCE_NAME")?;
-        bot.set(ref_name_t, Value::Str(name.replace(' ', "").into()));
         // Devices: one clone per slot, the bot's device list rewritten.
         let mut devices = Vec::new();
         let mut map: HashMap<u64, u64> = HashMap::new();
@@ -359,19 +398,32 @@ impl Workspace {
         const CHAMPION_VENDOR: u64 = 475;
         const WEAPON: u64 = 15041;
         const SKIN: u64 = 10230;
-        let mut skin_done = false;
+        // What the bot wears by default, and what that skin is made of (its
+        // head and weapon are named by its props). Without a default skin:
+        // the champion's first one.
+        let defaults = self.default_items(bat)?;
+        let worn: Vec<u64> = {
+            let mut worn: Vec<u64> = defaults.iter().map(|(_, id)| *id).collect();
+            let is_skin = |id: &u64| item_rows.iter().any(|r| r.num(item_id_t) == Some(*id) && r.num(type_t) == Some(SKIN));
+            if !worn.iter().any(is_skin) {
+                worn.extend(item_rows.iter().find(|r| r.num(ref_bot_t) == Some(template) && r.num(type_t) == Some(SKIN)).and_then(|r| r.num(item_id_t)));
+            }
+            for r in item_rows.iter().filter(|r| r.num(item_id_t).is_some_and(|id| worn.contains(&id))).collect::<Vec<_>>() {
+                worn.extend(self.part_props(r)?.into_iter().map(|(_, id)| id));
+            }
+            worn
+        };
+        // Copies of items by the item they are made from.
+        let mut copies: HashMap<u64, (u64, J)> = HashMap::new();
         let mut class_item: Option<u64> = None;
         let mut template_class_item: Option<u64> = None;
-        for r in item_rows.iter().filter(|r| r.num(ref_bot_t) == Some(template)) {
+        for r in &item_rows {
             let ty = r.num(type_t).unwrap_or(0);
-            let keep = ty == CHARACTER_CLASS || ty == WEAPON || (ty == SKIN && !skin_done);
-            if !keep {
+            let old = r.num(item_id_t).unwrap_or(0);
+            let own = r.num(ref_bot_t) == Some(template) && (ty == CHARACTER_CLASS || ty == WEAPON);
+            if !own && !worn.contains(&old) {
                 continue;
             }
-            if ty == SKIN {
-                skin_done = true;
-            }
-            let old = r.num(item_id_t).unwrap_or(0);
             if ty == CHARACTER_CLASS {
                 template_class_item = Some(old);
             }
@@ -389,17 +441,38 @@ impl Workspace {
             if ty == CHARACTER_CLASS {
                 class_item = created["itemId"].as_u64();
             }
+            if let Some(new) = created["itemId"].as_u64() {
+                copies.insert(old, (new, created["item"].clone()));
+            }
             items.push(created);
+        }
+        // The new champion wears the copies, made of the copied parts.
+        let tokens = self.tokens.clone();
+        let bots_t = self.t("DATA_SET_BOTS")?;
+        for (field, old) in defaults {
+            if let Some((new, _)) = copies.get(&old) {
+                self.doc_mut("assembly")?.set(&tokens, &[(bots_t, bat)], field, &json!(new))?;
+            }
+        }
+        let (props_t, value_t) = (self.t("DATA_SET_ITEM_PROPS")?, self.t("VALUE")?);
+        for (_, at) in copies.values() {
+            let path = self.path(Some(at))?;
+            for (i, old) in self.part_props(self.doc("assembly")?.row_at(&path)?)? {
+                let Some((new, _)) = copies.get(&old) else { continue };
+                let mut path = path.clone();
+                path.push((props_t, i));
+                self.doc_mut("assembly")?.set_text(&tokens, &path, value_t, &new.to_string())?;
+            }
         }
         // The client builds its champion list (lobby, champion select) from
         // the "Champion Vendor" loot table, not from the bots: one entry per
         // Character Class item. Without an entry the champion exists but is
         // never listed.
-        let vendor = match class_item {
+        let vendor = match class_item.filter(|_| listed) {
             Some(item) => self.add_vendor_entry(CHAMPION_VENDOR, template_class_item, item)?,
             None => None,
         };
-        Ok(json!({ "botId": new_bot, "messages": msgs, "bot": [["DATA_SET_BOTS", bat]], "devices": devices, "items": items, "vendor": vendor }))
+        Ok(json!({ "botId": new_bot, "messages": msgs, "bot": [["DATA_SET_BOTS", bat]], "devices": devices, "items": items, "classItem": class_item, "vendor": vendor }))
     }
 
     /// A fresh value for the id column `key` of `doc`: one past the largest
@@ -632,6 +705,11 @@ impl Workspace {
     /// SORT_ORDER. The path of the new entry, or None when the table does
     /// not exist.
     pub(super) fn add_vendor_entry(&mut self, table: u64, like: Option<u64>, item: u64) -> Result<Option<J>> {
+        self.add_vendor_entry_without(table, like, item, &[])
+    }
+
+    /// [`Self::add_vendor_entry`], leaving `without` out of the copied entry.
+    pub(super) fn add_vendor_entry_without(&mut self, table: u64, like: Option<u64>, item: u64, without: &[&str]) -> Result<Option<J>> {
         let Some(ti) = self.find_row("DATA_SET_LOOT_TABLES", "LOOT_TABLE_ID", table)? else { return Ok(None) };
         let tables_t = self.t("DATA_SET_LOOT_TABLES")?;
         let entries_t = self.t("DATA_SET_LOOT_TABLE_ITEMS")?;
@@ -651,11 +729,12 @@ impl Workspace {
             .cloned();
         // An entry may carry its own name/description messages; those are
         // the template champion's, not the new one's.
-        let own_msgs: Vec<u16> = ["NAME_MSG_ID", "DESC_MSG_ID", "SHORT_DESC_MSG_ID"].iter().filter_map(|f| self.tokens.token(f)).collect();
+        let own_msgs: Vec<u16> = ["NAME_MSG_ID", "DESC_MSG_ID", "SHORT_DESC_MSG_ID"].iter().chain(without).filter_map(|f| self.tokens.token(f)).collect();
         let mut row = match template {
             Some(r) => {
                 let mut r = self.clone_row(&r, &HashMap::new(), &mut HashMap::new());
                 r.entries.retain(|(t, _)| !own_msgs.contains(t));
+                super::sale::without_price(self, &mut r);
                 r
             }
             None => {
@@ -666,7 +745,7 @@ impl Workspace {
             }
         };
         Self::set_num(&mut row, item_t, item);
-        Self::set_num(&mut row, entry_t, self.max_nested("DATA_SET_LOOT_TABLES", "LOOT_TABLE_ITEM_ID")? + 1);
+        Self::set_num(&mut row, entry_t, self.after(self.max_nested("DATA_SET_LOOT_TABLES", "LOOT_TABLE_ITEM_ID")?)?);
         Self::set_num(&mut row, sort_t, entries.iter().filter_map(|e| e.num(sort_t)).max().map(|m| m + 1).unwrap_or(0));
         row.set(active_t, Value::Str("y".into()));
         let tokens = self.tokens.clone();
@@ -675,7 +754,7 @@ impl Workspace {
     }
 
     /// `mcts.vendor`: the Champion Vendor loot table (475) against the
-    /// champion bots: `{table, total, active, listed: [{bot, item, active}],
+    /// champion bots: `{table, total, active, buttons, listed: [{bot, name, item, active}],
     /// missing: [{bot, name, item}]}`. `missing` are the bots of champion
     /// type with a Character Class item that has no entry (an entry is what
     /// makes the client list a champion).
@@ -689,7 +768,7 @@ impl Workspace {
         let active_t = self.t("ACTIVE_FLAG")?;
         let doc = self.doc("assembly")?;
         let Some(ti) = self.find_row("DATA_SET_LOOT_TABLES", "LOOT_TABLE_ID", CHAMPION_VENDOR)? else {
-            return Ok(json!({ "table": CHAMPION_VENDOR, "index": null, "total": 0, "active": 0, "listed": [], "missing": [] }));
+            return Ok(json!({ "table": CHAMPION_VENDOR, "index": null, "total": 0, "active": 0, "buttons": super::content::SELECT_BUTTONS, "listed": [], "missing": [] }));
         };
         let entries: Vec<Row> = self.row_of("DATA_SET_LOOT_TABLES", ti)?.rows(self.t("DATA_SET_LOOT_TABLE_ITEMS")?).cloned().unwrap_or_default();
         // Character Class items per bot (a champion can have several; one in
@@ -704,18 +783,22 @@ impl Workspace {
                 }
             }
         }
-        let listed: Vec<J> = entries
-            .iter()
-            .map(|e| {
-                let item = e.num(item_t).unwrap_or(0);
-                json!({ "bot": bot_of.get(&item), "item": item, "active": e.str(active_t) == Some("y") })
-            })
-            .collect();
         let in_vendor: std::collections::HashSet<u64> = entries.iter().filter_map(|e| e.num(item_t)).collect();
         let bot_id_t = self.t("BOT_ID")?;
         let bot_type_t = self.t("BOT_TYPE_VALUE_ID")?;
         let name_t = self.t("REFERENCE_NAME")?;
         let msg_t = self.t("NAME_MSG_ID")?;
+        let name_of = |bot: u64| -> Result<String> {
+            let Some(i) = self.find_row("DATA_SET_BOTS", "BOT_ID", bot)? else { return Ok(String::new()) };
+            let row = self.row_of("DATA_SET_BOTS", i)?;
+            Ok(self.message_text(row.num(msg_t)).unwrap_or_else(|| row.str(name_t).unwrap_or("").to_string()))
+        };
+        let mut listed: Vec<J> = Vec::new();
+        for e in &entries {
+            let item = e.num(item_t).unwrap_or(0);
+            let bot = bot_of.get(&item).copied();
+            listed.push(json!({ "bot": bot, "name": bot.map(name_of).transpose()?, "item": item, "active": e.str(active_t) == Some("y") }));
+        }
         let mut missing: Vec<J> = Vec::new();
         for b in doc.marshal.root.rows(self.t("DATA_SET_BOTS")?).map(|v| v.as_slice()).unwrap_or(&[]) {
             if b.num(bot_type_t) != Some(CHAMPION) {
@@ -735,6 +818,7 @@ impl Workspace {
             "index": ti,
             "total": entries.len(),
             "active": entries.iter().filter(|e| e.str(active_t) == Some("y")).count(),
+            "buttons": super::content::SELECT_BUTTONS,
             "listed": listed,
             "missing": missing,
         }))
@@ -774,35 +858,78 @@ impl Workspace {
         doc.marshal.root.rows(set)?.iter().find(|r| r.num(msg_id) == Some(id)).and_then(|r| r.str(message)).map(|s| s.to_string())
     }
 
-    /// `mcts.create`: `{kind: device|card|item|champion|skin, template: <id>,
-    /// name, description, shortDescription?, bot?, slot?, itemType?, names?}`
-    /// (`skin`: the template is a collection item of loot table 1076, see
-    /// `skins.rs`).
+    /// `mcts.create`: `{kind: device|card|item|champion|skin|map, template:
+    /// <id>, name, description, shortDescription?, bot?, slot?, itemType?,
+    /// names?, listed?, sale?, iconResource?, screenResource?, hide?}` (`skin`: the template is a
+    /// collection item of loot table 1076, see `skins.rs`; `map`: `file`
+    /// instead of a template, see `content.rs`).
+    ///
+    /// The result is complete: an item is put in the store lists of the item
+    /// it is made from (`listed: false` leaves it out), `iconResource` (a
+    /// texture or movie as resources name it) becomes its icon, and a
+    /// champion gets its champion select button, which `hide: <bot>` takes
+    /// from another champion when all of them are taken. `sale` is what
+    /// players pay for it (`sale.rs`). One undo step per
+    /// file; nothing is changed when it fails.
     pub fn create(&mut self, p: &J) -> Result<J> {
-        let kind = p.get("kind").and_then(|v| v.as_str()).unwrap_or("device");
-        let template = p.get("template").and_then(|v| v.as_u64()).ok_or_else(|| Error::Format("missing template id".into()))?;
+        let kind = p.get("kind").and_then(|v| v.as_str()).unwrap_or("device").to_string();
         let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("New").to_string();
+        let mut out = self.one_step(&format!("create {kind} {name}"), |ws| ws.create_kind(&kind, &name, p))?;
+        out["kind"] = json!(kind);
+        Ok(out)
+    }
+
+    fn create_kind(&mut self, kind: &str, name: &str, p: &J) -> Result<J> {
+        if kind == "map" {
+            return self.create_map(name, p);
+        }
+        let template = p.get("template").and_then(|v| v.as_u64()).ok_or_else(|| Error::Format("missing template id".into()))?;
         let desc = p.get("description").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let short = p.get("shortDescription").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let bot = p.get("bot").and_then(|v| v.as_u64());
         let slot = p.get("slot").and_then(|v| v.as_u64());
         let item_type = p.get("itemType").and_then(|v| v.as_u64());
+        let listed = p.get("listed").and_then(|v| v.as_bool()).unwrap_or(true);
+        let icon = p.get("iconResource").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
         let mut ids = self.next_ids()?;
         let mut out = match kind {
-            "device" | "card" => self.create_device(template, &name, &desc, &short, bot, slot, &mut ids)?,
-            "item" => self.create_item(template, &name, &desc, &short, bot, item_type, &mut ids)?,
-            "champion" => self.create_champion(template, &name, &desc, &mut ids)?,
+            "device" | "card" => self.create_device(template, name, &desc, &short, bot, slot, &mut ids)?,
+            "item" => {
+                let mut out = self.create_item(template, name, &desc, &short, bot, item_type, &mut ids)?;
+                if let Some(item) = out["itemId"].as_u64().filter(|_| listed) {
+                    out["listed"] = json!(self.list_item(template, item)?);
+                }
+                out
+            }
+            "champion" => {
+                if listed {
+                    self.free_select_button(p.get("hide").and_then(|v| v.as_u64()))?;
+                }
+                self.create_champion(template, name, &desc, listed, &mut ids)?
+            }
             "skin" => {
                 let names: HashMap<u64, String> = p
                     .get("names")
                     .and_then(|v| v.as_object())
                     .map(|m| m.iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.as_str()?.to_string()))).collect())
                     .unwrap_or_default();
-                self.create_skin(template, &name, bot, &names, &mut ids)?
+                self.create_skin(template, name, bot, &names, &mut ids)?
             }
             other => return Err(Error::Format(format!("unknown kind {other}"))),
         };
-        out["kind"] = json!(kind);
+        if let Some(resource) = icon {
+            if !matches!(kind, "device" | "card" | "item") {
+                return Err(Error::Format(format!("a {kind} cannot be given an icon yet")));
+            }
+            out["icon"] = self.give_icon(template, resource, &out, &mut ids)?;
+        }
+        if let Some(sale) = p.get("sale").filter(|v| listed && !v.is_null()) {
+            let item = ["classItem", "itemId"].iter().find_map(|k| out[*k].as_u64()).ok_or_else(|| Error::Format(format!("a {kind} is not something shops sell")))?;
+            self.sell(item, &super::sale::Sale::from_json(sale)?)?;
+        }
+        if let Some(resource) = p.get("screenResource").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            self.give_screen(template, resource, &out["item"], &mut ids)?;
+        }
         Ok(out)
     }
 

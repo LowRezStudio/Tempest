@@ -51,6 +51,7 @@ mod texture;
 pub(crate) mod ui;
 mod updates;
 mod welcome;
+mod sale;
 mod wizard;
 mod mcp_tools;
 mod workspace;

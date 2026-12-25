@@ -16,7 +16,8 @@ use gpui_component::{h_flex, v_flex, ActiveTheme, Sizable, WindowExt};
 use serde_json::{json, Value as J};
 
 use super::Assembly;
-use crate::studio::dialogs::footer;
+use crate::studio::dialogs::{footer, footer_with_reason};
+use crate::studio::sale::SaleForm;
 use crate::studio::Tone;
 
 fn input(window: &mut Window, cx: &mut App, value: String, placeholder: &str) -> Entity<InputState> {
@@ -95,6 +96,107 @@ impl Assembly {
                                 .child(div().id("vendor").max_h(px(360.0)).overflow_y_scroll().child(list)),
                         )
                 });
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the rows on screen are items or champions.
+    pub(super) fn sells_rows(&self) -> bool {
+        self.doc.as_deref() == Some("assembly") && (self.columns.iter().any(|c| c.name == "ITEM_ID") || (self.path.is_empty() && self.table.as_deref() == Some("DATA_SET_BOTS")))
+    }
+
+    /// The item or champion of the selected row, for `mcts.sale`.
+    pub(super) fn sale_target(&self) -> Option<J> {
+        if self.doc.as_deref() != Some("assembly") {
+            return None;
+        }
+        let row = self.row.as_ref()?;
+        let id = |name: &str| row.fields.iter().find(|f| f.name == name).and_then(|f| f.value.as_u64()).filter(|id| *id != 0);
+        if self.path.is_empty() && self.table.as_deref() == Some("DATA_SET_BOTS") {
+            return id("BOT_ID").map(|bot| json!({ "bot": bot }));
+        }
+        id("ITEM_ID").map(|item| json!({ "item": item }))
+    }
+
+    /// What players pay for the selected item or champion, if anyone can buy it.
+    pub(in crate::studio) fn shop_price(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.sale_target() else {
+            self.toast(Tone::Info, "Select the row of an item or a champion first", cx);
+            return;
+        };
+        let backend = self.backend.clone();
+        let me = cx.entity().downgrade();
+        let handle = window.window_handle();
+        cx.spawn(async move |_, cx| {
+            let r = backend.call("mcts.sale", target).await;
+            let _ = cx.update_window(handle, |_, window, cx| {
+                let v = match r {
+                    Ok(r) => r.json,
+                    Err(e) => {
+                        let _ = me.update(cx, |this, cx| this.toast(Tone::Error, e, cx));
+                        return;
+                    }
+                };
+                let item = v["item"].clone();
+                let name = v["name"].as_str().filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| format!("Item {item}"));
+                let shops = v["shops"].as_u64().unwrap_or(0);
+                let can_list = v["canList"].as_bool().unwrap_or(false);
+                let form = cx.new(|cx| {
+                    let mut f = SaleForm::new(window, cx);
+                    f.set_currencies(&v["currencies"], cx);
+                    f.set(&v["sale"], window, cx);
+                    f
+                });
+                let _ = me.update(cx, |this, _| this.sale_form = Some(form.downgrade()));
+                window.open_dialog(cx, move |dialog, window, cx| {
+                    let theme = cx.theme().clone();
+                    let sale = form.read(cx).sale(cx);
+                    let (me, item) = (me.clone(), item.clone());
+                    let reason = match &sale {
+                        _ if shops == 0 && !can_list => "No shop of the game sells this type of item".to_string(),
+                        Err(e) => e.clone(),
+                        Ok(_) => String::new(),
+                    };
+                    let about = match shops {
+                        0 if can_list => "No shop has it yet. Saving puts it in the shop of its type.".to_string(),
+                        0 => reason.clone(),
+                        1 => "One shop list has it.".to_string(),
+                        n => format!("{n} shop lists have it. The price goes for all of them."),
+                    };
+                    let ready = reason.is_empty();
+                    dialog
+                        .title(format!("Shop price of {name}"))
+                        .w(px(520.0))
+                        .max_w(window.viewport_size().width * 0.94)
+                        .child(v_flex().gap_3().child(div().text_xs().text_color(theme.muted_foreground).child(about)).child(form.clone()))
+                        .footer(footer_with_reason("Save", false, ready, reason, move |window, cx| {
+                            let Ok(sale) = &sale else { return };
+                            window.close_dialog(cx);
+                            let _ = me.update(cx, |this, cx| this.set_sale(item.clone(), sale.clone(), cx));
+                        }))
+                });
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn set_sale(&mut self, item: J, sale: J, cx: &mut Context<Self>) {
+        let call = self.backend.call("mcts.setSale", json!({ "item": item, "sale": sale }));
+        cx.spawn(async move |this, cx| {
+            let r = call.await;
+            let _ = this.update(cx, |this, cx| match r {
+                Ok(r) => {
+                    let name = r.json["name"].as_str().filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| format!("Item {}", r.json["item"]));
+                    let what = match &r.json["sale"] {
+                        J::String(s) if s == "never" => "cannot be bought any more",
+                        J::String(_) => "sells at the server's usual price",
+                        _ => "sells at your price",
+                    };
+                    this.toast(Tone::Success, format!("{name} {what}"), cx);
+                    this.reopen(cx);
+                }
+                Err(e) => this.toast(Tone::Error, format!("Could not set the price: {e}"), cx),
             });
         })
         .detach();

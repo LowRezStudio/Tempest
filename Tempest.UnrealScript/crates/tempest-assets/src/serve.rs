@@ -39,6 +39,8 @@ use crate::audio;
 use crate::mcts;
 use crate::pathindex::{self, path_hash, Owners, SearchIndex};
 
+mod content;
+
 type Res<T> = Result<T, Box<dyn Error>>;
 
 /// A folder's shader code storages (SM3, SM5), shared with the calls that read them.
@@ -824,7 +826,12 @@ impl Server {
             "swf.timeline" => self.swf_timeline(p),
             "swf.preview" => self.swf_preview(p),
             "mcts.nextIds" => Ok(self.mcts_mut()?.next_ids_json()?),
-            "mcts.create" => Ok(self.mcts_mut()?.create(p)?),
+            "mcts.create" => self.mcts_create(p),
+            "mcts.check" => self.mcts_check(p),
+            "mcts.sale" => Ok(self.mcts()?.sale(p)?),
+            "mcts.currencies" => Ok(self.mcts()?.currencies_json()?),
+            "mcts.setSale" => Ok(self.mcts_mut()?.set_sale(p)?),
+            "mcts.picture" => self.mcts_picture(p),
             "mcts.serverRows" => Ok(self.mcts()?.server_rows(p)?),
             "mcts.vendor" => Ok(self.mcts()?.vendor()?),
             "mcts.vendorAdd" => Ok(self.mcts_mut()?.vendor_add(p)?),
