@@ -278,6 +278,12 @@ const CLIENT_ONLY: [&str; 10] = [
     "ui", "lobby", "trans", "spectator", "spray", "emote", "announcer", "vox", "vgs", "deathstamp",
 ];
 
+/// The game's own packages that run such a word into another one.
+const CLIENT_ONLY_JOINED: [&str; 11] = [
+    "gameui", "lobbyui", "globalui", "spectatorui", "spectatorrefs", "lobbyrefs",
+    "globaltransition", "globalemoteassets", "sprayassets", "announcerpackassets", "deathstampassets",
+];
+
 const PRELOADED: [&str; 14] = [
     "core", "engine", "startup", "gfxui", "ipdrv", "gameframework", "platformcommon",
     "windrv", "vivox", "tggame", "tgclient", "battlegame", "battleclient", "tggamecontent",
@@ -289,13 +295,23 @@ fn strip_upk_stem(file: &str) -> &str {
         .unwrap_or(file)
 }
 
+/// Whether a lower-case name is a map's: `<name>_p`, with a version after it or not.
+pub fn is_map(stem: &str) -> bool {
+    let name = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+    let name = if name.len() < stem.len() { name.strip_suffix("_v").or_else(|| name.strip_suffix('v')).unwrap_or(stem) } else { stem };
+    name.ends_with("_p")
+}
+
 /// Whether a package is only loaded by a screen (`_UI_`, lobby, voice lines…).
+/// The parts of the name between underscores count, not any run of letters:
+/// `Ruins` holds "ui". `ServerContent.IsClientOnlyPackage` of the CLI is the
+/// same rule; `data/client-only-packages.txt` holds examples both are tested on.
 pub fn client_only(file: &str) -> bool {
     let stem = strip_upk_stem(file).to_ascii_lowercase();
-    if stem.starts_with("lobbymap") || stem == "guidcache" || PRELOADED.contains(&stem.as_str()) {
+    if stem.starts_with("lobbymap") || stem == "guidcache" || PRELOADED.contains(&stem.as_str()) || is_map(&stem) {
         return false;
     }
-    CLIENT_ONLY.iter().any(|piece| stem.contains(piece))
+    stem.split('_').any(|part| CLIENT_ONLY.contains(&part) || CLIENT_ONLY.contains(&part.trim_end_matches('s')) || CLIENT_ONLY_JOINED.contains(&part))
 }
 
 impl Selection {
@@ -611,20 +627,16 @@ mod tests {
 
     #[test]
     fn client_only_packages() {
-        for name in [
-            "VIKTOR_UI_ASSETS_SF.upk", "ANDROXUS_LOBBY_ASSETS_SF.upk", "ASH_TRANS_ASSETS_SF.upk",
-            "GlobalTransition_SF.upk", "SpectatorRefs_SF.upk", "SprayAssets_SF.upk",
-            "GlobalEmoteAssets_SF.upk", "AnnouncerPackAssets_SF.upk", "WW_VOX_Makoa_Skin05.upk",
-            "DeathStampAssets_SF.upk",
-        ] {
-            assert!(client_only(name), "{name}");
+        let mut seen = 0;
+        for line in include_str!("../data/client-only-packages.txt").lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let (side, name) = line.split_once(' ').unwrap();
+            // The CLI asks with lower-cased paths.
+            for file in [format!("{name}.upk"), format!("{name}.upk").to_ascii_lowercase()] {
+                assert_eq!(client_only(&file), side == "client", "{file}");
+            }
+            seen += 1;
         }
-        for name in [
-            "ANDROXUS_ASSETS_SF.upk", "LobbyMapV4_P.upk", "LoadingScreen_SF.upk",
-            "GFxUI.upk", "GuidCache.upk", "Vivox.upk", "TgGame.upk", "Engine.upk",
-        ] {
-            assert!(!client_only(name), "{name}");
-        }
+        assert!(seen > 30);
         assert!(!Selection::default().keeps("GameUI_SF.upk"));
         assert!(Selection::default().keeps("TgGame.upk"));
         assert!(Selection { keep_client_only: true, ..Default::default() }.keeps("GameUI_SF.upk"));

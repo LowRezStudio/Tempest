@@ -81,6 +81,41 @@ internal sealed class ServerCommands
         return report.Success ? 0 : 1;
     }
 
+    /// <summary>
+    /// What a dedicated server would make of mods: installs them as <c>build-mods</c> does, in a
+    /// scratch folder with only the game files they change, and deletes it. Needs no server.
+    /// </summary>
+    /// <param name="game">The game folder, holding Binaries, ChaosGame and Engine. Never written to.</param>
+    /// <param name="mods">The .tempest packages.</param>
+    /// <param name="json">Print the report as JSON.</param>
+    [Command("check-mods")]
+    public async Task<int> CheckMods(
+        [Argument] string game,
+        string[] mods,
+        bool json = false,
+        CancellationToken cancellationToken = default)
+    {
+        var source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(game));
+        ServerModReport report;
+        if (!Directory.Exists(Path.Combine(source, "ChaosGame")))
+            report = new ServerModReport { Message = $"not a game folder (no ChaosGame/): {source}" };
+        else
+        {
+            var scratch = Directory.CreateTempSubdirectory("tempest-server-check-");
+            try
+            {
+                report = await ServerModBuild.CheckAsync(source, scratch.FullName, mods, cancellationToken);
+            }
+            finally
+            {
+                scratch.Delete(recursive: true);
+            }
+        }
+
+        Console.WriteLine(json ? ServerModBuild.Serialize(report) : report.Message);
+        return report.Success ? 0 : 1;
+    }
+
     private static (int Files, long Bytes) Copy(string source, string target, BinaryArchitecture architecture)
     {
         var files = 0;

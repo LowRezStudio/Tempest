@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<TargetFramework>net10.0</TargetFramework>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<IsPackable>false</IsPackable>
+		<IsTestProject>true</IsTestProject>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+		<PackageReference Include="xunit" Version="2.9.3" />
+		<PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" PrivateAssets="all" />
+	</ItemGroup>
+
+	<!-- The CLI's sources themselves: referencing the project would build its native tools too. -->
+	<ItemGroup>
+		<Compile Include="../Tempest.CLI/**/*.cs" Exclude="../Tempest.CLI/bin/**;../Tempest.CLI/obj/**;../Tempest.CLI/Program.cs;../Tempest.CLI/Marshal/**" LinkBase="CLI" />
+		<EmbeddedResource Include="../keys/trusted.keys" LogicalName="trusted.keys" />
+		<EmbeddedResource Include="../keys/untrusted.keys" LogicalName="untrusted.keys" />
+		<PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+		<PackageReference Include="ConsoleAppFramework" Version="5.7.13" PrivateAssets="all" />
+		<PackageReference Include="BLAKE3" Version="3.0.2" />
+		<PackageReference Include="Tomlyn" Version="2.10.1" />
+		<PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
+		<ProjectReference Include="../MarshalLib/MarshalLib.csproj" />
+		<ProjectReference Include="../MarshalLib.Database/MarshalLib.Database.csproj" />
+	</ItemGroup>
+
+	<!-- Read by the tests of the Rust copy of the rule as well. -->
+	<ItemGroup>
+		<EmbeddedResource Include="../Tempest.UnrealScript/crates/tempest-assets/data/client-only-packages.txt" LogicalName="client-only-packages.txt" />
+	</ItemGroup>
+
+</Project>

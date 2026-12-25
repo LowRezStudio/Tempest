@@ -2,4 +2,5 @@
   <Project Path="MarshalLib/MarshalLib.csproj" />
   <Project Path="MarshalLib.Database/MarshalLib.Database.csproj" />
   <Project Path="Tempest.CLI/Tempest.CLI.csproj" />
+  <Project Path="Tempest.CLI.Tests/Tempest.CLI.Tests.csproj" />
 </Solution>

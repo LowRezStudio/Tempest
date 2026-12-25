@@ -91,6 +91,13 @@ internal static class ServerContent
     private static readonly string[] ClientOnlyPieces =
         ["ui", "lobby", "trans", "spectator", "spray", "emote", "announcer", "vox", "vgs", "deathstamp"];
 
+    /// <summary>The game's own packages that run such a word into another one.</summary>
+    private static readonly string[] ClientOnlyJoined =
+    [
+        "gameui", "lobbyui", "globalui", "spectatorui", "spectatorrefs", "lobbyrefs",
+        "globaltransition", "globalemoteassets", "sprayassets", "announcerpackassets", "deathstampassets",
+    ];
+
     private static readonly HashSet<string> PreloadedPackages = new(StringComparer.OrdinalIgnoreCase)
     {
         "core", "engine", "startup", "gfxui", "ipdrv", "gameframework", "platformcommon",
@@ -176,15 +183,40 @@ internal static class ServerContent
         return false;
     }
 
-    /// <summary>Whether a package is only loaded by a screen; maps and preloaded packages stay.</summary>
+    /// <summary>
+    /// Whether a package is only loaded by a screen; maps and preloaded packages stay.
+    /// The parts of the name between underscores count, not any run of letters: "Ruins" holds "ui".
+    /// <c>client_only</c> in tempest-assets/src/server.rs is the same rule; both are tested on
+    /// tempest-assets/data/client-only-packages.txt.
+    /// </summary>
     public static bool IsClientOnlyPackage(string name)
     {
-        var stem = Path.GetFileNameWithoutExtension(name);
-        if (stem.StartsWith("lobbymap", StringComparison.OrdinalIgnoreCase)
-            || stem.Equals("guidcache", StringComparison.OrdinalIgnoreCase)
-            || PreloadedPackages.Contains(stem))
+        var stem = Path.GetFileNameWithoutExtension(name).ToLowerInvariant();
+        if (stem.StartsWith("lobbymap", StringComparison.Ordinal)
+            || stem == "guidcache"
+            || PreloadedPackages.Contains(stem)
+            || IsMap(stem))
             return false;
-        return ClientOnlyPieces.Any(piece => stem.Contains(piece, StringComparison.OrdinalIgnoreCase));
+        return stem.Split('_').Any(part => ClientOnlyPieces.Contains(part)
+            || ClientOnlyPieces.Contains(part.TrimEnd('s'))
+            || ClientOnlyJoined.Contains(part));
+    }
+
+    /// <summary>Whether a lower-case name is a map's: <c>&lt;name&gt;_p</c>, with a version after it or not.</summary>
+    private static bool IsMap(string stem)
+    {
+        var name = stem.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+        if (name.Length < stem.Length)
+        {
+            if (name.EndsWith("_v", StringComparison.Ordinal))
+                name = name[..^2];
+            else if (name.EndsWith('v'))
+                name = name[..^1];
+            else
+                name = stem;
+        }
+
+        return name.EndsWith("_p", StringComparison.Ordinal);
     }
 
     /// <summary>Whether a package is one the engine loads at startup: the script packages and the ones they need.</summary>

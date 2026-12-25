@@ -138,6 +138,11 @@ folder with mods installed. The server folder is only read, so matches running f
   dependency or two incompatible mods fail the build.
 - DLL and Lua mods need a signature by a trusted key, and there is no option to allow others.
 
+`tempest server check-mods <game> --mods a.tempest --json` tells a mod's author what a server would
+make of it, without a server: the same installation and stripping, in a temporary folder with only
+the game's own copies of the files the mods change. The report adds each package's size before and
+after (`files`), and lists missing files (`missing`) and mods (`needs`) instead of failing.
+
 ## Mod signing
 
 `.tempest` packages carry `CHECKSUMS` (sha256 per file), `CHECKSUMS.asc` (OpenPGP signature over it)

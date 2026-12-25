@@ -88,8 +88,12 @@ Levels, BSP/brush models, collision, nav mesh, animations, Kismet, classes, mate
 object *index* stay byte-identical.
 
 Package membership follows the content: packages only a screen loads are dropped by default —
-`_UI_`, `_LOBBY_`, `_TRANS_` (transition), `_SPECTATOR_`, `SPRAY`, `EMOTE`, `ANNOUNCER`, `VOX`
-(voice lines), `VGS`, `DEATHSTAMP` — while maps (`LobbyMap…` is a map, not a menu), `GuidCache` and
+`UI`, `LOBBY`, `TRANS` (transition), `SPECTATOR`, `SPRAY`, `EMOTE`, `ANNOUNCER`, `VOX`
+(voice lines), `VGS`, `DEATHSTAMP` as a whole part of the name between underscores, plus the stock
+names that join such a word to another (`CLIENT_ONLY_JOINED`): a word inside another one (`Ruins`
+holds `ui`) drops nothing, and neither does any word in a map's name (`…_P`). The CLI has the same
+rule for the files of a mod (`Tempest.CLI/Server/ServerContent.cs`); both are tested with
+`data/client-only-packages.txt`, so change them together. Maps (`LobbyMap…` is a map, not a menu), `GuidCache` and
 the engine's preloaded script packages (`Core`, `Engine`, `Startup`, `GFxUI`, `IpDrv`,
 `GameFramework`, `PlatformCommon`, `WinDrv`, `Vivox`, `TgGame`, `TgClient`, `BattleGame`,
 `BattleClient`, `TgGameContent`) stay. `--keep-client-only` disables the rule; `--keep-from <dir>`,

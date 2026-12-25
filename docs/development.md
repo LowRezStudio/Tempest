@@ -30,6 +30,9 @@ dotnet run --project Tempest.CLI -- --help
 # Run a CLI subcommand
 dotnet run --project Tempest.CLI -- mod --help
 
+# Unit tests of the CLI
+dotnet test Tempest.CLI.Tests
+
 # Publish the CLI (AOT by default on Tempest.CLI.csproj)
 dotnet publish -c Release Tempest.CLI
 # Output: Tempest.CLI/bin/Release/net10.0/publish/
@@ -43,7 +46,7 @@ Notes:
 
 The root `justfile` wraps every project's commands, grouped `scripting` / `dotnet` / `js`
 / `launcher` / `studio`; `just` lists them. `just check` runs all verification that needs no game
-(.NET build, scripting tests + clippy, unrealscript tests + clippy, JS type checks + lint). See each
+(.NET build, CLI tests, scripting tests + clippy, unrealscript tests + clippy, JS type checks + lint). See each
 project's guide for the raw commands its recipes run.
 
 ## Code generation

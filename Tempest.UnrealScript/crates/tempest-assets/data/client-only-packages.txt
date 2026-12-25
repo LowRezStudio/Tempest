@@ -1,0 +1,47 @@
+# Packages a dedicated server leaves out (client) or needs (server), by name.
+# The rule is written twice: `client_only` in tempest-assets/src/server.rs and
+# `IsClientOnlyPackage` in Tempest.CLI/Server/ServerContent.cs. The tests of
+# both read this list, so add a name here when changing either.
+
+client VIKTOR_UI_ASSETS_SF
+client ANDROXUS_LOBBY_ASSETS_SF
+client ASH_TRANS_ASSETS_SF
+client GameUI_SF
+client LobbyUI_SF
+client GlobalUI_SF
+client SPRAY_TYPE_UI_SF
+client CUSTOM_LOADING_SCREEN_TYPE_UI_SF
+client GlobalTransition_SF
+client SpectatorRefs_SF
+client SprayAssets_SF
+client GlobalEmoteAssets_SF
+client AnnouncerPackAssets_SF
+client WW_VOX_Makoa_Skin05
+client DeathStampAssets_SF
+
+server ANDROXUS_ASSETS_SF
+server LoadingScreen_SF
+server GFxUI
+server GuidCache
+server Vivox
+server TgGame
+server Engine
+
+# Maps stay whatever they are called.
+server LobbyMapV4_P
+server TDM_SprayArena_P
+server TDM_Lobby_P
+server SG_Trans_P_v02
+server SG_UI_Pv3
+
+# "ui" inside a word is not a screen.
+server TDM_DragonRuins_P
+server FB_Dragon_Ruins
+server Ruins_Center
+server Ruins_Collision
+server Ruins_Lighting
+server Ruins_Mid
+server Ruins_Perf
+server Ruins_Skybox
+server Ruins_Spawn
+server SG_Building_Props

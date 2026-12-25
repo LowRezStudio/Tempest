@@ -158,6 +158,11 @@ upk *args: unrealscript-build
 build:
     dotnet build Tempest.slnx
 
+# Unit tests of the CLI
+[group("dotnet")]
+cli-test:
+    dotnet test Tempest.CLI.Tests
+
 # Run the CLI, e.g. `just cli mod list <game>` / `just cli launch <game>`
 [group("dotnet")]
 cli *args:
@@ -263,6 +268,6 @@ studio-native-build:
 studio-native-bundle out="":
     Tempest.StudioNative/scripts/bundle.sh {{out}}
 
-# All verification that runs without a game: .NET build, scripting tests + clippy, unrealscript tests + clippy, JS checks
+# All verification that runs without a game: .NET build + CLI tests, scripting tests + clippy, unrealscript tests + clippy, JS checks
 [group("all")]
-check: build scripting-test scripting-check unrealscript-check launcher-check studio-check
+check: build cli-test scripting-test scripting-check unrealscript-check launcher-check studio-check
