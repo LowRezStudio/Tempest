@@ -3033,7 +3033,7 @@ mod tests {
     #[test]
     fn maps_are_kept_in_the_project() {
         let scripts = std::path::Path::new("/tmp/my-mod/mod-files/scripts");
-        assert_eq!(default_map_dir(Some(scripts)), std::path::Path::new("/tmp/my-mod/maps").to_string_lossy());
+        assert_eq!(default_map_dir(Some(scripts)), std::path::Path::new("/tmp/my-mod").join("maps").to_string_lossy());
         assert_eq!(default_map_dir(None), default_package_dir(None));
     }
 
