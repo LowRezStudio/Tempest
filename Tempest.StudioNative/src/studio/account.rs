@@ -289,7 +289,8 @@ impl Cooker {
             let st = state.borrow();
             let need_login = st.need_login;
             let stale = c.built_as.as_ref().is_some_and(|(i, v)| *i != c.mod_id(cx) || *v != c.version(cx));
-            let listing = [modmeta::tags_problem(&m.text("tags", cx)), modmeta::repository_problem(&m.text("repository", cx))];
+            let ai = m.ai_text(cx);
+            let listing = [modmeta::tags_problem(&m.text("tags", cx)), modmeta::repository_problem(&m.text("repository", cx)), modmeta::ai_problem(m.ai_used, &ai)];
             let listing_ok = listing.iter().all(Option::is_none);
             let can = compat && summary_ok && signed && listing_ok && !stale && !st.busy && !need_login;
             let mut why: Vec<String> = Vec::new();
@@ -330,6 +331,15 @@ impl Cooker {
                 .child(div().text_xs().text_color(theme.muted_foreground).child(format!("Uploads {} to {}. A new mod is reviewed before it is listed.", file_name(&pkg), repo.trim_start_matches("https://"))))
                 .child(fact("Summary", if summary.is_empty() { "none".into() } else { summary.clone() }))
                 .child(fact("Works with", if works.is_empty() { "no patch named".into() } else { works }))
+                .child(fact(
+                    "Generative AI",
+                    match m.ai_used {
+                        Some(true) if ai.is_empty() => "used".into(),
+                        Some(true) => ai,
+                        Some(false) => "not used".into(),
+                        None => "nothing said: an update keeps what the mod's page says".into(),
+                    },
+                ))
                 .child(fact("What changed", if changelog.is_empty() { "nothing written".into() } else { changelog }))
                 .when(repack_release, |d| {
                     d.child(div().text_xs().text_color(theme.muted_foreground).whitespace_normal().child("This build used fast compression for local testing; Publish will repack it to the smallest download size before uploading."))
@@ -455,6 +465,7 @@ impl Cooker {
                 args.extend([flag.to_string(), v]);
             }
         }
+        args.extend(modmeta::ai_args(m.ai_used, &m.ai_text(cx)));
         args.push("--json".into());
         {
             let mut s = state.borrow_mut();

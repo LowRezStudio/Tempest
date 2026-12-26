@@ -162,6 +162,10 @@ pub struct Meta {
     pub summary: Entity<InputState>,
     pub tags: Entity<InputState>,
     pub repository: Entity<InputState>,
+    /// Whether generative AI was used to make the mod; `None`: never answered (`modmeta::ai_args`).
+    pub ai_used: Option<bool>,
+    /// How it was used, kept while the box is unticked.
+    pub ai: Entity<TextareaState>,
     pub deps: Entity<TextareaState>,
     pub incompatible: Entity<TextareaState>,
     /// `client`, `server` or `both` as picked; empty: by what the mod ships (`Cooker::side`).
@@ -215,6 +219,11 @@ impl Meta {
 
     pub fn deps(&self, cx: &App) -> Vec<String> {
         lines(&self.deps, cx)
+    }
+
+    /// How generative AI was used, as typed.
+    pub fn ai_text(&self, cx: &App) -> String {
+        self.ai.read(cx).value().trim().to_string()
     }
 
     pub fn incompatible(&self, cx: &App) -> Vec<String> {
@@ -432,6 +441,7 @@ impl Cooker {
         let incompatible = area("incompatible", "one per line, e.g. old-hud <2.0.0", 2, window, cx);
         let readme = area("readme", "What the mod does, in Markdown (its readme)", 3, window, cx);
         let changelog = area("changelog", "What changed in this version (optional)", 2, window, cx);
+        let ai = area("aiDisclosure", "The skin textures were generated with an image model, then painted over by hand.", 2, window, cx);
         let api_key = cx.new(|cx| InputState::new(window, cx).placeholder("API key from your account settings").masked(true));
         let mut take = || inputs.remove(0);
         let meta = Meta {
@@ -446,6 +456,8 @@ impl Cooker {
             replacement: take(),
             reason: take(),
             compat,
+            ai_used: saved["aiUsed"].as_bool(),
+            ai,
             deps,
             incompatible,
             side: saved["side"].as_str().filter(|s| modmeta::SIDES.contains(s)).unwrap_or_default().to_string(),
@@ -464,7 +476,7 @@ impl Cooker {
             }
         };
         let mut subs: Vec<Subscription> = FIELDS.iter().map(|(k, _)| cx.subscribe(meta.input(k), move |this: &mut Cooker, _, ev: &InputEvent, cx| on_change(this, ev, cx))).collect();
-        for t in [&meta.deps, &meta.incompatible, &meta.readme, &meta.changelog] {
+        for t in [&meta.deps, &meta.incompatible, &meta.readme, &meta.changelog, &meta.ai] {
             subs.push(cx.subscribe(t, move |this: &mut Cooker, _, ev: &InputEvent, cx| on_change(this, ev, cx)));
         }
         subs.push(cx.subscribe(&meta.api_key, |_, _, ev: &InputEvent, cx| {
@@ -585,6 +597,8 @@ impl Cooker {
             "incompatible": self.meta.incompatible.read(cx).value().to_string(),
             "side": self.meta.side,
             "deprecated": self.meta.deprecated,
+            "aiUsed": self.meta.ai_used,
+            "aiDisclosure": self.meta.ai.read(cx).value().to_string(),
             "readme": self.meta.readme.read(cx).value().to_string(),
             "changelog": self.meta.changelog.read(cx).value().to_string(),
             "icon": self.meta.icon,
@@ -620,6 +634,13 @@ impl Cooker {
             let _ = std::fs::write(f, v.to_string());
         }
         let _ = self.studio.update(cx, |_, cx| cx.notify());
+    }
+
+    /// Tick or untick "Generative AI was used". Unticked with nothing written is no answer at all.
+    fn set_ai_used(&mut self, used: bool, cx: &mut Context<Self>) {
+        self.meta.ai_used = Some(used).filter(|u| *u || !self.meta.ai_text(cx).is_empty());
+        self.save_meta(cx);
+        cx.notify();
     }
 
     pub(super) fn mod_id(&self, cx: &App) -> String {
@@ -1283,6 +1304,14 @@ impl Cooker {
             "build" => self.build_now(cx),
             "check-server" => self.check_on_server(cx),
             "side" => self.meta.side = modmeta::SIDES.iter().find(|s| **s == rest.trim()).map(|s| s.to_string()).unwrap_or_default(),
+            "ai" => match rest.trim() {
+                "off" => self.set_ai_used(false, cx),
+                text => {
+                    let v = text.to_string();
+                    self.meta.ai.update(cx, |s, cx| s.set_value(v, window, cx));
+                    self.set_ai_used(true, cx);
+                }
+            },
             "dump" => println!("{}", self.summary(cx)),
             "apply-movies" => self.apply_unapplied_movies(cx),
             "apply-particles" => self.apply_unapplied_particles(cx),
@@ -2896,6 +2925,9 @@ impl Render for Cooker {
                 let repo = self.account.as_ref().map(|a| a.repo_url.clone()).unwrap_or_else(|| "https://mods.lowrezstudio.com".into());
                 let account = self.render_account(cx);
                 let compat = self.render_compat(cx);
+                let ai_used = self.meta.ai_used == Some(true);
+                let ai_text = self.meta.ai_text(cx);
+                let ai_len = modmeta::ai_length(&ai_text);
                 main.child(
                     crate::studio::ui::panel(gpui_kit_assets::IconName::Store, "Listing", "", &theme)
                         .child(crate::studio::ui::hint("How the mod shows in Tempest Launcher and on the website once it is published: see the preview on the right.", &theme))
@@ -2903,7 +2935,16 @@ impl Render for Cooker {
                         .child(crate::studio::ui::field("Tags", "comma separated, 8 at most", input(&self.meta.tags), &theme))
                         .when_some(modmeta::tags_problem(&self.meta.text("tags", cx)), |d, why| d.child(div().text_xs().text_color(theme.danger).child(why)))
                         .child(crate::studio::ui::field("Source link", "optional", input(&self.meta.repository), &theme))
-                        .when_some(modmeta::repository_problem(&self.meta.text("repository", cx)), |d, why| d.child(div().text_xs().text_color(theme.danger).child(why))),
+                        .when_some(modmeta::repository_problem(&self.meta.text("repository", cx)), |d, why| d.child(div().text_xs().text_color(theme.danger).child(why)))
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(div().text_xs().text_color(theme.muted_foreground).child("Generative AI"))
+                                .child(h_flex().child(div().relative().child(Checkbox::new("cook-ai").label("Generative AI was used to make this mod").checked(ai_used).on_click(cx.listener(|this, used: &bool, _, cx| this.set_ai_used(*used, cx)))).child(crate::driver::probe("cook-ai"))))
+                                .child(crate::studio::ui::hint("For anything in it: textures, models, sounds, voices, text or code.", &theme)),
+                        )
+                        .when(ai_used, |d| d.child(crate::studio::ui::field("How was it used? Shown on the mod's page", div().when(ai_len > modmeta::MAX_AI_DISCLOSURE, |d| d.text_color(theme.danger)).child(format!("{ai_len} / {}", modmeta::MAX_AI_DISCLOSURE)), Textarea::new(&self.meta.ai), &theme)))
+                        .when_some(modmeta::ai_problem(self.meta.ai_used, &ai_text), |d, why| d.child(div().text_xs().text_color(theme.danger).child(why))),
                 )
                 .child(
                     crate::studio::ui::panel(gpui_kit_assets::IconName::Gamepad2, "Game patches it works with", "", &theme).child(compat),
@@ -2934,6 +2975,7 @@ impl Cooker {
             "version": self.version(cx),
             "problems": self.problems(cx),
             "busy": self.busy,
+            "generativeAi": { "used": self.meta.ai_used, "how": self.meta.ai_text(cx) },
             "side": { "picked": self.meta.side, "installedBy": self.side().0, "why": self.side().1 },
             "serverCheck": self.server.as_ref().map(|c| match &c.result { Ok(r) => r.clone(), Err(e) => json!({ "error": e }) }),
             "built": self.built.as_ref().map(|(p, signed)| json!({ "path": p, "signed": signed })),

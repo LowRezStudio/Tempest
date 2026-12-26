@@ -48,7 +48,7 @@ from a probe's top-left corner (clicks, moves and both ends of `drag`), `drag`, 
 id>`, `view home|champions|packages|assembly|audio|map|mod`, `tab props|refs|source`, `palette <prefix>`, `query
 <text>`, `pick <row>`, `set <prop>=<value>`, `meshwire`, `meshlod <n>`, `meshpreview <slot> <package> <export>|stop`, `material own-all|own
 <slot>|scalar <name> <v>|pick-texture <param>|game on|off`, `sound select a b|edit|trim|fade-in s|gain
-dB|play|apply`, `anim play|seek s`, `assembly …` (the steps are listed in [Assembly](assembly.md)); probes `game-<n>` (welcome), `task-*` (start page), `champ-<name>`, `skin-<n>`, `dev-<n>` and `file-<n>` (Champions), `cook-build`, `cook-server`, `cooker refresh|build|check-server|side <side>|auto|dump|preview <n>|name <text>|tab files|details|publish`,
+dB|play|apply`, `anim play|seek s`, `assembly …` (the steps are listed in [Assembly](assembly.md)); probes `game-<n>` (welcome), `task-*` (start page), `champ-<name>`, `skin-<n>`, `dev-<n>` and `file-<n>` (Champions), `cook-build`, `cook-server`, `cooker refresh|build|check-server|side <side>|auto|ai <how>|off|dump|preview <n>|name <text>|tab files|details|publish`,
 `twrk-save <path>`, `twrk-open <path>`, `project new <folder> <name>|open <file>|close|save`,
 `assembly skins|export-mod`, `wizard open <kind>|next|back|file <path>|query <text>|pick <n>|name
 <text>|close`, `audio <pck name>|champion <name>|item <name>|mode files|champions|items|event <name>|edit <k>`

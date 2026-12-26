@@ -46,10 +46,11 @@ changes, leave out, whole file, Discard my edits, Forget the copy, remove from t
 `dismissed` by modified time), Other files (Add files…: Lua → `scripts/`, DLLs → `dlls/64/`,
 `.upk`/`.dat`/`.pck` matched with `mod.match` + `mod.addCopy`, else shipped as a new file), Details
 (name, id, version with a `to_semver` fix button, author and link), Listing (summary ≤ 140, tags,
-source link, dependencies checked by `dependency_problem`; `tempest-scripting>=1.0.0` added when Lua
-ships), icon (PNG ≤ 1 MB) and readme; the checks of the Electron `modmeta.ts`, unit-tested, block
-Build (code without a signing key too). Build (`mod.cook` with icon/authors/deps/extras +
-`tempest mod pack/sign`; in a project into `builds/`, asking before replacing a version),
+source link, generative AI: whether it was used and how, where a box never ticked leaves what the
+mod's page says and one unticked again takes it back; dependencies checked by `dependency_problem`;
+`tempest-scripting>=1.0.0` added when Lua ships), icon (PNG ≤ 1 MB) and readme; the checks of the
+Electron `modmeta.ts`, unit-tested, block Build (code without a signing key too). Build (`mod.cook`
+with icon/authors/deps/extras + `tempest mod pack/sign`; in a project into `builds/`, asking before replacing a version),
 Install, Save a copy, **Publish…** (`mod publish --json` with patches/range/changelog/listing,
 outcome parsed, an auth error asks for an API key in place and publishes again), **Signing and
 publishing** (key fingerprint from `mod fingerprint`, Create my signing key = `mod gen-key --id`,
