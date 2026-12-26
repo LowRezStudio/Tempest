@@ -56,6 +56,10 @@ export type RepoMod = {
 	url: string;
 	/** The author asks players to stop using it; absent on repositories without the field. */
 	deprecated?: { replacement: string | null; reason: string | null } | null;
+	/** How generative AI was used to make it; null when none was declared, absent on repositories without the field. */
+	aiDisclosure?: string | null;
+	/** A moderator wrote `aiDisclosure`, not the author. */
+	aiDisclosureLocked?: boolean;
 };
 export type RepoPage = { items: RepoMod[]; total: number; page: number; perPage: number };
 export type RepoUpdate = {

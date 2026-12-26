@@ -189,7 +189,9 @@ The private signing key lives at `$TEMPEST_SIGNING_KEY`, else `<app
 data>/com.lowrezstudio.tempest/signing/tempest.key`; never commit it. CLI ↔ repository: `tempest mod
 search`, `mod login <api key>`, `mod publish <pkg> --from <patch>`, `mod install <game>
 <id>[@version]` talk to mods.lowrezstudio.com (`Tempest.CLI/Mods/ModRepoClient.cs`, config in `<app
-data>/com.lowrezstudio.tempest/repo.json`, `TEMPEST_REPO_URL`/`TEMPEST_REPO_KEY` override). Recipes:
+data>/com.lowrezstudio.tempest/repo.json`, `TEMPEST_REPO_URL`/`TEMPEST_REPO_KEY` override). A mod made
+with generative AI says so: `mod publish --ai-disclosure "<how it was used>"`; `--no-ai-disclosure`
+takes it back, and an update with neither keeps what the mod says. Recipes:
 `just mod-keygen`, `just mod-pack <dir> <out>`, `just mod-sign <pkg>...`, `just mod-sign-text
 <text>` (detached signature over a text, used to verify a signing key on mods.lowrezstudio.com),
 `just mod-verify <pkg>`, `just keys-sign`, `just keys-publish`, `just keys-status`; `just

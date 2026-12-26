@@ -64,6 +64,34 @@ pub fn repository_problem(url: &str) -> Option<String> {
     }
 }
 
+/// The longest text the repository keeps about how generative AI was used.
+pub const MAX_AI_DISCLOSURE: usize = 1000;
+
+/// The text's length as the website and the CLI count it: in UTF-16 units.
+pub fn ai_length(text: &str) -> usize {
+    text.trim().encode_utf16().count()
+}
+
+/// Why the repository would refuse this generative AI disclosure.
+pub fn ai_problem(used: Option<bool>, text: &str) -> Option<String> {
+    match ai_length(text) {
+        _ if used != Some(true) => None,
+        0 => Some("Say how generative AI was used".into()),
+        n if n > MAX_AI_DISCLOSURE => Some(format!("What it says about generative AI is longer than {MAX_AI_DISCLOSURE} characters")),
+        _ => None,
+    }
+}
+
+/// What `mod publish` is told about generative AI. Never answered sends nothing: an update then keeps
+/// what the mod's page says, which may have been written on the website.
+pub fn ai_args(used: Option<bool>, text: &str) -> Vec<String> {
+    match used {
+        Some(true) => vec!["--ai-disclosure".into(), text.trim().into()],
+        Some(false) => vec!["--no-ai-disclosure".into()],
+        None => Vec::new(),
+    }
+}
+
 /// The largest icon a package may carry.
 pub const MAX_ICON_BYTES: usize = 1024 * 1024;
 
@@ -357,6 +385,18 @@ mod tests {
         assert!(repository_problem("http://github.com/a/b").is_some());
         assert_eq!(dependency_id(" Tempest-Scripting >=1.0.0").as_deref(), Some("tempest-scripting"));
         assert_eq!(dependency_id(">=1"), None);
+    }
+
+    #[test]
+    fn generative_ai() {
+        assert!(ai_problem(None, "").is_none() && ai_problem(Some(false), "").is_none());
+        assert!(ai_problem(Some(true), " \n").is_some());
+        assert!(ai_problem(Some(true), &"é".repeat(1000)).is_none());
+        assert!(ai_problem(Some(true), &"é".repeat(1001)).is_some());
+        assert_eq!(ai_length(" 🎨 "), 2);
+        assert!(ai_args(None, "kept in the project").is_empty());
+        assert_eq!(ai_args(Some(false), "old"), ["--no-ai-disclosure"]);
+        assert_eq!(ai_args(Some(true), " Icons.\nBy hand. "), ["--ai-disclosure", "Icons.\nBy hand."]);
     }
 
     #[test]

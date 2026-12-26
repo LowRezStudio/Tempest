@@ -5,12 +5,19 @@
 		Download,
 		Gamepad2,
 		Hourglass,
+		Sparkles,
 		Star,
 		Trash,
 		TriangleAlert,
 	} from "@lucide/svelte";
 	import { compatibleWith } from "$lib/mods/browse.svelte";
-	import { cardImageOf, formatCount, kindLabel, relativeDate } from "$lib/mods/listing";
+	import {
+		cardImageOf,
+		formatCount,
+		kindLabel,
+		relativeDate,
+		toneBadge,
+	} from "$lib/mods/listing";
 	import { pendingStatus } from "$lib/mods/pendingInstalls.svelte";
 	import { describeDeprecation } from "$lib/mods/replacement";
 	import { m } from "$lib/paraglide/messages";
@@ -124,6 +131,12 @@
 				</span>
 			{/if}
 			<span class="shrink-0"><RepoTrustBadge latest={mod.latest} /></span>
+			{#if mod.aiDisclosure}
+				<span class="badge badge-sm shrink-0 gap-1 {toneBadge.neutral}">
+					<Sparkles size={12} />
+					{m.repo_uses_ai()}
+				</span>
+			{/if}
 			{#if mod.deprecated}
 				<span
 					class="badge badge-warning badge-soft badge-sm shrink-0"
@@ -131,8 +144,9 @@
 				>
 			{/if}
 			{#if mod.latest?.side === "server"}
-				<span class="badge badge-ghost badge-sm shrink-0" title={m.repo_side_server_hint()}
-					>{m.repo_side_server()}</span
+				<span
+					class="badge badge-sm shrink-0 {toneBadge.neutral}"
+					title={m.repo_side_server_hint()}>{m.repo_side_server()}</span
 				>
 			{/if}
 		</div>

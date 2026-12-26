@@ -67,7 +67,9 @@ export const toneBadge: Record<Trust["tone"], string> = {
 	success: "badge-success",
 	warning: "badge-warning",
 	error: "badge-error",
-	neutral: "badge-ghost",
+	// A tint of the text colour: badge-ghost alone is base-200, the colour of the rows these sit on, so
+	// its box does not show. The class stays for the legacy theme, which draws it as a hollow stamp.
+	neutral: "badge-ghost bg-base-content/10 border-transparent",
 };
 
 export const kindLabel = (kind: RepoMod["kind"]) =>

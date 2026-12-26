@@ -196,6 +196,10 @@ public sealed class RepoMod
     public RepoVersion? Latest { get; set; }
     public string Url { get; set; } = "";
     public RepoDeprecation? Deprecated { get; set; }
+    /// <summary>How generative AI was used to make the mod; null when none was declared.</summary>
+    public string? AiDisclosure { get; set; }
+    /// <summary>A moderator set <see cref="AiDisclosure"/>: the author's is ignored.</summary>
+    public bool AiDisclosureLocked { get; set; }
 }
 
 public sealed class RepoDeprecation { public string? Replacement { get; set; } public string? Reason { get; set; } }
@@ -269,6 +273,10 @@ public sealed class RepoListing
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Summary { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string>? Tags { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Repository { get; set; }
+    /// <summary>A text, or a JSON null for "no generative AI"; unset keeps what the mod says now.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public JsonElement? AiDisclosure { get; set; }
+
+    public void DeclareAi(string? how) => AiDisclosure = JsonSerializer.SerializeToElement(how, RepoJsonContext.Default.String);
 }
 
 public sealed class RepoIntentResult
@@ -301,6 +309,7 @@ public sealed class RepoIntent
 [JsonSerializable(typeof(RepoListing))]
 [JsonSerializable(typeof(RepoIntent))]
 [JsonSerializable(typeof(RepoConfig))]
+[JsonSerializable(typeof(string))]
 internal partial class RepoJsonContext : JsonSerializerContext
 {
 }

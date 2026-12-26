@@ -1,5 +1,14 @@
 <script lang="ts">
-	import { Check, Download, ExternalLink, LifeBuoy, Star, TriangleAlert } from "@lucide/svelte";
+	import {
+		Check,
+		ChevronDown,
+		Download,
+		ExternalLink,
+		LifeBuoy,
+		Sparkles,
+		Star,
+		TriangleAlert,
+	} from "@lucide/svelte";
 	import { createQuery } from "@tanstack/svelte-query";
 	import ModFileTree from "$lib/components/mods/ModFileTree.svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
@@ -102,6 +111,11 @@
 	);
 	const incompatible = $derived(primaryVersion?.incompatible ?? []);
 	const deprecation = $derived(deprecationOf(installedMod, modQuery.data));
+	// Whether the AI band has more to show than its one line.
+	const aiOpens = $derived.by(() => {
+		const text = modQuery.data?.aiDisclosure ?? "";
+		return text.length > 60 || text.includes("\n") || !!modQuery.data?.aiDisclosureLocked;
+	});
 	let switching = $state(false);
 
 	async function useReplacement(replacement: string) {
@@ -236,6 +250,37 @@
 					{/if}
 				{/if}
 			</div>
+			{#if mod.aiDisclosure}
+				<!-- One line under the header; the rest opens in place. -->
+				<details class="group bg-base-200 border-base-300 rounded-box border text-sm">
+					<summary
+						class="flex cursor-pointer list-none items-start gap-3 px-3 py-2 [&::-webkit-details-marker]:hidden"
+					>
+						<span class="badge badge-primary badge-soft badge-sm shrink-0 gap-1">
+							<Sparkles size={12} />
+							{m.repo_uses_ai()}
+						</span>
+						<span class="text-base-content/80 min-w-0 flex-1">
+							<span
+								class="line-clamp-1 wrap-anywhere group-open:line-clamp-none group-open:whitespace-pre-line"
+								>{mod.aiDisclosure}</span
+							>
+							{#if mod.aiDisclosureLocked}
+								<span
+									class="text-base-content/60 mt-1 hidden text-xs group-open:block"
+									>{m.repo_ai_by_moderators()}</span
+								>
+							{/if}
+						</span>
+						{#if aiOpens}
+							<ChevronDown
+								size={16}
+								class="text-base-content/60 mt-0.5 shrink-0 group-open:rotate-180"
+							/>
+						{/if}
+					</summary>
+				</details>
+			{/if}
 			{#if deprecation}
 				<div class="alert alert-warning alert-soft py-2 text-sm">
 					<TriangleAlert size={16} />
