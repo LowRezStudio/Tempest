@@ -515,12 +515,17 @@ internal class ModCommands
     /// <param name="tags">Comma-separated tags</param>
     /// <param name="changelog">What changed in this version</param>
     /// <param name="repository">Source repository URL</param>
+    /// <param name="aiDisclosure">How generative AI was used to make the mod, shown on its page; an update without it keeps what the mod says</param>
+    /// <param name="noAiDisclosure">No generative AI was used: takes back an earlier --ai-disclosure</param>
     /// <param name="json">Output as JSON</param>
-    public async Task<int> Publish([Argument] string package, string[]? patch = null, string? from = null, string? to = null, bool anyPatch = false, string? summary = null, string? tags = null, string? changelog = null, string? repository = null, bool json = false)
+    public async Task<int> Publish([Argument] string package, string[]? patch = null, string? from = null, string? to = null, bool anyPatch = false, string? summary = null, string? tags = null, string? changelog = null, string? repository = null, string? aiDisclosure = null, bool noAiDisclosure = false, bool json = false)
     {
         try
         {
             if (!File.Exists(package)) throw new FileNotFoundException("package not found", package);
+            aiDisclosure = aiDisclosure?.Trim();
+            if (aiDisclosure != null && noAiDisclosure) throw new Exception("use --ai-disclosure <text> or --no-ai-disclosure, not both");
+            if (aiDisclosure is { Length: 0 or > MaxAiDisclosure }) throw new Exception($"--ai-disclosure says how generative AI was used, in at most {MaxAiDisclosure} characters");
             var compat = new RepoCompat { Patches = [.. patch ?? []] };
             if (from != null || to != null || anyPatch) compat.Ranges.Add(new RepoCompatRange { From = from, To = to });
             if (compat.Patches.Count == 0 && compat.Ranges.Count == 0) throw new Exception("declare compatibility: --patch <version> (repeatable), --from <version> [--to <version>], or --any-patch");
@@ -532,8 +537,12 @@ internal class ModCommands
                 Repository = repository,
                 Tags = tags?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(t => t.ToLowerInvariant()).ToList(),
             };
+            var declaresAi = aiDisclosure != null || noAiDisclosure;
+            if (declaresAi) listing.DeclareAi(aiDisclosure);
             using var repo = new ModRepoClient();
             var result = await repo.PublishAsync(package, listing, json ? null : s => Console.Error.WriteLine($"  {s}..."));
+            if (declaresAi && result is { State: "done", Result: { ModId: { } id } outcome } && await AiDisclosureProblem(repo, id, aiDisclosure) is { } problem)
+                outcome.Warnings.Add(problem);
             if (json)
             {
                 Console.WriteLine(JsonSerializer.Serialize(result, RepoJsonContext.Default.RepoIntent));
@@ -562,6 +571,28 @@ internal class ModCommands
         {
             await Console.Error.WriteLineAsync($"Publish failed: {ex.Message}");
             return 1;
+        }
+    }
+
+    private const int MaxAiDisclosure = 1000;
+
+    /// <summary>
+    /// Why the mod does not say what was just declared, or null when it does. The repository drops the
+    /// author's disclosure without an error once a moderator has set it, and an older one does not know it.
+    /// </summary>
+    private static async Task<string?> AiDisclosureProblem(ModRepoClient repo, string id, string? declared)
+    {
+        try
+        {
+            var mod = await repo.GetModAsync(id);
+            if (mod == null || mod.AiDisclosure == declared) return null;
+            return mod.AiDisclosureLocked
+                ? "the generative AI disclosure was not changed: a moderator set it"
+                : "the generative AI disclosure was not saved: add it on the website";
+        }
+        catch (Exception)
+        {
+            return null; // The upload itself went through.
         }
     }
 

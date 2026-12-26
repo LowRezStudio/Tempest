@@ -441,6 +441,8 @@ export type RepoPublishListing = {
 	tags: string;
 	changelog?: string;
 	repository?: string;
+	/** How generative AI was used, null for not at all; unset keeps what the mod says now. */
+	aiDisclosure?: string | null;
 };
 
 export type RepoPublishResult = {
@@ -464,6 +466,8 @@ export const repoPublish = async (
 	if (listing.tags) args.push("--tags", listing.tags);
 	if (listing.changelog) args.push("--changelog", listing.changelog);
 	if (listing.repository) args.push("--repository", listing.repository);
+	if (listing.aiDisclosure) args.push("--ai-disclosure", listing.aiDisclosure);
+	else if (listing.aiDisclosure === null) args.push("--no-ai-disclosure");
 	args.push("--json");
 
 	appendProcessLogs([`Running command: tempest mod publish ${packagePath}`], false, "mods");

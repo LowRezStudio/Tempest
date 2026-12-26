@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { CheckCircle2, KeyRound, Upload } from "@lucide/svelte";
+	import { CheckCircle2, KeyRound, Lock, Upload } from "@lucide/svelte";
+	import { createQuery } from "@tanstack/svelte-query";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import {
 		isRepoAuthError,
@@ -9,6 +10,7 @@
 	} from "$lib/core/mods";
 	import { m } from "$lib/paraglide/messages";
 	import { openUrl } from "$lib/platform/api";
+	import { getRepoMod } from "$lib/queries/repo";
 	import { converter } from "$lib/stores/converter.svelte";
 	import { instanceMap } from "$lib/stores/instance.svelte";
 	import { modRepositoryURL } from "$lib/stores/settings.svelte";
@@ -23,6 +25,8 @@
 	const repoHost = $derived(
 		modRepositoryURL.value.replace(/^https?:\/\//, "").replace(/\/$/, ""),
 	);
+
+	const MAX_AI_DISCLOSURE = 1000;
 
 	// Form state; reset per open so a fresh publish starts clean.
 	let compatPatches = $state("");
@@ -64,8 +68,29 @@
 			.map((t) => t.trim())
 			.filter(Boolean),
 	);
+
+	// An update starts from the disclosure the mod has on the repository; a new mod is not there.
+	const modQuery = createQuery(() => ({
+		queryKey: ["repo", "mod", converter.modId.trim()],
+		queryFn: () => getRepoMod(converter.modId.trim()),
+		enabled: open && !!converter.modId.trim(),
+		retry: false,
+	}));
+	const currentAi = $derived(modQuery.data?.aiDisclosure ?? null);
+	const aiLocked = $derived(modQuery.data?.aiDisclosureLocked ?? false);
+	const aiUsed = $derived(aiLocked ? !!currentAi : (converter.aiUsed ?? !!currentAi));
+	const aiText = $derived(converter.aiText ?? currentAi ?? "");
+	const aiMissing = $derived(aiUsed && !aiLocked && !aiText.trim());
+	// Only a change is sent, so a mod that could not be looked up keeps what it says.
+	const aiDisclosure = $derived.by(() => {
+		const value = aiUsed ? aiText.trim() : null;
+		return aiLocked || value === currentAi ? undefined : value;
+	});
+
 	let canPublish = $derived(
-		(parsedPatches.length > 0 || !!compatFrom.trim()) && !!converter.summary.trim(),
+		(parsedPatches.length > 0 || !!compatFrom.trim()) &&
+			!!converter.summary.trim() &&
+			!aiMissing,
 	);
 
 	async function publish() {
@@ -80,6 +105,10 @@
 			publishError = m.converter_summary_required();
 			return;
 		}
+		if (aiMissing) {
+			publishError = m.converter_ai_required();
+			return;
+		}
 		busy = true;
 		try {
 			const r = await repoPublish(converter.cooked.stagedPath, {
@@ -89,6 +118,7 @@
 				summary: converter.summary.trim(),
 				tags: converter.tags.trim(),
 				changelog: changelog.trim() || undefined,
+				aiDisclosure,
 			});
 			result = r;
 			onpublished?.(r);
@@ -122,6 +152,19 @@
 	}
 </script>
 
+{#snippet warnings()}
+	{#if result?.warnings.length}
+		<div class="bg-warning/10 mt-2 rounded-lg px-3 py-2">
+			<p class="text-warning text-xs font-semibold">{m.converter_publish_warnings()}</p>
+			<ul class="text-warning/80 mt-1 list-inside list-disc text-xs">
+				{#each result.warnings as warning}
+					<li>{warning}</li>
+				{/each}
+			</ul>
+		</div>
+	{/if}
+{/snippet}
+
 <Modal bind:open title={m.converter_publish_section()} class="max-w-lg" dismissible={!busy}>
 	{#if result?.state === "done"}
 		<div class="flex flex-col items-center gap-3 py-4 text-center">
@@ -137,6 +180,7 @@
 					{m.converter_view_online()}
 				</button>
 			{/if}
+			{@render warnings()}
 		</div>
 	{:else}
 		<p class="text-base-content/50 text-xs">{m.converter_publish_hint({ url: repoHost })}</p>
@@ -228,6 +272,48 @@
 			</div>
 		</div>
 
+		<div class="my-3">
+			<span class="text-sm font-semibold">{m.converter_ai_label()}</span>
+			{#if aiLocked}
+				<p class="mt-1 flex items-center gap-2 text-sm">
+					<Lock size={14} class="shrink-0 opacity-60" />
+					{aiUsed ? m.converter_ai_used() : m.converter_ai_not_used()}
+				</p>
+				{#if aiUsed}
+					<p class="mt-1 text-sm wrap-anywhere whitespace-pre-line">{currentAi}</p>
+				{/if}
+				<p class="text-base-content/50 mt-1 text-xs">{m.converter_ai_locked()}</p>
+			{:else}
+				<label class="mt-1 flex cursor-pointer items-start gap-3">
+					<input
+						type="checkbox"
+						class="checkbox checkbox-sm checkbox-primary mt-0.5 shrink-0"
+						bind:checked={() => aiUsed, (used) => (converter.aiUsed = used)}
+					/>
+					<span class="min-w-0">
+						<span class="block text-sm">{m.converter_ai_used()}</span>
+						<span class="text-base-content/50 block text-xs"
+							>{m.converter_ai_hint()}</span
+						>
+					</span>
+				</label>
+				{#if aiUsed}
+					<label class="mt-2 block">
+						<span class="flex justify-between text-xs opacity-60">
+							<span>{m.converter_ai_how_label()}</span>
+							<span>{aiText.length}/{MAX_AI_DISCLOSURE}</span>
+						</span>
+						<textarea
+							class="textarea textarea-bordered mt-1 h-20 w-full"
+							class:textarea-error={aiMissing}
+							maxlength={MAX_AI_DISCLOSURE}
+							bind:value={() => aiText, (text) => (converter.aiText = text)}
+							placeholder={m.converter_ai_placeholder()}></textarea>
+					</label>
+				{/if}
+			{/if}
+		</div>
+
 		<label class="form-control mt-3 gap-1">
 			<span class="text-sm font-semibold">{m.converter_changelog_label()}</span>
 			<textarea
@@ -253,16 +339,7 @@
 			<p class="text-info mt-3 text-sm">{m.converter_publish_queued()}</p>
 		{/if}
 
-		{#if result?.warnings.length}
-			<div class="bg-warning/10 mt-2 rounded-lg px-3 py-2">
-				<p class="text-warning text-xs font-semibold">{m.converter_publish_warnings()}</p>
-				<ul class="text-warning/80 mt-1 list-inside list-disc text-xs">
-					{#each result.warnings as warning}
-						<li>{warning}</li>
-					{/each}
-				</ul>
-			</div>
-		{/if}
+		{@render warnings()}
 
 		<div class="mt-4 flex justify-end gap-2">
 			<button

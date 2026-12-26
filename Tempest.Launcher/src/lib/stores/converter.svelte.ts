@@ -66,6 +66,9 @@ class ConverterStore {
 	summary = $state("");
 	kind = $state<ConverterKind>("assets");
 	tags = $state("");
+	/** Whether generative AI was used and how; null follows what the repository says. */
+	aiUsed = $state<boolean | null>(null);
+	aiText = $state<string | null>(null);
 	icon = $state<PackageIcon | null>(null);
 	authors = $state<AuthorEntry[]>([{ name: "", link: "" }]);
 	readmeContent = $state("");
@@ -137,6 +140,8 @@ class ConverterStore {
 		this.summary = "";
 		this.kind = "assets";
 		this.tags = "";
+		this.aiUsed = null;
+		this.aiText = null;
 		this.cooked = null;
 		this.reached = 0;
 		this.packageId = null;
