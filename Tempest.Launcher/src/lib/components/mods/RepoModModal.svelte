@@ -1,5 +1,13 @@
 <script lang="ts">
-	import { Check, Download, ExternalLink, LifeBuoy, Star, TriangleAlert } from "@lucide/svelte";
+	import {
+		Check,
+		Download,
+		ExternalLink,
+		LifeBuoy,
+		Sparkles,
+		Star,
+		TriangleAlert,
+	} from "@lucide/svelte";
 	import { createQuery } from "@tanstack/svelte-query";
 	import ModFileTree from "$lib/components/mods/ModFileTree.svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
@@ -282,6 +290,23 @@
 						>
 					{/each}
 				</p>
+			{/if}
+			{#if mod.aiDisclosure}
+				<section
+					aria-labelledby="repo-ai-disclosure"
+					class="bg-base-200 border-base-300 rounded-box border p-4 text-sm"
+				>
+					<h3 id="repo-ai-disclosure" class="flex items-center gap-2 font-semibold">
+						<Sparkles size={14} class="text-primary shrink-0" />
+						{m.repo_ai_disclosure()}
+					</h3>
+					<p class="text-base-content/60 mt-1 text-xs">
+						{mod.aiDisclosureLocked
+							? m.repo_ai_disclosure_by_moderators()
+							: m.repo_ai_disclosure_by_author()}
+					</p>
+					<p class="mt-2 wrap-anywhere whitespace-pre-line">{mod.aiDisclosure}</p>
+				</section>
 			{/if}
 			<div class="flex items-center gap-1">
 				<button class="btn btn-ghost btn-xs" onclick={() => (bugOpen = true)}>
