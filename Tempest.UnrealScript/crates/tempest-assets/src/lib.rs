@@ -63,6 +63,7 @@ pub mod texture;
 pub mod texture_ops;
 pub mod twrk;
 pub mod upgrade;
+pub mod v3;
 pub mod value;
 pub mod verify;
 pub mod visit;

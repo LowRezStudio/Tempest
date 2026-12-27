@@ -105,6 +105,8 @@ fn usage() -> ExitCode {
            upk delta batch <plan.json>                    several applies in one process, progress as JSON lines (the launcher's)\n  \
            upk delta create|apply|digest|verify with .dat or Wwise .pck files: rows of a marshal, or a package's\n  \
                                                       entries, bank objects and media (`kind: \"pck\"`)\n  \
+           upk v3 resolve <plan.json>                     generate .tempest/v3/manifest.json and resolve deltas/ini/loc/json (JSON lines)\n  \
+           upk v3 inspect <manifest.json>                 print a summary of a v3 manifest\n  \
            upk mcts tokens [<game dir>]                   where the field/function tables come from\n  \
            (mcts: --tokens <MctsInterface.dll> uses that binary's tables; default: the game's next to the file, else built-in)\n  \
            upk live baseline <cooked-dir> <state-dir> [<result.json>]   record what every movie package holds (hot reload)\n  \
@@ -146,6 +148,7 @@ fn main() -> ExitCode {
         "mod-dir" if args.len() >= 2 => cmd_mod_dir(&args[1..]),
         "mod" if args.len() >= 3 && args[1] == "upgrade" => cmd_mod_upgrade(&args[2..]),
         "delta" if args.len() >= 3 => cmd_delta(&args[1..]),
+        "v3" if args.len() >= 3 => cmd_v3(&args[1..]),
         "swf" if args.len() >= 3 && (args[1] == "verify" || args[1] == "info" || args[1] == "dump") => cmd_swf(&args[1..]),
         "swf" if args.len() >= 4 => cmd_media(&args[1..], true),
         "as2" if args.len() >= 3 => cmd_as2(&args[1..]),
@@ -1807,62 +1810,41 @@ fn cmd_delta_mcts(args: &[String], positional: &[&String], get: &dyn Fn(&str) ->
 /// (the game's file when `target` is a copy elsewhere). `stage` hears
 /// "open", "apply" and "save" as each begins.
 fn apply_deltas(db: &'static ClassDb, script_dir: &Path, target: &str, replaces: Option<&Path>, deltas: &[tempest_assets::delta::Delta], out: &str, stage: &mut dyn FnMut(&str)) -> Res2<tempest_assets::delta::Applied> {
-    use tempest_assets::delta::{apply_with, Applied, Phase};
-    use tempest_assets::edit::Editor;
-    let mut total = Applied::default();
-    stage("open");
-    let mut ed = Editor::open(db, target)?;
-    // The package before any delta: payloads compressed against their base
-    // object decompress with it, whatever an earlier delta did to the object,
-    // and what a delta changes over an earlier one is merged or reported.
-    let original = (deltas.len() > 1 || deltas.iter().any(|d| !d.from.is_empty())).then(|| ed.pkg.clone());
-    let apply = |db: &ClassDb, ed: &mut Editor, d: &tempest_assets::delta::Delta, phase: Phase| apply_with(db, ed, d, phase, original.as_ref());
-    stage("apply");
-    let name = ed.name.clone();
-    let mut current_db = db;
-    let target_abs = std::fs::canonicalize(target).unwrap_or_else(|_| PathBuf::from(target));
-    let replaces_abs = replaces.and_then(|p| std::fs::canonicalize(p).ok());
-    for d in deltas {
-        let new_classes: Vec<String> = d.added_classes().into_iter().filter(|c| current_db.class(c).is_none()).collect();
-        let merge = |total: &mut Applied, r: Applied| {
-            total.added += r.added;
-            total.replaced += r.replaced;
-            total.deleted += r.deleted;
-            total.drift.extend(r.drift);
-            total.warnings.extend(r.warnings);
-            total.conflicts.extend(r.conflicts);
-            total.merged.extend(r.merged);
-        };
-        if new_classes.is_empty() {
-            merge(&mut total, apply(current_db, &mut ed, d, Phase::All)?);
-            continue;
+    Ok(tempest_assets::v3::apply_upk_deltas(db, script_dir, target, replaces, deltas, out, stage)?)
+}
+
+/// `upk v3 resolve <plan.json>` | `upk v3 inspect <manifest.json>`.
+fn cmd_v3(args: &[String]) -> Res {
+    match args[0].as_str() {
+        "resolve" => {
+            let plan = Path::new(&args[1]);
+            let summary = tempest_assets::v3::resolve(plan, &mut |event| {
+                println!("{event}");
+            })?;
+            if summary.errors > 0 {
+                return Err(format!("{} target(s) failed to resolve", summary.errors).into());
+            }
+            Ok(())
         }
-        eprintln!("delta adds classes {}: applying script objects first", new_classes.join(", "));
-        merge(&mut total, apply(current_db, &mut ed, d, Phase::Script)?);
-        // Reload the class database with this package as it is now.
-        let tmp = std::env::temp_dir().join(format!("tdelta-classes-{}-{name}.upk", std::process::id()));
-        ed.save(&tmp)?;
-        let files: Vec<PathBuf> = ClassDb::script_packages_in(script_dir)?
-            .into_iter()
-            .map(|p| match std::fs::canonicalize(&p) {
-                Ok(c) if c == target_abs || Some(&c) == replaces_abs.as_ref() => tmp.clone(),
-                _ => p,
-            })
-            .collect();
-        let files = if files.contains(&tmp) { files } else { files.into_iter().chain(std::iter::once(tmp.clone())).collect() };
-        let reloaded: &'static ClassDb = Box::leak(Box::new(ClassDb::load_files(&files)?));
-        let _ = std::fs::remove_file(&tmp);
-        ed.flush();
-        let pkg = std::mem::take(&mut ed.pkg);
-        current_db = reloaded;
-        ed = Editor::from_package(current_db, name.clone(), pkg);
-        merge(&mut total, apply(current_db, &mut ed, d, Phase::Objects)?);
+        "inspect" => {
+            let manifest_path = Path::new(&args[1]);
+            let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(manifest_path)?)?;
+            let files = doc.get("files").and_then(|v| v.as_array()).map(|a| a.as_slice()).unwrap_or(&[]);
+            println!("v3 manifest: {} ({} file(s))", manifest_path.display(), files.len());
+            if let Some(root) = doc.get("gameRoot").and_then(|v| v.as_str()) {
+                println!("gameRoot: {root}");
+            }
+            for f in files {
+                let virt = f.get("virtual").and_then(|v| v.as_str()).unwrap_or("");
+                let target = f.get("target").and_then(|v| v.as_str()).unwrap_or("");
+                let resolver = f.get("resolver").and_then(|v| v.as_str()).unwrap_or("");
+                let exists = f.get("existsInGame").and_then(|v| v.as_bool()).unwrap_or(false);
+                println!("  [{resolver}{}] {virt} -> {target}", if exists { "" } else { " NEW" });
+            }
+            Ok(())
+        }
+        other => Err(format!("unknown v3 subcommand '{other}' (expected resolve or inspect)").into()),
     }
-    if !out.is_empty() {
-        stage("save");
-        ed.save(out)?;
-    }
-    Ok(total)
 }
 
 /// `upk delta batch <plan.json>`: every file the launcher rebuilds, in one

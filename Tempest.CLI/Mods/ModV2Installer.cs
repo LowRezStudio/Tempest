@@ -836,7 +836,10 @@ var authorString = string.Join(", ", manifest.Authors.Select(a => a.Name));
         return DeltaResolver.SameContent(snapshot, file) || DeltaResolver.IsBuilt(resolvedGame, file);
     }
 
-    public Task DisableAsync(string gamePath, ModRecord mod)
+    public Task DisableAsync(string gamePath, ModRecord mod) =>
+        DisableAsync(gamePath, mod, moveBackups: false, skipOwnedFiles: null);
+
+    public Task DisableAsync(string gamePath, ModRecord mod, bool moveBackups, IReadOnlySet<string>? skipOwnedFiles = null)
     {
         var resolvedGame = GameFolderResolver.Resolve(gamePath);
         var modId = mod.Id;
@@ -867,9 +870,13 @@ var authorString = string.Join(", ", manifest.Authors.Select(a => a.Name));
             }
         }
 
-        // Restore non-ini files this mod owns: COPY from backup (keep backup intact for re-enable)
+        // Restore non-ini files this mod owns. During migration (moveBackups=true) we move
+        // backups back in place instead of copying potentially large binaries.
         foreach (var file in mod.OwnedFiles)
         {
+            if (skipOwnedFiles != null && skipOwnedFiles.Contains(Path.GetFullPath(file)))
+                continue;
+
             var relativePathFromGame = Path.GetRelativePath(resolvedGame, file);
             var backupPath = TempestPathUtility.GetLocalV2BackupPath(resolvedGame, relativePathFromGame);
 
@@ -877,12 +884,27 @@ var authorString = string.Join(", ", manifest.Authors.Select(a => a.Name));
             {
                 var destDir = Path.GetDirectoryName(file);
                 if (destDir != null) Directory.CreateDirectory(destDir);
-                File.Copy(backupPath, file, overwrite: true);
+                if (moveBackups)
+                {
+                    try
+                    {
+                        File.Move(backupPath, file, overwrite: true);
+                    }
+                    catch (IOException)
+                    {
+                        File.Copy(backupPath, file, overwrite: true);
+                        try { File.Delete(backupPath); } catch { }
+                    }
+                }
+                else
+                {
+                    File.Copy(backupPath, file, overwrite: true);
+                }
             }
             else if (IsModsOwnFile(resolvedGame, targetModDir, file)) File.Delete(file);
         }
 
-        // Keep mod dir, backup dirs, and ini-backup dirs intact for re-enable
+        // Keep mod dir, backup dirs, and ini-backup dirs intact for re-enable (unless moveBackups=true)
 
         return Task.CompletedTask;
     }

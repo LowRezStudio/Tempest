@@ -123,7 +123,10 @@ internal static class WineExtensions
 
         // waitforexitandrun first waits for the prefix's wineserver to exit, so with another window
         // of the game open (or starting) it would wait for that one to close.
-        var verb = ClearIdleProtonPrefix(dataPath, Path.GetFileName(filename)) ? "run" : "waitforexitandrun";
+        var exeForPrefix = process.StartInfo.EnvironmentVariables.ContainsKey("NATIVE_FILENAME") && !string.IsNullOrEmpty(process.StartInfo.EnvironmentVariables["NATIVE_FILENAME"])
+            ? Path.GetFileName(process.StartInfo.EnvironmentVariables["NATIVE_FILENAME"]!)
+            : Path.GetFileName(filename);
+        var verb = ClearIdleProtonPrefix(dataPath, exeForPrefix) ? "run" : "waitforexitandrun";
 
         var originalArgs = process.StartInfo.ArgumentList.ToArray();
         process.StartInfo.ArgumentList.Clear();
@@ -891,7 +894,8 @@ internal static class WineExtensions
         process.StartInfo.EnvironmentVariables["DXVK_LOG_LEVEL"] = "none";
         process.StartInfo.EnvironmentVariables["DXVK_LOG_PATH"] = "/dev/null";
         process.StartInfo.EnvironmentVariables["WINEDEBUG"] = "-all";
-        process.StartInfo.EnvironmentVariables["NATIVE_FILENAME"] = process.StartInfo.FileName;
+        if (!process.StartInfo.EnvironmentVariables.ContainsKey("NATIVE_FILENAME") || string.IsNullOrEmpty(process.StartInfo.EnvironmentVariables["NATIVE_FILENAME"]))
+            process.StartInfo.EnvironmentVariables["NATIVE_FILENAME"] = process.StartInfo.FileName;
     }
 
     private static void InsertExecutableFirst(Process process, string filename)

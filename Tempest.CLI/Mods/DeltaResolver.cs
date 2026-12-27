@@ -72,8 +72,8 @@ internal static class DeltaResolver
     /// <summary>
     /// The objects that really conflict when <paramref name="newDelta"/> is applied over <paramref name="installedDelta"/>
     /// on the package <paramref name="relative"/> (lower-case object paths): <c>upk delta check</c> applies both over the
-    /// pristine file, merging a movie both change and composing changes to different properties of one object. Null when
-    /// it cannot tell; the caller then treats every shared object as a conflict.
+    /// pristine file, merging SWF movies and <c>ObjectReferencer</c> (<c>RefPackageReferencer</c>) arrays and composing
+    /// changes to different properties of one object. Null when it cannot tell; the caller then treats every shared object as a conflict.
     /// </summary>
     public static async Task<HashSet<string>?> ConflictsAsync(string resolvedGame, string relative, string installedDelta, string newDelta)
     {
@@ -320,7 +320,7 @@ internal static class DeltaResolver
 
     internal static string StatePath(string resolvedGame) => Path.Combine(resolvedGame, ".tempest", "v2", "deltas.json");
 
-    private static Dictionary<string, ResolvedFile> LoadState(string resolvedGame)
+    internal static Dictionary<string, ResolvedFile> LoadState(string resolvedGame)
     {
         try
         {
@@ -349,7 +349,7 @@ internal static class DeltaResolver
         }
     }
 
-    private static void SaveState(string resolvedGame, Dictionary<string, ResolvedFile> state)
+    internal static void SaveState(string resolvedGame, Dictionary<string, ResolvedFile> state)
     {
         var path = StatePath(resolvedGame);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -660,12 +660,16 @@ internal static class DeltaResolver
     /// </summary>
     private const int BuilderVersion = 2;
 
-    private static string StackHash(string baseId, List<Contribution> stack, Func<string, string> hash)
+    internal static string StackHashFromHashes(string baseId, IEnumerable<(ModRecord Mod, string DeltaHash)> stack)
     {
         var sb = new StringBuilder($"builder:{BuilderVersion}\n").Append(baseId);
-        foreach (var c in stack) sb.Append('\n').Append(c.Mod.Id).Append('@').Append(c.Mod.Version).Append(':').Append(hash(c.DeltaFile));
+        foreach (var (mod, deltaHash) in stack)
+            sb.Append('\n').Append(mod.Id).Append('@').Append(mod.Version).Append(':').Append(deltaHash);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
     }
+
+    private static string StackHash(string baseId, List<Contribution> stack, Func<string, string> hash) =>
+        StackHashFromHashes(baseId, stack.Select(c => (c.Mod, hash(c.DeltaFile))));
 
     /// <summary>
     /// The recorded hash while the file keeps its size and write time, else a fresh one: hashing
@@ -682,7 +686,7 @@ internal static class DeltaResolver
     }
 
     /// <summary>The stamp <paramref name="known"/> has for the file, while its size and write time still match.</summary>
-    private static FileStamp? Recorded(string path, IReadOnlyDictionary<string, FileStamp>? known)
+    internal static FileStamp? Recorded(string path, IReadOnlyDictionary<string, FileStamp>? known)
     {
         if (known == null || !known.TryGetValue(path, out var stamp)) return null;
         var info = new FileInfo(path);

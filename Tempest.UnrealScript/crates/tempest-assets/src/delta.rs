@@ -1579,7 +1579,8 @@ pub struct Applied {
     /// Objects an earlier delta had changed whose changes this one replaced
     /// (`path: what`); known only with the original package (`apply_with`).
     pub conflicts: Vec<String>,
-    /// Movies an earlier delta had changed, merged with this one's changes.
+    /// Objects an earlier delta had changed, merged with this one's changes
+    /// (SWF movies and `ObjectReferencer.ReferencedObjects` arrays).
     pub merged: Vec<String>,
 }
 
@@ -1589,6 +1590,118 @@ fn movie_bytes(v: &crate::value::Value) -> Option<Vec<u8>> {
     let Value::Array(items) = v else { return None };
     let bytes: Vec<u8> = items.iter().map(|v| if let Value::Byte(b) = v { Some(*b) } else { None }).collect::<Option<_>>()?;
     matches!(bytes.get(..3), Some(b"GFX" | b"CFX" | b"FWS" | b"CWS")).then_some(bytes)
+}
+
+const REFERENCED_OBJECTS_KEY: &str = "referencedobjects";
+
+/// Whether `class` is `ObjectReferencer` (or a subclass of it), whose
+/// `ReferencedObjects` array (`RefPackageReferencer*`, `PackageReferencer`,
+/// `StandaloneSeekfreeReference`, etc.) can be 3-way merged across mods.
+fn is_object_referencer(db: &ClassDb, class: &str) -> bool {
+    class.eq_ignore_ascii_case("ObjectReferencer") || db.class_is_a(class, "ObjectReferencer")
+}
+
+fn object_ref_indices(v: &crate::value::Value) -> Option<Vec<PackageIndex>> {
+    use crate::value::Value;
+    let Value::Array(items) = v else { return None };
+    items
+        .iter()
+        .map(|item| match item {
+            Value::Object(idx) => Some(*idx),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ref_descriptors(pkg: &Package, v: Option<&crate::value::Value>) -> Option<Vec<Option<String>>> {
+    let Some(v) = v else { return Some(Vec::new()) };
+    let indices = object_ref_indices(v)?;
+    Some(
+        indices
+            .into_iter()
+            .map(|idx| {
+                if idx.is_null() || idx.export_index().is_some_and(|i| is_placeholder(pkg, i)) {
+                    None
+                } else {
+                    Some(describe(pkg, idx))
+                }
+            })
+            .collect(),
+    )
+}
+
+fn same_ref_array(pkg_a: &Package, a: Option<&crate::value::Value>, pkg_b: &Package, b: Option<&crate::value::Value>) -> bool {
+    matches!((ref_descriptors(pkg_a, a), ref_descriptors(pkg_b, b)), (Some(da), Some(db)) if da == db)
+}
+
+/// 3-way merge of an `ObjectReferencer.ReferencedObjects` array:
+/// preserves current refs minus those removed relative to `original`, drops
+/// references to deleted export placeholders, and appends refs added by
+/// `incoming` without duplicates.
+fn merge_object_refs(
+    original: &Package,
+    base: Option<&crate::value::Value>,
+    pkg: &Package,
+    cur: Option<&crate::value::Value>,
+    incoming: Option<&crate::value::Value>,
+) -> Option<crate::value::Value> {
+    let base_indices = match base {
+        Some(v) => object_ref_indices(v)?,
+        None => Vec::new(),
+    };
+    let cur_indices = match cur {
+        Some(v) => object_ref_indices(v)?,
+        None => Vec::new(),
+    };
+    let inc_indices = match incoming {
+        Some(v) => object_ref_indices(v)?,
+        None => Vec::new(),
+    };
+    let base_set: HashSet<String> = base_indices
+        .into_iter()
+        .filter(|idx| !idx.is_null() && !idx.export_index().is_some_and(|i| is_placeholder(original, i)))
+        .map(|idx| describe(original, idx))
+        .collect();
+    let inc_set: HashSet<String> = inc_indices
+        .iter()
+        .copied()
+        .filter(|idx| !idx.is_null() && !idx.export_index().is_some_and(|i| is_placeholder(pkg, i)))
+        .map(|idx| describe(pkg, idx))
+        .collect();
+    let removed: HashSet<&String> = base_set.iter().filter(|d| !inc_set.contains(*d)).collect();
+
+    let mut merged: Vec<PackageIndex> = Vec::with_capacity(cur_indices.len() + inc_indices.len());
+    let mut present: HashSet<String> = HashSet::with_capacity(cur_indices.len() + inc_indices.len());
+    for idx in cur_indices {
+        if idx.is_null() {
+            merged.push(idx);
+            continue;
+        }
+        if idx.export_index().is_some_and(|i| is_placeholder(pkg, i)) {
+            continue;
+        }
+        let d = describe(pkg, idx);
+        if !removed.contains(&d) {
+            present.insert(d);
+            merged.push(idx);
+        }
+    }
+    for idx in inc_indices {
+        if idx.is_null() || idx.export_index().is_some_and(|i| is_placeholder(pkg, i)) {
+            continue;
+        }
+        let d = describe(pkg, idx);
+        if !base_set.contains(&d) && present.insert(d) {
+            merged.push(idx);
+        }
+    }
+    Some(crate::value::Value::Array(merged.into_iter().map(crate::value::Value::Object).collect()))
+}
+
+fn object_without_referenced_objects(pkg: &Package, layout: Layout, o: &crate::object::Object) -> Vec<u8> {
+    let mut r = o.clone();
+    r.properties.retain(|p| prop_key(pkg, p) != (REFERENCED_OBJECTS_KEY.to_string(), 0));
+    canon_bytes(pkg, layout, Parsed::Object(r))
 }
 
 /// Apply `delta` to the open package `ed`.
@@ -1619,7 +1732,8 @@ fn ensure_decoded(p: &Parsed, pkg: &Package, what: &str) -> Result<()> {
 /// decompressed with the object from there, so they still apply after an
 /// earlier delta changed the same object. Without it, the object as it is in
 /// `ed` is used. With it, changes an earlier delta made are detected: a movie
-/// both change is merged tag by tag (`swf::merge`), anything else this delta
+/// both change is merged tag by tag (`swf::merge`), an `ObjectReferencer`'s
+/// `ReferencedObjects` array is 3-way merged, and anything else this delta
 /// replaces is listed in [`Applied::conflicts`].
 pub fn apply_with(db: &ClassDb, ed: &mut Editor, delta: &Delta, phase: Phase, original: Option<&Package>) -> Result<Applied> {
     let mut out = Applied::default();
@@ -1840,18 +1954,56 @@ pub fn apply_with(db: &ClassDb, ed: &mut Editor, delta: &Delta, phase: Phase, or
                 _ => None,
             };
             let key_of = |v: &Value| -> Option<(String, i32)> { Some((v[0].as_str()?.to_ascii_lowercase(), v[1].as_i64()? as i32)) };
-            let remove: Vec<(String, i32)> = patch["remove"].as_array().map(|a| a.iter().filter_map(key_of).collect()).unwrap_or_default();
+            let mut remove: Vec<(String, i32)> = patch["remove"].as_array().map(|a| a.iter().filter_map(key_of).collect()).unwrap_or_default();
             let after: Vec<Option<(String, i32)>> = patch["after"].as_array().map(|a| a.iter().map(key_of).collect()).unwrap_or_default();
+            let is_ref_obj = is_object_referencer(db, &op.class);
+            let ref_key = (REFERENCED_OBJECTS_KEY.to_string(), 0);
             let pkg = &ed.pkg;
+            if is_ref_obj && remove.contains(&ref_key) {
+                if let (Some(o), Some(b)) = (original, &before) {
+                    if let Some(pos) = pt.properties.iter().position(|p| prop_key(pkg, p) == ref_key) {
+                        let base_val = b.properties.iter().find(|p| prop_key(o, p) == ref_key).map(|p| &p.value);
+                        let cur_val = &pt.properties[pos].value;
+                        if !same_ref_array(o, base_val, pkg, Some(cur_val)) {
+                            if let Some(merged_val) = merge_object_refs(o, base_val, pkg, Some(cur_val), None) {
+                                let keep = matches!(&merged_val, crate::value::Value::Array(items) if !items.is_empty());
+                                if keep {
+                                    pt.properties[pos].value = merged_val;
+                                    remove.retain(|rk| rk != &ref_key);
+                                    out.merged.push(op.path.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             pt.properties.retain(|p| !remove.contains(&prop_key(pkg, p)));
             for (n, mut np) in pm.properties.into_iter().enumerate() {
                 let k = prop_key(pkg, &np);
                 if let Some(pos) = pt.properties.iter().position(|p| prop_key(pkg, p) == k) {
-                    let was = before.as_ref().map(|b| b.properties.iter().find(|p| prop_key(pkg, p) == k).map(|p| &p.value));
+                    let was = match (original, &before) {
+                        (Some(o), Some(b)) => Some((o, b.properties.iter().find(|p| prop_key(o, p) == k).map(|p| &p.value))),
+                        _ => None,
+                    };
                     let now = &pt.properties[pos].value;
+                    if is_ref_obj && k == ref_key {
+                        if let Some((o, base_val)) = was {
+                            if !same_ref_array(o, base_val, pkg, Some(now)) && !same_ref_array(pkg, Some(now), pkg, Some(&np.value)) {
+                                match merge_object_refs(o, base_val, pkg, Some(now), Some(&np.value)) {
+                                    Some(merged_val) => {
+                                        np.value = merged_val;
+                                        out.merged.push(op.path.clone());
+                                    }
+                                    None => out.conflicts.push(format!("{}: both change {}", op.path, k.0)),
+                                }
+                            }
+                        }
+                        pt.properties[pos] = np;
+                        continue;
+                    }
                     // An earlier delta changed this property (or added it) and this one changes it too.
-                    if let Some(was) = was.filter(|w| *w != Some(now) && np.value != *now) {
-                        let merged = match (was.and_then(movie_bytes), movie_bytes(now), movie_bytes(&np.value)) {
+                    if let Some((_, base_val)) = was.filter(|(_, w)| *w != Some(now) && np.value != *now) {
+                        let merged = match (base_val.and_then(movie_bytes), movie_bytes(now), movie_bytes(&np.value)) {
                             (Some(b), Some(o), Some(t)) => Some(crate::swf::merge::merge3(&b, &o, &t)),
                             _ => None,
                         };
@@ -1869,6 +2021,16 @@ pub fn apply_with(db: &ClassDb, ed: &mut Editor, delta: &Delta, phase: Phase, or
                     pt.properties[pos] = np;
                     continue;
                 }
+                if is_ref_obj && k == ref_key {
+                    if let (Some(o), Some(b)) = (original, &before) {
+                        if let Some(base_val) = b.properties.iter().find(|p| prop_key(o, p) == k).map(|p| &p.value) {
+                            if let Some(merged_val) = merge_object_refs(o, Some(base_val), pkg, None, Some(&np.value)) {
+                                np.value = merged_val;
+                                out.merged.push(op.path.clone());
+                            }
+                        }
+                    }
+                }
                 let at = match after.get(n).cloned().flatten() {
                     Some(a) => pt.properties.iter().position(|p| prop_key(pkg, p) == a).map(|x| x + 1).unwrap_or(pt.properties.len()),
                     None => 0,
@@ -1880,10 +2042,24 @@ pub fn apply_with(db: &ClassDb, ed: &mut Editor, delta: &Delta, phase: Phase, or
             continue;
         }
         // A whole object replaced over another delta's changes, or added by both.
+        let is_ref_obj = is_object_referencer(db, &op.class);
+        let mut prior_conflict: Option<(&'static str, Option<usize>)> = None;
         if let (Some(o), Some(op_paths)) = (original, &original_paths) {
             match op_paths.get(&op.path.to_ascii_lowercase()) {
-                Some(&j) if o.export_data.get(j) != ed.pkg.export_data.get(t) => out.conflicts.push(format!("{}: replaced whole over another mod's changes", op.path)),
-                None if t < existing => out.conflicts.push(format!("{}: another mod adds it too", op.path)),
+                Some(&j) if o.export_data.get(j) != ed.pkg.export_data.get(t) => {
+                    if is_ref_obj {
+                        prior_conflict = Some(("replaced whole over another mod's changes", Some(j)));
+                    } else {
+                        out.conflicts.push(format!("{}: replaced whole over another mod's changes", op.path));
+                    }
+                }
+                None if t < existing => {
+                    if is_ref_obj {
+                        prior_conflict = Some(("another mod adds it too", None));
+                    } else {
+                        out.conflicts.push(format!("{}: another mod adds it too", op.path));
+                    }
+                }
                 _ => {}
             }
         }
@@ -1939,40 +2115,88 @@ pub fn apply_with(db: &ClassDb, ed: &mut Editor, delta: &Delta, phase: Phase, or
                 *i = self.res.resolve(self.ed, self.paths, *i);
             }
         }
-        let bytes = match &shared_unit {
-            Some((tiny, trefs, bytes)) => {
-                let self_of: HashMap<usize, usize> = HashMap::from([(0, t)]);
-                let mut tres = Resolver { mini: tiny, refs: trefs, target_of: &self_of, memo: HashMap::new(), warnings: Vec::new() };
-                let data = match tiny.export_data.first() {
-                    Some(d) => d.as_slice(),
-                    None => tiny.exports.first().and_then(|e| bytes.get(e.serial_offset.max(0) as usize..)?.get(..e.serial_size.max(0) as usize)).unwrap_or(&[]),
-                };
-                let mut p = parse_export(db, tiny, mini_layout, 0, data);
-                if !cache_names {
-                    cache_as_raw(&mut p);
+        let bytes = {
+            let mut parsed = match &shared_unit {
+                Some((tiny, trefs, bytes)) => {
+                    let self_of: HashMap<usize, usize> = HashMap::from([(0, t)]);
+                    let mut tres = Resolver { mini: tiny, refs: trefs, target_of: &self_of, memo: HashMap::new(), warnings: Vec::new() };
+                    let data = match tiny.export_data.first() {
+                        Some(d) => d.as_slice(),
+                        None => tiny.exports.first().and_then(|e| bytes.get(e.serial_offset.max(0) as usize..)?.get(..e.serial_size.max(0) as usize)).unwrap_or(&[]),
+                    };
+                    let mut p = parse_export(db, tiny, mini_layout, 0, data);
+                    if !cache_names {
+                        cache_as_raw(&mut p);
+                    }
+                    ensure_decoded(&p, tiny, &op.path)?;
+                    let mut remap = Remap { res: &mut tres, ed, paths: &mut paths, names: HashMap::new() };
+                    for problem in visit_parsed(&mut p, Some(none_name(tiny).index), &mut remap) {
+                        out.warnings.push(format!("{}: {problem}", op.path));
+                    }
+                    out.warnings.append(&mut tres.warnings);
+                    (p, data.len() + 64)
                 }
-                ensure_decoded(&p, tiny, &op.path)?;
-                let mut remap = Remap { res: &mut tres, ed, paths: &mut paths, names: HashMap::new() };
-                for problem in visit_parsed(&mut p, Some(none_name(tiny).index), &mut remap) {
-                    out.warnings.push(format!("{}: {problem}", op.path));
+                None => {
+                    let streamed = op.stream.and_then(|(s, o, n)| delta.streams.get(s)?.get(o..o + n));
+                    let data = from_data.as_deref().or(streamed).unwrap_or_else(|| mini.export_data.get(k).map(|d| d.as_slice()).unwrap_or(&[]));
+                    let mut p = parse_export(db, &mini, mini_layout, k, data);
+                    if !cache_names {
+                        cache_as_raw(&mut p);
+                    }
+                    ensure_decoded(&p, &mini, &op.path)?;
+                    let mut remap = Remap { res: &mut res, ed, paths: &mut paths, names: HashMap::new() };
+                    for problem in visit_parsed(&mut p, Some(mini_none.index), &mut remap) {
+                        out.warnings.push(format!("{}: {problem}", op.path));
+                    }
+                    (p, data.len() + 64)
                 }
-                out.warnings.append(&mut tres.warnings);
-                write_parsed_sized(&p, target_layout, target_none, data.len() + 64)
+            };
+            if let Some((reason, orig_j)) = prior_conflict {
+                let mut merged_ok = false;
+                if let (Some(o), Parsed::Object(mod_obj)) = (original, &mut parsed.0) {
+                    let cur_data = ed.pkg.export_data.get(t).cloned().unwrap_or_default();
+                    if let Parsed::Object(cur_obj) = parse_export(db, &ed.pkg, target_layout, t, &cur_data) {
+                        let base_obj = orig_j.and_then(|j| match parse_export(db, o, package_layout(o), j, o.export_data.get(j)?) {
+                            Parsed::Object(x) => Some(x),
+                            _ => None,
+                        });
+                        if object_without_referenced_objects(&ed.pkg, target_layout, &cur_obj) == object_without_referenced_objects(&ed.pkg, target_layout, mod_obj) {
+                            let ref_key = (REFERENCED_OBJECTS_KEY.to_string(), 0);
+                            let base_val = base_obj.as_ref().and_then(|b| b.properties.iter().find(|p| prop_key(o, p) == ref_key).map(|p| &p.value));
+                            let cur_val = cur_obj.properties.iter().find(|p| prop_key(&ed.pkg, p) == ref_key).map(|p| &p.value);
+                            let mod_val = mod_obj.properties.iter().find(|p| prop_key(&ed.pkg, p) == ref_key).map(|p| &p.value);
+                            if let Some(merged_val) = merge_object_refs(o, base_val, &ed.pkg, cur_val, mod_val) {
+                                let keep = matches!(&merged_val, crate::value::Value::Array(items) if !items.is_empty());
+                                if let Some(pos) = mod_obj.properties.iter().position(|p| prop_key(&ed.pkg, p) == ref_key) {
+                                    if keep {
+                                        mod_obj.properties[pos].value = merged_val;
+                                    } else {
+                                        mod_obj.properties.remove(pos);
+                                    }
+                                } else if keep {
+                                    if let Some(mut cur_prop) = cur_obj.properties.iter().find(|p| prop_key(&ed.pkg, p) == ref_key).cloned() {
+                                        cur_prop.value = merged_val;
+                                        mod_obj.properties.push(cur_prop);
+                                    }
+                                }
+                                out.merged.push(op.path.clone());
+                                if op.op == "set" {
+                                    if let (Some(base_hash), Some(j)) = (&op.base, orig_j) {
+                                        if canonical(db, o, package_layout(o), j).is_some_and(|h| hex(&h) == *base_hash) {
+                                            out.drift.retain(|d| d != &op.path);
+                                        }
+                                    }
+                                }
+                                merged_ok = true;
+                            }
+                        }
+                    }
+                }
+                if !merged_ok {
+                    out.conflicts.push(format!("{}: {reason}", op.path));
+                }
             }
-            None => {
-                let streamed = op.stream.and_then(|(s, o, n)| delta.streams.get(s)?.get(o..o + n));
-                let data = from_data.as_deref().or(streamed).unwrap_or_else(|| mini.export_data.get(k).map(|d| d.as_slice()).unwrap_or(&[]));
-                let mut p = parse_export(db, &mini, mini_layout, k, data);
-                if !cache_names {
-                    cache_as_raw(&mut p);
-                }
-                ensure_decoded(&p, &mini, &op.path)?;
-                let mut remap = Remap { res: &mut res, ed, paths: &mut paths, names: HashMap::new() };
-                for problem in visit_parsed(&mut p, Some(mini_none.index), &mut remap) {
-                    out.warnings.push(format!("{}: {problem}", op.path));
-                }
-                write_parsed_sized(&p, target_layout, target_none, data.len() + 64)
-            }
+            write_parsed_sized(&parsed.0, target_layout, target_none, parsed.1)
         };
         ed.set_raw(t, bytes)?;
     }
@@ -2116,5 +2340,97 @@ mod tests {
         std::fs::write(root.join("shared").join(format!("{hash}.{SHARED_EXT}")), b"other").unwrap();
         assert!(Delta::read(&file).is_err());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn make_ref_pkg(names: &[&str]) -> (Package, Vec<PackageIndex>) {
+        let mut pkg = Package::default();
+        pkg.intern_name("None");
+        let core = pkg.add_import("Core", "Package", PackageIndex::NONE, "Core");
+        let tex_class = pkg.add_import("Engine", "Class", core, "Texture2D");
+        let mut indices = Vec::new();
+        for name in names {
+            let e = ObjectExport {
+                object_name: pkg.intern_fname(name),
+                class: tex_class,
+                ..Default::default()
+            };
+            indices.push(pkg.add_export(e, vec![1]));
+        }
+        (pkg, indices)
+    }
+
+    fn ref_array(indices: &[PackageIndex]) -> crate::value::Value {
+        crate::value::Value::Array(indices.iter().copied().map(crate::value::Value::Object).collect())
+    }
+
+    fn unwrap_refs(v: &crate::value::Value) -> Vec<PackageIndex> {
+        object_ref_indices(v).expect("object reference array")
+    }
+
+    #[test]
+    fn object_referencer_merge_combines_additions_in_either_order() {
+        let (base_pkg, base_ids) = make_ref_pkg(&["BaseA", "BaseB"]);
+        let base_val = ref_array(&[base_ids[0], base_ids[1]]);
+
+        // Mod 1 adds Mod1Tex; Mod 2 adds Mod2Tex.
+        let (mut pkg, ids) = make_ref_pkg(&["BaseA", "BaseB", "Mod1Tex", "Mod2Tex"]);
+        let mod1_val = ref_array(&[ids[0], ids[1], ids[2]]);
+        let mod2_val = ref_array(&[ids[0], ids[1], ids[3]]);
+
+        let merged_12 = merge_object_refs(&base_pkg, Some(&base_val), &pkg, Some(&mod1_val), Some(&mod2_val)).unwrap();
+        assert_eq!(unwrap_refs(&merged_12), vec![ids[0], ids[1], ids[2], ids[3]]);
+
+        let merged_21 = merge_object_refs(&base_pkg, Some(&base_val), &pkg, Some(&mod2_val), Some(&mod1_val)).unwrap();
+        assert_eq!(unwrap_refs(&merged_21), vec![ids[0], ids[1], ids[3], ids[2]]);
+
+        // Same-array check ignores package identity and compares descriptors.
+        assert!(same_ref_array(&base_pkg, Some(&base_val), &pkg, Some(&ref_array(&[ids[0], ids[1]]))));
+        assert!(!same_ref_array(&base_pkg, Some(&base_val), &pkg, Some(&mod1_val)));
+
+        // Non-ObjectReferencer class check.
+        let db = ClassDb::new();
+        assert!(is_object_referencer(&db, "ObjectReferencer"));
+        assert!(is_object_referencer(&db, "objectreferencer"));
+        assert!(!is_object_referencer(&db, "Texture2D"));
+
+        // Make sure unused mut warning doesn't trigger; also test deleting an export becomes a placeholder.
+        pkg.exports[ids[1].export_index().unwrap()].class = PackageIndex::NONE;
+        pkg.exports[ids[1].export_index().unwrap()].object_name = none_name(&pkg);
+        pkg.export_data[ids[1].export_index().unwrap()].clear();
+        let after_del = merge_object_refs(&base_pkg, Some(&base_val), &pkg, Some(&merged_12), Some(&mod2_val)).unwrap();
+        assert_eq!(unwrap_refs(&after_del), vec![ids[0], ids[2], ids[3]]);
+    }
+
+    #[test]
+    fn object_referencer_merge_3way_preserves_removal_and_deduplicates() {
+        let (base_pkg, base_ids) = make_ref_pkg(&["A", "B", "C"]);
+        let base_val = ref_array(&[base_ids[0], base_ids[1], base_ids[2]]);
+
+        let (pkg, ids) = make_ref_pkg(&["A", "B", "C", "SharedNew", "OnlyMod2", "OnlyMod3"]);
+        // Mod 1 removes B and adds SharedNew.
+        let after_mod1 = ref_array(&[ids[0], ids[2], ids[3]]);
+        // Mod 2 keeps A,B,C and adds SharedNew + OnlyMod2.
+        let mod2 = ref_array(&[ids[0], ids[1], ids[2], ids[3], ids[4]]);
+        let after_mod2 = merge_object_refs(&base_pkg, Some(&base_val), &pkg, Some(&after_mod1), Some(&mod2)).unwrap();
+        assert_eq!(unwrap_refs(&after_mod2), vec![ids[0], ids[2], ids[3], ids[4]]);
+
+        // Mod 3 removes C and adds OnlyMod3.
+        let mod3 = ref_array(&[ids[0], ids[1], ids[5]]);
+        let after_mod3 = merge_object_refs(&base_pkg, Some(&base_val), &pkg, Some(&after_mod2), Some(&mod3)).unwrap();
+        assert_eq!(unwrap_refs(&after_mod3), vec![ids[0], ids[3], ids[4], ids[5]]);
+    }
+
+    #[test]
+    fn object_referencer_merge_handles_omitted_base_and_null_entries() {
+        let (base_pkg, _) = make_ref_pkg(&[]);
+        let (pkg, ids) = make_ref_pkg(&["New1", "New2"]);
+        let cur = ref_array(&[PackageIndex::NONE, ids[0]]);
+        let inc = ref_array(&[ids[1], ids[0]]);
+        let merged = merge_object_refs(&base_pkg, None, &pkg, Some(&cur), Some(&inc)).unwrap();
+        assert_eq!(unwrap_refs(&merged), vec![PackageIndex::NONE, ids[0], ids[1]]);
+
+        // Removing the property when another mod added refs keeps the other mod's refs.
+        let kept = merge_object_refs(&base_pkg, None, &pkg, Some(&ref_array(&[ids[0]])), None).unwrap();
+        assert_eq!(unwrap_refs(&kept), vec![ids[0]]);
     }
 }

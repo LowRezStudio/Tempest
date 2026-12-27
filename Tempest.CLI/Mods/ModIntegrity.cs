@@ -86,7 +86,7 @@ internal static class ModIntegrity
     internal static async Task<string?> VerifyInstalledAsync(
         string resolvedGame, ModRecord mod, TrustStore? trust, IReadOnlyDictionary<string, int> gameFileOwners)
     {
-        var modDir = TempestPathUtility.GetLocalV2ModDirectory(resolvedGame, mod.Id);
+        var modDir = TempestPathUtility.GetModDirectory(resolvedGame, mod);
         if (!Directory.Exists(modDir))
         {
             // Nothing on disk to run; nothing to verify either.
@@ -153,7 +153,7 @@ internal static class ModIntegrity
         var problems = new string?[entries.Length];
         await Parallel.ForEachAsync(Enumerable.Range(0, entries.Length), (i, _) =>
         {
-            problems[i] = VerifyInstalledHash(resolvedGame, modDir, entries[i].Path, entries[i].Expected, gameFileOwners);
+            problems[i] = VerifyInstalledHash(resolvedGame, modDir, entries[i].Path, entries[i].Expected, gameFileOwners, checkGameCopy: !mod.IsV3);
             return ValueTask.CompletedTask;
         });
         foreach (var problem in problems)
@@ -166,7 +166,7 @@ internal static class ModIntegrity
 
     /// <summary>Checks the on-disk copies of one CHECKSUMS entry, from its package path like `dlls/64/x.dll` or `files/<game path>`.</summary>
     private static string? VerifyInstalledHash(
-        string resolvedGame, string modDir, string packagePath, string expected, IReadOnlyDictionary<string, int> gameFileOwners)
+        string resolvedGame, string modDir, string packagePath, string expected, IReadOnlyDictionary<string, int> gameFileOwners, bool checkGameCopy = true)
     {
         if (packagePath.StartsWith("files/", StringComparison.OrdinalIgnoreCase))
         {
@@ -180,7 +180,9 @@ internal static class ModIntegrity
 
             // The copy in the game folder, when exactly one enabled mod writes this file.
             // INIs are merged into the game's file by value, so only snapshots are compared there.
-            if (gameFileOwners.TryGetValue(relative, out var owners) &&
+            // V3 mods never modify game files, so the game copy is not compared.
+            if (checkGameCopy &&
+                gameFileOwners.TryGetValue(relative, out var owners) &&
                 owners == 1 &&
                 !relative.EndsWith(".ini", StringComparison.OrdinalIgnoreCase))
             {
@@ -216,6 +218,7 @@ internal static class ModIntegrity
             if (relative.StartsWith("files/", StringComparison.OrdinalIgnoreCase)) continue; // snapshots of installed game copies
             if (checksumMap.ContainsKey(relative)) continue;
             if (ModSigning.IsSealEntry(relative)) continue; // CHECKSUMS.list-of CHECKSUMS and its signature live outside the list
+            if (string.Equals(relative, ModStore.CompleteMarker, StringComparison.OrdinalIgnoreCase)) continue;
             return $"the file '{relative}' does not belong to the installed package; the mod was modified after install";
         }
         return null;

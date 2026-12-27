@@ -99,6 +99,9 @@ internal static class ProcessExtensions
         return (inject.ExitCode, await stderr);
     }
 
+    internal static string GetInjectorPath(bool is64Bit) =>
+        GetExecutablePath(is64Bit ? "inject64.exe" : "inject32.exe");
+
     private static string GetExecutablePath(string fileName)
     {
         // copied next to the CLI by Tempest.CLI.csproj (build and publish)

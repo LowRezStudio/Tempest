@@ -84,10 +84,17 @@ internal class LauncherCommands
         ModDependencies.WarnAtLaunch(path);
         // Files mods change through deltas are rebuilt from the enabled set when it changed
         // (a mod disabled just now, a game file replaced since); a size and write-time check otherwise.
-        if (File.Exists(ModCommands.GetMetadataPath(path)))
+        var resolvedGameForLaunch = GameFolderResolver.Resolve(path);
+        var launchMods = File.Exists(ModCommands.GetMetadataPath(path)) ? ModCommands.LoadMetadata(path) : [];
+        if (launchMods.Any(m => string.Equals(m.Kind, "V2", StringComparison.OrdinalIgnoreCase) && !m.IsV3))
         {
             using var modLock = await ModLock.AcquireAsync(path);
             await DeltaResolver.ResolveAndReportAsync(path);
+        }
+        if (launchMods.Any(m => m.IsV3) || File.Exists(TempestPathUtility.GetLocalV3ManifestPath(resolvedGameForLaunch)))
+        {
+            using var modLock = await ModLock.AcquireAsync(path);
+            await V3Resolver.ResolveAndReportAsync(path, installedMods: launchMods);
         }
 
         var exePath = LauncherUtility.GetExecutablePath(path, platform, game);
@@ -161,18 +168,57 @@ internal class LauncherCommands
             Console.Error.WriteLine($"Warning: could not compare mod files with the game's SHA-1 table: {ex.Message}");
         }
 
-        if (gamescope)
+        // V3 runtime modloader: inject before the executable's entry point runs so
+        // Win32 filesystem redirection is active for the very first file open.
+        var modLoaderPath = ModLoader.GetDllPath(SidecarDirectory, is64Bit);
+        var useModLoader = !isServer && !noDlls && V3Resolver.HasActiveManifest(resolvedGameForLaunch) && File.Exists(modLoaderPath);
+        if (useModLoader)
         {
-            process.UseWine(isServer, !isServer && steamRuntime).UseGamescope(gamescopeArgs).Start();
+            var manifestPath = TempestPathUtility.GetLocalV3ManifestPath(resolvedGameForLaunch);
+            process.StartInfo.Environment["TEMPEST_V3_GAME_ROOT"] = OperatingSystem.IsWindows()
+                ? resolvedGameForLaunch
+                : ToWinePath(resolvedGameForLaunch);
+            process.StartInfo.Environment["TEMPEST_V3_MANIFEST"] = OperatingSystem.IsWindows()
+                ? manifestPath
+                : ToWinePath(manifestPath);
+        }
+
+        if (useModLoader && OperatingSystem.IsWindows())
+        {
+            var envDict = new Dictionary<string, string?>();
+            foreach (var (k, v) in process.StartInfo.Environment) envDict[k] = v;
+            var gameArgs = process.StartInfo.ArgumentList.ToArray();
+            process = await EarlyLaunch.StartWithDllAsync(exePath, gameArgs, envDict, modLoaderPath, is64Bit, hashPatches);
         }
         else
         {
-            process.UseWine(isServer, !isServer && steamRuntime).Start();
+            if (useModLoader)
+            {
+                // Under Wine/Proton: launch through inject32/64.exe --launch <modloader.dll> -- <exe> <args...>
+                var gameArgs = process.StartInfo.ArgumentList.ToArray();
+                process.StartInfo.Environment["NATIVE_FILENAME"] = exePath;
+                process.StartInfo.FileName = ProcessExtensions.GetInjectorPath(is64Bit);
+                process.StartInfo.ArgumentList.Clear();
+                process.StartInfo.ArgumentList.Add("--launch");
+                process.StartInfo.ArgumentList.Add(ToWinePath(modLoaderPath));
+                process.StartInfo.ArgumentList.Add("--");
+                process.StartInfo.ArgumentList.Add(ToWinePath(exePath));
+                foreach (var ga in gameArgs) process.StartInfo.ArgumentList.Add(ga);
+            }
+
+            if (gamescope)
+            {
+                process.UseWine(isServer, !isServer && steamRuntime).UseGamescope(gamescopeArgs).Start();
+            }
+            else
+            {
+                process.UseWine(isServer, !isServer && steamRuntime).Start();
+            }
+            if (OperatingSystem.IsWindows())
+                PackageHashes.Apply(process, hashPatches);
+            else
+                _ = PackageHashes.FollowUnderWineAsync(process, exePath, path, is64Bit, hashPatches, modsChanged);
         }
-        if (OperatingSystem.IsWindows())
-            PackageHashes.Apply(process, hashPatches);
-        else
-            _ = PackageHashes.FollowUnderWineAsync(process, exePath, path, is64Bit, hashPatches, modsChanged);
         if (!isServer)
         {
             diagnostics?.Start(process, path);
@@ -231,7 +277,7 @@ internal class LauncherCommands
                     if (mod.Enabled && mod.Verified && string.Equals(mod.Kind, "V2", StringComparison.OrdinalIgnoreCase))
                     {
                         // dlls/64 and dlls/32 are per client; dlls/ itself is the legacy layout.
-                        var dllsDir = Path.Combine(TempestPathUtility.GetLocalV2ModDirectory(resolvedGame, mod.Id), "dlls");
+                        var dllsDir = Path.Combine(TempestPathUtility.GetModDirectory(resolvedGame, mod), "dlls");
                         var dlls = ModDlls.ForProcess(dllsDir, is64Bit);
                         if (dlls.Count > 0 && mod.Signer.Length == 0)
                         {
@@ -269,5 +315,12 @@ internal class LauncherCommands
         await fastStartup;
 
         return process;
+    }
+
+    private static string ToWinePath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        if (full.StartsWith('/')) return "Z:" + full.Replace('/', '\\');
+        return full;
     }
 }

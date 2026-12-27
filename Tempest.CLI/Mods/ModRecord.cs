@@ -36,6 +36,16 @@ public class ModRecord
     public ModDeprecation? Deprecated { get; set; }
     /// <summary>When the mod was first installed (UTC). Updates and reinstalls keep it, so the list stays in the order mods were added.</summary>
     public DateTime? InstalledAt { get; set; }
+    /// <summary>Explicit V3 load order (0 = top of list / highest priority). Null on legacy V1/V2 mods.</summary>
+    public int? LoadOrder { get; set; }
+    /// <summary>Loader mode: empty for legacy V1/V2 direct replacement, <c>"V3"</c> for runtime redirection via <c>.tempest/v3/</c>.</summary>
+    public string Loader { get; set; } = string.Empty;
+    /// <summary>Content-addressed key inside the shared mod store (<c>&lt;modId&gt;/&lt;hash16&gt;</c>) for V3 mods.</summary>
+    public string StoreKey { get; set; } = string.Empty;
+    /// <summary>Resolved absolute path to the mod's shared store directory (populated on load for V3 mods and read by Tempest.Scripting).</summary>
+    public string StorePath { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsV3 => string.Equals(Loader, "V3", StringComparison.OrdinalIgnoreCase);
 }
 
 public class ModConflictInfo
@@ -83,6 +93,8 @@ public class ModInstallResult
     public ModRecord? Mod { get; set; }
     public bool Conflict { get; set; }
     public bool IsModConflict { get; set; }
+    /// <summary>True when the conflict can be resolved by choosing load priority (<c>--priority above|below</c>) while keeping both mods installed.</summary>
+    public bool SupportsPriority { get; set; }
     /// <summary>Code signed by a key that is not trusted: install again with allowUntrusted once the user agrees.</summary>
     public bool Unverified { get; set; }
     /// <summary>Who signed an <see cref="Unverified"/> mod, "user id [fingerprint]".</summary>
@@ -112,7 +124,49 @@ public class ModListResult
     public List<ModRecord> Mods { get; set; } = [];
 }
 
+/// <summary>Result of <c>tempest mod reorder &lt;game&gt; &lt;order&gt;</c>.</summary>
+public class ModReorderResult
+{
+    public bool Success { get; set; }
+    public string Message { get; set; } = string.Empty;
+    public List<ModRecord> Mods { get; set; } = [];
+}
+
 public class ModBulkResult
 {
     public List<ModInstallResult> Results { get; set; } = [];
+}
+
+/// <summary>Result of <c>tempest mod migrate &lt;game&gt;</c>.</summary>
+public class ModMigrationResult
+{
+    public bool Success { get; set; }
+    public string Message { get; set; } = string.Empty;
+    public int MigratedCount { get; set; }
+    public int ReusedFromStoreCount { get; set; }
+    public int RestoredFiles { get; set; }
+    public int ManifestFiles { get; set; }
+    public List<string> Warnings { get; set; } = [];
+}
+
+/// <summary>Result of <c>tempest mod v3-status &lt;game&gt;</c>.</summary>
+public class ModV3StatusResult
+{
+    /// <summary><c>"empty"</c>, <c>"v3"</c>, <c>"v2"</c>, or <c>"mixed"</c>.</summary>
+    public string Mode { get; set; } = "empty";
+    public int V1Count { get; set; }
+    public int V2Count { get; set; }
+    public int V3Count { get; set; }
+    public bool CanMigrate { get; set; }
+    public int ManifestFiles { get; set; }
+    public string StoreDirectory { get; set; } = string.Empty;
+}
+
+/// <summary>Result of <c>tempest mod store-prune</c>.</summary>
+public class ModStorePruneResult
+{
+    public bool Success { get; set; }
+    public int RemovedCount { get; set; }
+    public string StoreDirectory { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
 }

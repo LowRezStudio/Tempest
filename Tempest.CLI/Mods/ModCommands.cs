@@ -30,7 +30,7 @@ internal class ModCommands
             // in the file stands in for the date (and stays before every dated one).
             for (var i = 0; i < mods.Count; i++)
                 mods[i].InstalledAt ??= DateTime.UnixEpoch.AddSeconds(i);
-            mods = mods.OrderBy(m => m.InstalledAt).ToList();
+            mods = OrderForDisplay(mods);
             var resolvedGame = GameFolderResolver.Resolve(gamePath);
             foreach (var mod in mods)
             {
@@ -62,7 +62,8 @@ internal class ModCommands
 
                 if (!string.Equals(mod.Kind, "V2", StringComparison.OrdinalIgnoreCase)) continue;
                 
-                var modDir = TempestPathUtility.GetLocalV2ModDirectory(resolvedGame, mod.Id);
+                var modDir = TempestPathUtility.GetModDirectory(resolvedGame, mod);
+                if (mod.IsV3) mod.StorePath = modDir;
                 if (!Directory.Exists(modDir)) continue;
 
                 mod.LuaFiles = Directory.EnumerateFiles(
@@ -149,6 +150,43 @@ internal class ModCommands
         }
     }
 
+    /// <summary>True when the instance uses V3 loading with no unmigrated V2 mods remaining.</summary>
+    internal static bool IsV3Instance(IReadOnlyList<ModRecord> mods) =>
+        mods.Any(m => m.IsV3) && !mods.Any(m => string.Equals(m.Kind, "V2", StringComparison.OrdinalIgnoreCase) && !m.IsV3);
+
+    /// <summary>
+    /// Orders mods for display. On V3 instances, top of the list (LoadOrder = 0) has highest
+    /// priority; on legacy V1/V2 instances, mods stay in chronological install order.
+    /// </summary>
+    internal static List<ModRecord> OrderForDisplay(List<ModRecord> mods)
+    {
+        if (IsV3Instance(mods))
+        {
+            return mods
+                .OrderBy(m => m.LoadOrder ?? int.MaxValue)
+                .ThenByDescending(m => m.InstalledAt ?? DateTime.MinValue)
+                .ThenBy(m => m.Id, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        return mods.OrderBy(m => m.InstalledAt ?? DateTime.MinValue).ToList();
+    }
+
+    /// <summary>
+    /// Orders enabled V3 mods for manifest resolution: lowest priority applies first,
+    /// highest priority (LoadOrder = 0 / top of list) applies last and wins conflicts.
+    /// </summary>
+    internal static List<ModRecord> OrderForV3Apply(IEnumerable<ModRecord> mods)
+    {
+        var enabled = mods.Where(m => m.IsV3 && m.Enabled).ToList();
+        var display = enabled
+            .OrderBy(m => m.LoadOrder ?? int.MaxValue)
+            .ThenByDescending(m => m.InstalledAt ?? DateTime.MinValue)
+            .ThenBy(m => m.Id, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        display.Reverse();
+        return display;
+    }
+
     internal static void SaveMetadata(string gamePath, List<ModRecord> mods)
     {
         var path = GetMetadataPath(gamePath);
@@ -210,7 +248,9 @@ internal class ModCommands
     /// <param name="ignoreTempestVersion">Install even when the package needs a newer Tempest than this one</param>
     /// <param name="tempestVersion">The Tempest version to check "tempest" requirements against (the launcher passes its own; default: the version this CLI was built with)</param>
     /// <param name="defer">Run every check and stop before writing anything, reporting Deferred (the launcher queues installs this way while the game runs)</param>
-    public async Task Install([Argument] string path, [Argument] string modFile, bool replace = false, bool allowUntrusted = false, bool json = false, string? patch = null, bool noDeps = false, bool ignoreTempestVersion = false, string? tempestVersion = null, bool defer = false)
+    /// <param name="loader">Loader mode: v3 (runtime redirection, default on clean/V3 instances) or v2 (direct replacement)</param>
+    /// <param name="priority">For V3 conflicts, keep both mods and place this mod above or below the conflicting mod(s): above or below</param>
+    public async Task Install([Argument] string path, [Argument] string modFile, bool replace = false, bool allowUntrusted = false, bool json = false, string? patch = null, bool noDeps = false, bool ignoreTempestVersion = false, string? tempestVersion = null, bool defer = false, string? loader = null, string? priority = null)
     {
         if (!string.IsNullOrWhiteSpace(tempestVersion)) Environment.SetEnvironmentVariable("TEMPEST_VERSION", tempestVersion);
         try
@@ -253,7 +293,8 @@ internal class ModCommands
                 }
             }
 
-            var result = await InstallOneAsync(path, modFile, replace, allowUntrusted, ignoreTempestVersion, modLock, defer);
+            var installer = ChooseInstallerForInstall(path, modFile, loader);
+            var result = await InstallOneAsync(path, modFile, replace, allowUntrusted, ignoreTempestVersion, modLock, defer, installer, priority);
             if (installedDeps.Count > 0) result.InstalledDependencies = installedDeps;
 
             PrintResult(result, json);
@@ -266,18 +307,38 @@ internal class ModCommands
         }
     }
 
+    private static IModInstaller ChooseInstallerForInstall(string gamePath, string modFile, string? loader)
+    {
+        var format = ModFormatDetector.Detect(modFile);
+        if (format != ModFormatVersion.V2)
+            return ModInstallerFactory.Create(format);
+
+        if (string.Equals(loader, "v2", StringComparison.OrdinalIgnoreCase))
+            return new ModV2Installer();
+        if (string.Equals(loader, "v3", StringComparison.OrdinalIgnoreCase))
+            return new ModV3Installer();
+
+        // Auto: use V3 on clean instances or instances already using V3; keep V2 if unmigrated V2 mods exist.
+        var existing = File.Exists(GetMetadataPath(gamePath)) ? LoadMetadata(gamePath) : [];
+        var hasUnmigratedV2 = existing.Any(m => string.Equals(m.Kind, "V2", StringComparison.OrdinalIgnoreCase) && !m.IsV3);
+        return hasUnmigratedV2 ? new ModV2Installer() : new ModV3Installer();
+    }
+
     /// <summary>Installs one package under <paramref name="modLock"/> and records it; the install result is returned as is.</summary>
-    internal static async Task<ModInstallResult> InstallOneAsync(string path, string modFile, bool replace, bool allowUntrusted, bool ignoreTempestVersion, ModLock modLock, bool defer = false, IModInstaller? installer = null)
+    internal static async Task<ModInstallResult> InstallOneAsync(string path, string modFile, bool replace, bool allowUntrusted, bool ignoreTempestVersion, ModLock modLock, bool defer = false, IModInstaller? installer = null, string? priority = null)
     {
         installer ??= ModInstallerFactory.CreateForFile(modFile);
         // Legacy packages have no checks to run ahead; deferring them only reports so.
-        if (defer && installer is not ModV2Installer)
+        if (defer && installer is not (ModV2Installer or ModV3Installer))
             return new ModInstallResult { Success = false, Deferred = true, Message = $"'{Path.GetFileName(modFile)}' was not installed (--defer)." };
         // Mods an install replaces give their files back, which the running game must accept again too.
         var filesBefore = ModGameFiles(LoadMetadata(path)).ToList();
-        var result = installer is ModV2Installer v2
-            ? await v2.InstallAsync(path, modFile, replace, allowUntrusted, modLock, ignoreTempestVersion, defer)
-            : await installer.InstallAsync(path, modFile, replace, allowUntrusted, modLock);
+        var result = installer switch
+        {
+            ModV3Installer v3 => await v3.InstallAsync(path, modFile, replace, allowUntrusted, modLock, ignoreTempestVersion, defer, priority),
+            ModV2Installer v2 => await v2.InstallAsync(path, modFile, replace, allowUntrusted, modLock, ignoreTempestVersion, defer),
+            _ => await installer.InstallAsync(path, modFile, replace, allowUntrusted, modLock),
+        };
 
         if (result.Success && result.Mod != null)
         {
@@ -285,9 +346,12 @@ internal class ModCommands
             result.DeltaTargetsToResolve.UnionWith(DeltaResolver.AffectedFiles(beforeRecording,
                 beforeRecording.Where(m => string.Equals(m.Name, result.Mod.Name, StringComparison.OrdinalIgnoreCase))));
             RecordInstall(path, result.Mod);
-            // Delta-managed game files are rebuilt from the enabled mods, including this one.
-            await DeltaResolver.ResolveAndReportAsync(path, result.DeltaTargetsToResolve, requireSuccess: true);
-            var filesAfter = ModGameFiles(LoadMetadata(path));
+            var afterRecording = LoadMetadata(path);
+            if (result.Mod.IsV3 || afterRecording.Any(m => m.IsV3))
+                await V3Resolver.ResolveAndReportAsync(path, requireSuccess: true, installedMods: afterRecording);
+            if (!result.Mod.IsV3)
+                await DeltaResolver.ResolveAndReportAsync(path, result.DeltaTargetsToResolve, requireSuccess: true);
+            var filesAfter = ModGameFiles(afterRecording);
             var changed = filesBefore.Except(filesAfter, StringComparer.OrdinalIgnoreCase).Concat(ModGameFiles([result.Mod]));
             Launcher.PackageHashes.ApplyToRunning(path, changed);
         }
@@ -298,15 +362,31 @@ internal class ModCommands
     private static IEnumerable<string> ModGameFiles(IEnumerable<ModRecord> mods) =>
         mods.SelectMany(m => m.OwnedFiles.Concat(m.DeltaFiles));
 
-    /// <summary>Records an installed mod in place of one with its name, keeping that one's install date and place in the list.</summary>
+    /// <summary>Records an installed mod in place of one with its name, keeping that one's install date, load order and place in the list.</summary>
     private static void RecordInstall(string path, ModRecord mod)
     {
         var mods = LoadMetadata(path);
-        var replaced = mods.FirstOrDefault(m => string.Equals(m.Name, mod.Name, StringComparison.OrdinalIgnoreCase));
-        if (replaced != null) mod.InstalledAt = replaced.InstalledAt;
-        mods.RemoveAll(m => string.Equals(m.Name, mod.Name, StringComparison.OrdinalIgnoreCase));
-        var at = mods.FindIndex(m => m.InstalledAt > mod.InstalledAt);
-        mods.Insert(at < 0 ? mods.Count : at, mod);
+        var replaced = mods.FirstOrDefault(m =>
+            string.Equals(m.Id, mod.Id, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(m.Name, mod.Name, StringComparison.OrdinalIgnoreCase));
+        if (replaced != null)
+        {
+            mod.InstalledAt = replaced.InstalledAt;
+            mod.LoadOrder ??= replaced.LoadOrder;
+        }
+        mods.RemoveAll(m =>
+            string.Equals(m.Id, mod.Id, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(m.Name, mod.Name, StringComparison.OrdinalIgnoreCase));
+        if (mod.LoadOrder.HasValue)
+        {
+            mods.Add(mod);
+            mods = OrderForDisplay(mods);
+        }
+        else
+        {
+            var at = mods.FindIndex(m => m.InstalledAt > mod.InstalledAt);
+            mods.Insert(at < 0 ? mods.Count : at, mod);
+        }
         SaveMetadata(path, mods);
     }
 
@@ -674,7 +754,9 @@ internal class ModCommands
             var process = processes[0];
             Console.Error.WriteLine($"[reload] Targeting PID {process.Id}");
 
-            var dllsDir = Path.Combine(TempestPathUtility.GetLocalV2ModDirectory(resolvedGame, modId), "dlls");
+            var targetMod = LoadMetadata(path).FirstOrDefault(m => string.Equals(m.Id, modId, StringComparison.OrdinalIgnoreCase));
+            var modDir = targetMod != null ? TempestPathUtility.GetModDirectory(resolvedGame, targetMod) : TempestPathUtility.GetLocalV2ModDirectory(resolvedGame, modId);
+            var dllsDir = Path.Combine(modDir, "dlls");
             if (!Directory.Exists(dllsDir))
             {
                 var fail = new ModInstallResult { Success = false, Message = $"No DLL directory found for mod '{modId}'." };
@@ -734,7 +816,10 @@ internal class ModCommands
             await installer.RemoveAsync(path, mod);
             mods.Remove(mod);
             SaveMetadata(path, mods);
-            await DeltaResolver.ResolveAndReportAsync(path, targets, installedMods: mods);
+            if (mod.IsV3 || mods.Any(m => m.IsV3))
+                await V3Resolver.ResolveAndReportAsync(path, installedMods: mods);
+            if (!mod.IsV3)
+                await DeltaResolver.ResolveAndReportAsync(path, targets, installedMods: mods);
             Launcher.PackageHashes.ApplyToRunning(path, ModGameFiles([.. mods, mod]));
 
             var note = dependants.Count == 0 ? "" : $" {string.Join(", ", dependants.Select(d => $"'{d.Name}'"))} depend{(dependants.Count == 1 ? "s" : "")} on it.";
@@ -791,21 +876,36 @@ internal class ModCommands
 
             var installer = CreateInstaller(mod);
             var targets = DeltaResolver.AffectedFiles(mods, [mod]);
-            await ModFileTransaction.RunAsync(ToggleFiles(path, mod, targets), async () =>
+            if (mod.IsV3)
             {
                 await installer.EnableAsync(path, mod);
                 mod.Enabled = true;
-                if (string.Equals(mod.Kind, "V2", StringComparison.OrdinalIgnoreCase))
-                {
-                    var resolvedGame = GameFolderResolver.Resolve(path);
-                    var trust = mod.Signer.Length > 0 ? await TrustStore.LoadAsync(resolvedGame) : null;
-                    var problem = await ModIntegrity.VerifyInstalledAsync(resolvedGame, mod, trust, ModIntegrity.GameFileOwners(resolvedGame, mods));
-                    if (problem != null) throw new IOException($"Cannot enable '{mod.Name}': {problem}. Reinstall the mod.");
-                    mod.Verified = true;
-                }
-                await DeltaResolver.ResolveAndReportAsync(path, targets, requireSuccess: true, installedMods: mods);
+                var resolvedGame = GameFolderResolver.Resolve(path);
+                var trust = mod.Signer.Length > 0 ? await TrustStore.LoadAsync(resolvedGame) : null;
+                var problem = await ModIntegrity.VerifyInstalledAsync(resolvedGame, mod, trust, ModIntegrity.GameFileOwners(resolvedGame, mods));
+                if (problem != null) throw new IOException($"Cannot enable '{mod.Name}': {problem}. Reinstall the mod.");
+                mod.Verified = true;
                 SaveMetadata(path, mods);
-            });
+                await V3Resolver.ResolveAndReportAsync(path, requireSuccess: true, installedMods: mods);
+            }
+            else
+            {
+                await ModFileTransaction.RunAsync(ToggleFiles(path, mod, targets), async () =>
+                {
+                    await installer.EnableAsync(path, mod);
+                    mod.Enabled = true;
+                    if (string.Equals(mod.Kind, "V2", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var resolvedGame = GameFolderResolver.Resolve(path);
+                        var trust = mod.Signer.Length > 0 ? await TrustStore.LoadAsync(resolvedGame) : null;
+                        var problem = await ModIntegrity.VerifyInstalledAsync(resolvedGame, mod, trust, ModIntegrity.GameFileOwners(resolvedGame, mods));
+                        if (problem != null) throw new IOException($"Cannot enable '{mod.Name}': {problem}. Reinstall the mod.");
+                        mod.Verified = true;
+                    }
+                    await DeltaResolver.ResolveAndReportAsync(path, targets, requireSuccess: true, installedMods: mods);
+                    SaveMetadata(path, mods);
+                });
+            }
             Launcher.PackageHashes.ApplyToRunning(path, ModGameFiles([mod]));
 
             var result = new ModInstallResult { Success = true, Message = $"Mod '{modName}' enabled successfully." };
@@ -847,13 +947,23 @@ internal class ModCommands
             var dependants = ModDependencies.Dependants(mod.Id, mods);
             var installer = CreateInstaller(mod);
             var targets = DeltaResolver.AffectedFiles(mods, [mod]);
-            await ModFileTransaction.RunAsync(ToggleFiles(path, mod, targets), async () =>
+            if (mod.IsV3)
             {
                 await installer.DisableAsync(path, mod);
                 mod.Enabled = false;
-                await DeltaResolver.ResolveAndReportAsync(path, targets, requireSuccess: true, installedMods: mods);
                 SaveMetadata(path, mods);
-            });
+                await V3Resolver.ResolveAndReportAsync(path, requireSuccess: true, installedMods: mods);
+            }
+            else
+            {
+                await ModFileTransaction.RunAsync(ToggleFiles(path, mod, targets), async () =>
+                {
+                    await installer.DisableAsync(path, mod);
+                    mod.Enabled = false;
+                    await DeltaResolver.ResolveAndReportAsync(path, targets, requireSuccess: true, installedMods: mods);
+                    SaveMetadata(path, mods);
+                });
+            }
             Launcher.PackageHashes.ApplyToRunning(path, ModGameFiles([mod]));
 
             var note = dependants.Count == 0 ? "" : $" {string.Join(", ", dependants.Select(d => $"'{d.Name}'"))} depend{(dependants.Count == 1 ? "s" : "")} on it.";
@@ -926,7 +1036,10 @@ internal class ModCommands
                 await Console.Error.WriteLineAsync($"Warning: disabled '{mod.Name}': the key it was signed with ({mod.Signer}) has been revoked.");
             }
             SaveMetadata(path, mods);
-            await DeltaResolver.ResolveAndReportAsync(path);
+            if (revoked.Any(m => !m.IsV3))
+                await DeltaResolver.ResolveAndReportAsync(path);
+            if (revoked.Any(m => m.IsV3))
+                await V3Resolver.ResolveAndReportAsync(path, installedMods: mods);
         }
         catch (Exception ex)
         {
@@ -936,6 +1049,8 @@ internal class ModCommands
 
     internal static IModInstaller CreateInstaller(ModRecord mod)
     {
+        if (mod.IsV3)
+            return new ModV3Installer();
         if (string.Equals(mod.Kind, "V2", StringComparison.OrdinalIgnoreCase))
             return new ModV2Installer();
 
@@ -1499,5 +1614,154 @@ internal class ModCommands
             }
         }
         return 0;
+    }
+
+    /// <summary>Migrates existing V2 (direct replacement) mods in an instance to V3 runtime loading</summary>
+    /// <param name="path">Path to the game folder or executable</param>
+    /// <param name="json">Output as JSON</param>
+    public async Task<int> Migrate([Argument] string path, bool json = false)
+    {
+        try
+        {
+            var result = await ModV3Migrator.MigrateAsync(
+                path,
+                (fraction, what) => Console.Error.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"[progress] {Math.Floor(fraction * 100)}% {what}")));
+            if (json)
+                Console.WriteLine(JsonSerializer.Serialize(result, ModSourceGenerationContext.Default.ModMigrationResult));
+            else
+                Console.WriteLine(result.Message);
+            return result.Success ? 0 : 1;
+        }
+        catch (Exception ex)
+        {
+            var fail = new ModMigrationResult { Success = false, Message = ex.Message };
+            if (json)
+                Console.WriteLine(JsonSerializer.Serialize(fail, ModSourceGenerationContext.Default.ModMigrationResult));
+            else
+                await Console.Error.WriteLineAsync($"Migration failed: {ex.Message}");
+            return 1;
+        }
+    }
+
+    /// <summary>Reports the modloader mode (V2 vs V3), mod counts, and store path for an instance</summary>
+    /// <param name="path">Path to the game folder or executable</param>
+    /// <param name="json">Output as JSON</param>
+    public int V3Status([Argument] string path, bool json = false)
+    {
+        try
+        {
+            var status = ModV3Migrator.GetStatus(path);
+            if (json)
+                Console.WriteLine(JsonSerializer.Serialize(status, ModSourceGenerationContext.Default.ModV3StatusResult));
+            else
+                Console.WriteLine($"Mode: {status.Mode} (V3: {status.V3Count}, V2: {status.V2Count}, V1: {status.V1Count}, manifest files: {status.ManifestFiles}, store: {status.StoreDirectory})");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Error: {ex.Message}");
+            return 1;
+        }
+    }
+
+    /// <summary>Rebuilds .tempest/v3/manifest.json for the enabled V3 mods in an instance</summary>
+    /// <param name="path">Path to the game folder or executable</param>
+    /// <param name="json">Output as JSON</param>
+    public async Task<int> V3Resolve([Argument] string path, bool json = false)
+    {
+        try
+        {
+            using var modLock = await ModLock.AcquireAsync(path);
+            var report = await V3Resolver.ResolveAndReportAsync(path, requireSuccess: true);
+            if (json)
+                Console.WriteLine($"{{\"success\":true,\"total\":{report.Total},\"rebuilt\":{report.Rebuilt},\"cached\":{report.Cached},\"passthrough\":{report.Passthrough},\"removed\":{report.Removed}}}");
+            else
+                Console.WriteLine($"V3 manifest resolved: {report.Total} file(s) ({report.Rebuilt} rebuilt, {report.Cached} cached, {report.Passthrough} passthrough, {report.Removed} removed).");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            if (json)
+                Console.WriteLine($"{{\"success\":false,\"message\":{JsonSerializer.Serialize(ex.Message, ModSourceGenerationContext.Default.String)}}}");
+            else
+                await Console.Error.WriteLineAsync($"Error: {ex.Message}");
+            return 1;
+        }
+    }
+
+    /// <summary>Reorders mods in a V3 instance (comma-separated mod IDs from highest to lowest priority)</summary>
+    /// <param name="path">Path to the game folder or executable</param>
+    /// <param name="order">Comma-separated mod IDs, highest priority first</param>
+    /// <param name="json">Output as JSON</param>
+    public async Task<int> Reorder([Argument] string path, [Argument] string order, bool json = false)
+    {
+        try
+        {
+            using var modLock = await ModLock.AcquireAsync(path);
+            var mods = LoadMetadata(path);
+            if (!IsV3Instance(mods))
+            {
+                var notV3 = new ModReorderResult { Success = false, Message = "Reordering is only available when the instance uses V3 mod loading.", Mods = mods };
+                if (json) Console.WriteLine(JsonSerializer.Serialize(notV3, ModSourceGenerationContext.Default.ModReorderResult));
+                else await Console.Error.WriteLineAsync($"Error: {notV3.Message}");
+                return 1;
+            }
+
+            var requested = order.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var byId = mods.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
+            var ordered = new List<ModRecord>(mods.Count);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var id in requested)
+            {
+                if (byId.TryGetValue(id, out var mod) && seen.Add(mod.Id))
+                    ordered.Add(mod);
+            }
+            foreach (var mod in mods)
+            {
+                if (seen.Add(mod.Id))
+                    ordered.Add(mod);
+            }
+            for (var i = 0; i < ordered.Count; i++)
+                ordered[i].LoadOrder = i;
+
+            SaveMetadata(path, ordered);
+            await V3Resolver.ResolveAndReportAsync(path, requireSuccess: true, installedMods: ordered);
+
+            var ok = new ModReorderResult { Success = true, Message = "Mod order updated.", Mods = ordered };
+            if (json) Console.WriteLine(JsonSerializer.Serialize(ok, ModSourceGenerationContext.Default.ModReorderResult));
+            else Console.WriteLine(ok.Message);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            var fail = new ModReorderResult { Success = false, Message = ex.Message };
+            if (json) Console.WriteLine(JsonSerializer.Serialize(fail, ModSourceGenerationContext.Default.ModReorderResult));
+            else await Console.Error.WriteLineAsync($"Error: {ex.Message}");
+            return 1;
+        }
+    }
+
+    /// <summary>Deletes unreferenced entries from the shared mod store and cache</summary>
+    /// <param name="json">Output as JSON</param>
+    public async Task<int> StorePrune(bool json = false)
+    {
+        try
+        {
+            var result = await ModStore.PruneAsync();
+            if (json)
+                Console.WriteLine(JsonSerializer.Serialize(result, ModSourceGenerationContext.Default.ModStorePruneResult));
+            else
+                Console.WriteLine(result.Message);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            var fail = new ModStorePruneResult { Success = false, Message = ex.Message };
+            if (json)
+                Console.WriteLine(JsonSerializer.Serialize(fail, ModSourceGenerationContext.Default.ModStorePruneResult));
+            else
+                await Console.Error.WriteLineAsync($"Error: {ex.Message}");
+            return 1;
+        }
     }
 }

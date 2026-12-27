@@ -34,13 +34,24 @@ internal static class PackageHashes
             .ToList();
         if (modFiles.Count == 0) return [];
 
+        var resolvedGame = GameFolderResolver.Resolve(gamePath);
+        var v3Targets = V3Resolver.ReadManifestTargets(resolvedGame);
         var table = ReadTable(exePath);
         var patches = new List<Patch>();
         foreach (var file in modFiles)
         {
             var name = Path.GetFileName(file);
-            if (!table.TryGetValue(name, out var entry) || !File.Exists(file)) continue;
-            using var stream = File.OpenRead(file);
+            if (!table.TryGetValue(name, out var entry)) continue;
+            var actualFile = file;
+            try
+            {
+                var rel = Path.GetRelativePath(resolvedGame, file).Replace('\\', '/');
+                if (v3Targets.TryGetValue(rel, out var redirected) && File.Exists(redirected))
+                    actualFile = redirected;
+            }
+            catch { }
+            if (!File.Exists(actualFile)) continue;
+            using var stream = File.OpenRead(actualFile);
             var hash = SHA1.HashData(stream);
             if (!hash.AsSpan().SequenceEqual(entry.Hash))
                 patches.Add(new Patch(entry.Name, entry.Rva, hash));
@@ -129,7 +140,9 @@ internal static class PackageHashes
         if (!OperatingSystem.IsWindows()) return;
         var existing = files.Distinct(StringComparer.OrdinalIgnoreCase).Where(File.Exists).ToList();
         if (existing.Count == 0) return;
-        foreach (var (process, exePath) in RunningGames(GameFolderResolver.Resolve(gamePath)))
+        var resolvedGame = GameFolderResolver.Resolve(gamePath);
+        var v3Targets = V3Resolver.ReadManifestTargets(resolvedGame);
+        foreach (var (process, exePath) in RunningGames(resolvedGame))
         {
             using (process)
             {
@@ -141,7 +154,15 @@ internal static class PackageHashes
                     {
                         var name = Path.GetFileName(file);
                         if (!table.TryGetValue(name, out var entry)) continue;
-                        using var stream = File.OpenRead(file);
+                        var actualFile = file;
+                        try
+                        {
+                            var rel = Path.GetRelativePath(resolvedGame, file).Replace('\\', '/');
+                            if (v3Targets.TryGetValue(rel, out var redirected) && File.Exists(redirected))
+                                actualFile = redirected;
+                        }
+                        catch { }
+                        using var stream = File.OpenRead(actualFile);
                         patches.Add(new Patch(entry.Name, entry.Rva, SHA1.HashData(stream)));
                     }
                     Apply(process, patches);
