@@ -5,6 +5,7 @@
 	import PatchBanner from "$lib/components/library/PatchBanner.svelte";
 	import { relativeDate } from "$lib/mods/listing";
 	import { modSpeedSamples } from "$lib/mods/modDownloads.svelte";
+	import { isV3Instance } from "$lib/mods/pendingInstalls.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { folderName, formatBytes, formatDuration, formatSpeed } from "$lib/rigby/format";
 	import { restoreQueue } from "$lib/rigby/restore-queue";
@@ -57,7 +58,11 @@
 	const queueStatus = $derived.by(() => {
 		if (settingUp) return m.library_badge_setup();
 		if (install) {
-			return install.percent === null ? m.mod_row_installing() : m.downloads_now_patching();
+			return install.percent === null
+				? m.mod_row_installing()
+				: isV3Instance(item.outDir)
+					? m.downloads_now_preparing()
+					: m.downloads_now_patching();
 		}
 		if (complete) return m.downloads_finished();
 		if (item.status === "paused") return m.common_paused();

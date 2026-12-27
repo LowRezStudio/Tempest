@@ -36,7 +36,13 @@
 			return normalized.slice(base.length + 1);
 		}),
 	);
-	let luaRoot = $derived(mod ? `.tempest/v2/mods/${mod.Id}` : "");
+	let luaRoot = $derived(
+		mod
+			? mod.StorePath
+				? mod.StorePath.replaceAll("\\", "/")
+				: `.tempest/v2/mods/${mod.Id}`
+			: "",
+	);
 	let luaPaths = $derived(
 		mod ? (mod.LuaFiles ?? []).map((file) => `${luaRoot}/${file.replaceAll("\\", "/")}`) : [],
 	);
@@ -186,18 +192,20 @@
 							files={deltaPaths}
 							basePath={instancePath}
 							modId={mod.Id}
+							storePath={mod.StorePath}
 							ownedFiles={deltaPaths}
 						/>
 					</div>
 				{:else if tab === "lua-scripts"}
 					<div class="h-full overflow-hidden">
-							<ModFileTree
-								files={luaPaths}
-								basePath={instancePath}
-								displayBasePath={luaRoot}
-								modId={mod.Id}
-								ownedFiles={luaPaths}
-							/>
+						<ModFileTree
+							files={luaPaths}
+							basePath={instancePath}
+							displayBasePath={luaRoot}
+							modId={mod.Id}
+							storePath={mod.StorePath}
+							ownedFiles={luaPaths}
+						/>
 					</div>
 				{:else if tab === "files"}
 					<div class="flex h-full flex-col justify-start overflow-hidden">
@@ -205,6 +213,7 @@
 							files={mod.InstalledFiles}
 							basePath={instancePath}
 							modId={mod.Id}
+							storePath={mod.StorePath}
 							ownedFiles={mod.OwnedFiles}
 						/>
 					</div>

@@ -90,7 +90,13 @@
 			return normalized.slice(base.length + 1);
 		}),
 	);
-	const luaRoot = $derived(installedMod ? `.tempest/v2/mods/${installedMod.Id}` : "");
+	const luaRoot = $derived(
+		installedMod
+			? installedMod.StorePath
+				? installedMod.StorePath.replaceAll("\\", "/")
+				: `.tempest/v2/mods/${installedMod.Id}`
+			: "",
+	);
 	const luaPaths = $derived(
 		installedMod
 			? (installedMod.LuaFiles ?? []).map(

@@ -11,7 +11,7 @@ export type ConflictModInfo = {
 	Incompatible?: boolean;
 };
 
-export type ReplaceModChoice = "cancel" | "replace";
+export type ReplaceModChoice = "cancel" | "replace" | "priority-new" | "priority-existing";
 
 // Installs run side by side but ask their questions one at a time.
 let dialogQueue: Promise<unknown> = Promise.resolve();
@@ -30,6 +30,8 @@ export const replaceDialogStore = $state({
 		isModConflict: true,
 		/** An installed mod is being turned on: the others are turned off, not removed. */
 		enabling: false,
+		/** Both mods can stay installed by picking priority instead of replacing. */
+		supportsPriority: false,
 	},
 });
 
@@ -41,6 +43,7 @@ export const confirmReplaceMod = (
 	conflictingMods: ConflictModInfo[] = [],
 	newModName?: string,
 	enabling = false,
+	supportsPriority = false,
 ): Promise<ReplaceModChoice> => {
 	if (!isModConflict) {
 		return Promise.resolve("replace");
@@ -55,6 +58,7 @@ export const confirmReplaceMod = (
 					conflictingMods,
 					isModConflict,
 					enabling,
+					supportsPriority,
 				};
 				activeResolver = resolve;
 			}),
@@ -71,6 +75,7 @@ export const resolveReplaceMod = (value: ReplaceModChoice) => {
 		conflictingMods: [],
 		isModConflict: true,
 		enabling: false,
+		supportsPriority: false,
 	};
 	resolve?.(value);
 };

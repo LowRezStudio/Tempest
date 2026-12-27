@@ -48,6 +48,7 @@
 	newModName={replaceDialogStore.value.newModName}
 	conflictingMods={replaceDialogStore.value.conflictingMods}
 	enabling={replaceDialogStore.value.enabling}
+	supportsPriority={replaceDialogStore.value.supportsPriority}
 	onconfirm={(choice) => resolveReplaceMod(choice)}
 	oncancel={() => resolveReplaceMod("cancel")}
 />

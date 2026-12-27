@@ -20,6 +20,8 @@ const target = process.env.CARGO_BUILD_TARGET ?? "";
 
 export const upkName = windows ? "upk.exe" : "upk";
 export const faststartName = "faststart-windows_x86_64.dll";
+export const modloader64Name = "modloader-windows_x86_64.dll";
+export const modloader32Name = "modloader-windows_x86.dll";
 
 // Zig <0.16 on macOS 26 needs the zign wrapper to link (same rule as the
 // justfile's utils recipes); override with ZIG=.
@@ -51,8 +53,10 @@ export async function buildUpk(dir) {
 
 export async function buildFaststart(dir) {
 	await run(zig, ["build", "-Doptimize=ReleaseSafe"], "Tempest.Utils");
-	const built = path.join(repo, "Tempest.Utils", "zig-out", "bin", faststartName);
-	fs.copyFileSync(built, path.join(dir, faststartName));
+	for (const f of [faststartName, modloader64Name, modloader32Name]) {
+		const built = path.join(repo, "Tempest.Utils", "zig-out", "bin", f);
+		if (fs.existsSync(built)) fs.copyFileSync(built, path.join(dir, f));
+	}
 }
 
 async function buildInjectors(dir) {

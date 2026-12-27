@@ -4,6 +4,7 @@
 		Cpu,
 		FileBox,
 		FileDown,
+		Layers,
 		PackageOpen,
 		RefreshCw,
 		Save,
@@ -11,6 +12,7 @@
 		SearchX,
 	} from "@lucide/svelte";
 	import { SvelteSet } from "svelte/reactivity";
+	import { slide } from "svelte/transition";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import {
 		missingDependencies,
@@ -26,10 +28,13 @@
 		createDisableModMutation,
 		createEnableModMutation,
 		createInstalledIconsQuery,
+		createMigrateModsToV3Mutation,
 		createModConfigsQuery,
+		createReorderModsMutation,
 	} from "$lib/queries/mods";
 	import { createRepoModsQuery, createRepoVersionCountsQuery } from "$lib/queries/repo";
 	import { addToast } from "$lib/stores/ui.svelte";
+	import { createReorderable } from "$lib/utils/reorder.svelte";
 	import InstalledModRow from "./InstalledModRow.svelte";
 	import InstallQueuePanel from "./InstallQueuePanel.svelte";
 	import type { ModRecord } from "$lib/core/mods";
@@ -74,12 +79,69 @@
 	// Looked up per installed V2 mod (plain GETs; unknown ids come back empty), so the repo
 	// features don't depend on the update check, which only adds the update info.
 	const v2ModIds = () => mods.filter((mod) => mod.Kind === "V2").map((mod) => mod.Id);
+	const v2StorePaths = () =>
+		Object.fromEntries(
+			mods
+				.filter((mod) => mod.Kind === "V2" && mod.StorePath)
+				.map((m) => [m.Id, m.StorePath]),
+		);
 	const modIds = () => mods.map((mod) => mod.Id);
 	const repoMods = createRepoModsQuery(v2ModIds);
 	// The package's own icon stands in when the repository has none (local or unpublished mods).
-	const installedIcons = createInstalledIconsQuery(() => gamePath, v2ModIds);
+	const installedIcons = createInstalledIconsQuery(() => gamePath, v2ModIds, v2StorePaths);
 	const modConfigs = createModConfigsQuery(() => gamePath, modIds);
 	const versionCounts = createRepoVersionCountsQuery(() => [...(repoMods.data?.keys() ?? [])]);
+	const unmigratedV2Count = $derived(
+		mods.filter((mod) => mod.Kind === "V2" && mod.Loader !== "V3").length,
+	);
+	const isV3Mode = $derived(
+		mods.length > 0 && unmigratedV2Count === 0 && mods.some((mod) => mod.Loader === "V3"),
+	);
+	const migrateMutation = createMigrateModsToV3Mutation();
+	const reorderMutation = createReorderModsMutation();
+	const reordering = $derived(reorderMutation.isPending);
+	let tbodyEl: HTMLTableSectionElement | undefined = $state();
+
+	const pending = $derived(pendingInstalls.value.filter((p) => p.gamePath === gamePath));
+	const inRow = (p: PendingInstall) => p.inPlace && mods.some((mod) => mod.Id === p.modId);
+	const editing = $derived(new Map(pending.filter(inRow).map((p) => [p.modId, p] as const)));
+	const active = $derived(pending.filter((p) => !inRow(p)));
+	const isMigrating = $derived(active.some((p) => p.operation === "migrate"));
+
+	const canReorder = $derived(
+		isV3Mode && !query.trim() && !isMigrating && !reordering && !isRunning,
+	);
+
+	async function commitReorder(nextMods: ModRecord[]) {
+		try {
+			await reorderMutation.mutateAsync({ gamePath, nextMods });
+		} catch (error) {
+			addToast({ message: errorMessage(error), tone: "error" });
+		}
+	}
+
+	const reorder = createReorderable<ModRecord>({
+		ids: () => shown.map((mod) => mod.Id),
+		container: () => tbodyEl,
+		onReorder: (ids) => {
+			const byId = new Map(mods.map((mod) => [mod.Id, mod]));
+			const nextMods = ids.map((id) => byId.get(id)).filter((m): m is ModRecord => !!m);
+			if (nextMods.length === mods.length) void commitReorder(nextMods);
+		},
+	});
+
+	async function runMigration() {
+		if (isMigrating || isRunning || unmigratedV2Count === 0) return;
+		try {
+			const res = await migrateMutation.mutateAsync({
+				gamePath,
+				count: unmigratedV2Count,
+			});
+			addToast({ message: res.Message, tone: "success" });
+		} catch (error) {
+			addToast({ message: errorMessage(error), tone: "error" });
+		}
+	}
 	let configOpen = $state(false);
 	let configTitle = $state("");
 	let selectedConfig = $state("");
@@ -109,17 +171,21 @@
 		missingByMod.get(mod.Id)?.every((dep) => turnedOff(mods, dep.id, [dep.requirement])) ??
 		false;
 
-	const pending = $derived(pendingInstalls.value.filter((p) => p.gamePath === gamePath));
-	const inRow = (p: PendingInstall) => p.inPlace && mods.some((mod) => mod.Id === p.modId);
-	const editing = $derived(new Map(pending.filter(inRow).map((p) => [p.modId, p] as const)));
-	const active = $derived(pending.filter((p) => !inRow(p)));
-
 	const enableMutation = createEnableModMutation();
 	const disableMutation = createDisableModMutation();
 	const togglingModIds = new SvelteSet<string>();
 
 	const errorMessage = (error: unknown) =>
 		error instanceof Error ? error.message : String(error);
+
+	function portal(node: HTMLElement) {
+		document.body.append(node);
+		return {
+			destroy() {
+				node.remove();
+			},
+		};
+	}
 
 	// Ignore a second click until the CLI and the list refresh both finish.
 	async function toggle(mod: ModRecord) {
@@ -223,15 +289,63 @@
 			</div>
 		</div>
 	{:else if mods.length > 0}
+		{#if unmigratedV2Count > 0 && !isMigrating}
+			<div
+				data-panel
+				class="bg-base-200 border-base-300 rounded-box mb-3 flex items-center gap-3 border px-4 py-2.5"
+				transition:slide={{ duration: 150 }}
+			>
+				<div
+					class="bg-base-300 text-base-content/70 flex size-10 shrink-0 items-center justify-center rounded-lg"
+				>
+					<Layers size={18} />
+				</div>
+				<div class="min-w-0 flex-1">
+					<p class="truncate text-sm font-bold">
+						{unmigratedV2Count === 1
+							? m.mods_migrate_banner_title_one()
+							: m.mods_migrate_banner_title({ count: unmigratedV2Count })}
+					</p>
+					<p class="truncate text-xs opacity-70">
+						{m.mods_migrate_banner_hint()}
+					</p>
+				</div>
+				<button
+					class="btn btn-primary btn-sm shrink-0"
+					disabled={isRunning}
+					onclick={runMigration}
+				>
+					{m.mods_migrate_action()}
+				</button>
+			</div>
+		{/if}
 		<!-- Fixed layout: the name column takes what is left and truncates instead of pushing the others -->
 		<div data-panel class="bg-base-200 border-base-300 rounded-box overflow-hidden border">
 			<table class="table table-fixed">
+				<colgroup>
+					{#if isV3Mode}
+						<col class="w-10" />
+					{/if}
+					<col />
+					<col class="w-[30%]" />
+					<col class="w-16" />
+					<col class="w-60" />
+				</colgroup>
 				<thead>
 					<tr>
-						<th>{m.common_name()}</th>
-						<th class="w-[30%]">{m.common_version()}</th>
-						<th class="w-16 text-center">{m.common_enabled()}</th>
-						<th class="w-60 text-right">
+						{#if isV3Mode}
+							<th class="pr-0 pl-3 text-center" title={m.mods_priority_hint()}>
+								{#if reordering}
+									<span class="loading loading-spinner loading-xs"></span>
+								{:else}
+									{m.mods_priority_header()}
+								{/if}
+							</th>
+						{/if}
+						<th class={isV3Mode ? "pl-2" : undefined}>{m.common_name()}</th>
+						<th>{m.common_version()}</th>
+						<th class="text-center">{m.common_enabled()}</th>
+						<th class="text-right">
 							<button
 								class="hover:text-primary inline-flex max-w-full cursor-pointer items-center gap-1 text-sm font-semibold tabular-nums transition-colors disabled:opacity-40"
 								onclick={onRefresh}
@@ -253,8 +367,8 @@
 						</th>
 					</tr>
 				</thead>
-				<tbody>
-					{#each shown as mod (mod.Id)}
+				<tbody bind:this={tbodyEl} class:dragging={!!reorder.drag}>
+					{#each shown as mod, index (mod.Id)}
 						{@const repo = repoMods.data?.get(mod.Id)}
 						<!-- Waits for the repository so a listed mod's icon never swaps in after the package's. -->
 						<InstalledModRow
@@ -267,7 +381,7 @@
 								: (repo?.icon ?? installedIcons.data?.get(mod.Id) ?? null)}
 							update={updates.get(mod.Id)}
 							busy={editing.get(mod.Id)}
-							locked={active.some((p) => p.modId === mod.Id)}
+							locked={isMigrating || active.some((p) => p.modId === mod.Id)}
 							missing={missingByMod.get(mod.Id)}
 							missingTurnedOff={onlyTurnedOff(mod)}
 							versionCount={versionCounts.data?.get(mod.Id) ?? 0}
@@ -282,11 +396,18 @@
 							deprecation={deprecationOf(mod, repo)}
 							replacing={togglingModIds.has(mod.Id)}
 							onReplace={replaceDeprecated}
+							showPriority={isV3Mode}
+							priority={index + 1}
+							slotStyle={canReorder ? reorder.shiftFor(index) : ""}
+							isGhost={reorder.drag?.id === mod.Id}
+							onpointerdown={canReorder
+								? reorder.pointerdown(mod.Id, index, mod)
+								: undefined}
 						/>
 					{/each}
 					{#if shown.length === 0}
 						<tr>
-							<td colspan="4">
+							<td colspan={isV3Mode ? 5 : 4}>
 								<div
 									class="text-base-content/60 flex flex-col items-center gap-2 py-10 text-center"
 								>
@@ -302,8 +423,13 @@
 				</tbody>
 			</table>
 		</div>
+		{#if isV3Mode}
+			<p class="text-base-content/40 mt-2 text-center text-xs">
+				{m.mods_priority_hint()}
+			</p>
+		{/if}
 		{#if isReady}
-			<p class="text-base-content/40 mt-3 flex items-center justify-center gap-1.5 text-xs">
+			<p class="text-base-content/40 mt-2 flex items-center justify-center gap-1.5 text-xs">
 				<FileDown size={13} />
 				{m.mods_drop_anywhere()}
 			</p>
@@ -332,3 +458,79 @@
 		</button>
 	{/snippet}
 </Modal>
+
+{#if reorder.drag && canReorder}
+	{@const draggedMod = reorder.drag.item}
+	{@const draggedRepo = repoMods.data?.get(draggedMod.Id)}
+	<div
+		use:portal
+		class="drag-clone pointer-events-none fixed z-[100]"
+		style:top={`${reorder.pointerY - reorder.drag.offsetY}px`}
+		style:left={`${reorder.pointerX - reorder.drag.offsetX}px`}
+		style:width={`${reorder.drag.width}px`}
+		aria-hidden="true"
+		inert
+	>
+		<table
+			class="bg-base-200 border-base-300 rounded-box table table-fixed overflow-hidden border"
+		>
+			<colgroup>
+				<col class="w-10" />
+				<col />
+				<col class="w-[30%]" />
+				<col class="w-16" />
+				<col class="w-60" />
+			</colgroup>
+			<tbody>
+				<InstalledModRow
+					mod={draggedMod}
+					config={modConfigs.data?.get(draggedMod.Id)}
+					repo={draggedRepo}
+					icon={draggedRepo?.icon ?? installedIcons.data?.get(draggedMod.Id) ?? null}
+					update={updates.get(draggedMod.Id)}
+					locked={true}
+					missing={missingByMod.get(draggedMod.Id)}
+					missingTurnedOff={onlyTurnedOff(draggedMod)}
+					versionCount={versionCounts.data?.get(draggedMod.Id) ?? 0}
+					{isRunning}
+					fresh={false}
+					onToggle={() => {}}
+					onOpen={() => {}}
+					onOpenVersions={() => {}}
+					onViewConfig={() => {}}
+					onRemove={() => {}}
+					onFetchMissing={() => {}}
+					deprecation={deprecationOf(draggedMod, draggedRepo)}
+					replacing={false}
+					onReplace={() => {}}
+					showPriority={true}
+					priority={reorder.toIndex + 1}
+				/>
+			</tbody>
+		</table>
+	</div>
+{/if}
+
+<style>
+	:global(.mod-slot) {
+		touch-action: none;
+		position: relative;
+		z-index: 1;
+	}
+	/* Transitions only while dragging so the drop reorder is instant (no glitch). */
+	.dragging :global(.mod-slot) {
+		will-change: transform;
+		transition: transform 200ms ease;
+	}
+	:global(.mod-slot.is-ghost) {
+		z-index: 0;
+		opacity: 0.3;
+		border-radius: 0.5rem;
+	}
+	.drag-clone {
+		filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.45));
+		transform: scale(1.02);
+		transform-origin: center center;
+		opacity: 0.95;
+	}
+</style>

@@ -2,6 +2,13 @@ import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { m } from "$lib/paraglide/messages";
 import { invoke } from "$lib/platform/api";
 import { getQueryClient } from "$lib/queries/client";
+import type { ModRecord } from "$lib/core/mods";
+
+/** True when the instance uses V3 loading (no unmigrated V2 mods cached). */
+export function isV3Instance(gamePath: string): boolean {
+	const mods = getQueryClient()?.getQueryData<ModRecord[]>(["mods", gamePath]);
+	return !mods?.some((mod) => mod.Kind === "V2" && mod.Loader !== "V3");
+}
 
 // Mods being downloaded or installed, listed above the instance's mod list until the real
 // entry shows up.
@@ -12,7 +19,7 @@ export type PendingInstall = {
 	modId?: string;
 	/** Enabling or disabling an installed mod: the work shows in the mod's own row. */
 	inPlace?: boolean;
-	operation?: "enable" | "disable" | "remove";
+	operation?: "enable" | "disable" | "remove" | "migrate";
 	name: string;
 	version?: string;
 	author?: string;
@@ -21,6 +28,8 @@ export type PendingInstall = {
 	progress: number | null;
 	/** The CLI rebuilds game files from mod deltas and `progress` follows it. */
 	patching?: boolean;
+	/** Instance uses V3 runtime loading (game files are not patched on disk). */
+	v3?: boolean;
 };
 
 /** What a busy row says: download or patching percentage, else its current operation. */
@@ -36,13 +45,22 @@ export function pendingStatus(install: PendingInstall): string {
 			case "remove": {
 				return m.mod_row_removing();
 			}
+			case "migrate": {
+				return m.mod_row_migrating();
+			}
 			default: {
 				return m.mod_row_installing();
 			}
 		}
 	}
 	const percent = Math.round(install.progress * 100);
-	return install.patching ? m.mod_row_patching({ percent }) : `${percent}%`;
+	if (install.operation === "migrate") {
+		return m.mod_row_migrating_progress({ percent });
+	}
+	if (install.patching) {
+		return install.v3 ? m.mod_row_preparing({ percent }) : m.mod_row_patching({ percent });
+	}
+	return `${percent}%`;
 }
 
 export const pendingInstalls = $state<{ value: PendingInstall[] }>({ value: [] });
@@ -105,7 +123,10 @@ export function trackInstall(
 	const id = crypto.randomUUID();
 	const progress = downloading ? 0 : null;
 	let finished = false;
-	pendingInstalls.value = [...pendingInstalls.value, { id, gamePath, ...info, progress }];
+	pendingInstalls.value = [
+		...pendingInstalls.value,
+		{ id, gamePath, ...info, progress, v3: isV3Instance(gamePath) },
+	];
 	const patch = (changes: Partial<PendingInstall>) => {
 		pendingInstalls.value = pendingInstalls.value.map((p) =>
 			p.id === id ? { ...p, ...changes } : p,

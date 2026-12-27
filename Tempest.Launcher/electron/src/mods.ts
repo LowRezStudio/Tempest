@@ -203,10 +203,26 @@ handle("mods:queue-prune", async (_event, { keep }) => {
 	}
 });
 
+function resolveStoreModDir(storePath: string | undefined): string | null {
+	if (!storePath) return null;
+	const storeRoot = path.resolve(app.getPath("appData"), "com.lowrezstudio.tempest", "mods");
+	const envStore = process.env.TEMPEST_MOD_STORE
+		? path.resolve(process.env.TEMPEST_MOD_STORE)
+		: null;
+	const candidate = path.resolve(storePath);
+	const same = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+	const ok =
+		same(candidate).startsWith(`${same(storeRoot)}${path.sep}`) ||
+		(envStore !== null && same(candidate).startsWith(`${same(envStore)}${path.sep}`));
+	return ok ? candidate : null;
+}
+
 handle("mods:open-location", async (_event, { gamePath, mod }) => {
 	let folder: string;
 	if (mod.kind === "V2") {
-		folder = path.join(gamePath, ".tempest", "v2", "mods", mod.modId);
+		folder =
+			resolveStoreModDir(mod.storePath) ??
+			path.join(gamePath, ".tempest", "v2", "mods", mod.modId);
 	} else {
 		const target = mod.targetPath;
 		folder = target;
@@ -224,9 +240,11 @@ handle("mods:open-location", async (_event, { gamePath, mod }) => {
 	if (error) throw new Error(error);
 });
 
-handle("mods:has-dlls", async (_event, { gamePath, modId }) => {
+handle("mods:has-dlls", async (_event, { gamePath, modId, storePath }) => {
 	try {
-		await fs.promises.access(path.join(gamePath, ".tempest", "v2", "mods", modId, "dlls"));
+		const modDir =
+			resolveStoreModDir(storePath) ?? path.join(gamePath, ".tempest", "v2", "mods", modId);
+		await fs.promises.access(path.join(modDir, "dlls"));
 		return true;
 	} catch {
 		return false;
@@ -261,10 +279,16 @@ const ICON_TYPES: Record<string, string> = {
 };
 const ICON_LIMIT = 1024 * 1024;
 
-handle("mods:installed-icon", async (_event, { gamePath, modId }) => {
-	const modsDir = path.resolve(gamePath, ".tempest", "v2", "mods");
-	const modDir = path.resolve(modsDir, modId);
-	if (path.dirname(modDir) !== modsDir) return null;
+handle("mods:installed-icon", async (_event, { gamePath, modId, storePath }) => {
+	const storeDir = resolveStoreModDir(storePath);
+	let modDir: string;
+	if (storeDir) {
+		modDir = storeDir;
+	} else {
+		const modsDir = path.resolve(gamePath, ".tempest", "v2", "mods");
+		modDir = path.resolve(modsDir, modId);
+		if (path.dirname(modDir) !== modsDir) return null;
+	}
 	const manifest = await fs.promises
 		.readFile(path.join(modDir, "manifest.toml"), "utf8")
 		.catch(() => "");
@@ -278,18 +302,21 @@ handle("mods:installed-icon", async (_event, { gamePath, modId }) => {
 
 const PREVIEW_LIMIT = 50_000;
 
-handle("mods:read-file", async (_event, { basePath, modId, path: target }) => {
+handle("mods:read-file", async (_event, { basePath, modId, path: target, storePath }) => {
 	const sep = basePath.includes("\\") ? "\\" : "/";
+	const storeDir = resolveStoreModDir(storePath);
 	let resolved: string;
 	if (target.toLowerCase().endsWith(".ini") && modId) {
 		// For .ini, show the mod fragment that is to be merged (stored in
-		// .tempest/v2/mods/<modId>/files/...), not the final merged game ini.
+		// the V3 AppData store or .tempest/v2/mods/<modId>/files/...).
 		const normalizedBase = `${basePath.replaceAll("\\", "/").toLowerCase()}/`;
 		const relative = target.replaceAll("\\", "/").toLowerCase().startsWith(normalizedBase)
 			? target.slice(basePath.length).replace(/^[\\/]+/, "")
 			: target.replace(/^[\\/]+/, "");
 		const osRelative = relative.replaceAll("/", sep).replaceAll("\\", sep);
-		resolved = `${basePath.replace(/[\\/]+$/, "")}${sep}.tempest${sep}v2${sep}mods${sep}${modId}${sep}files${sep}${osRelative}`;
+		resolved = storeDir
+			? path.join(storeDir, "files", osRelative)
+			: `${basePath.replace(/[\\/]+$/, "")}${sep}.tempest${sep}v2${sep}mods${sep}${modId}${sep}files${sep}${osRelative}`;
 	} else {
 		// Resolve relative paths against basePath (InstalledFiles can be relative)
 		const isAbsolute =
@@ -299,11 +326,14 @@ handle("mods:read-file", async (_event, { basePath, modId, path: target }) => {
 			: `${basePath.replace(/[\\/]+$/, "")}${sep}${target.replace(/^[\\/]+/, "")}`;
 	}
 
-	// Containment guard: previews may only read inside the instance directory.
+	// Containment guard: previews may only read inside the instance directory or V3 store dir.
 	const normalized = path.resolve(resolved);
 	const baseResolved = path.resolve(basePath);
 	const same = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
-	if (!same(normalized).startsWith(`${same(baseResolved)}${path.sep}`)) {
+	const insideInstance = same(normalized).startsWith(`${same(baseResolved)}${path.sep}`);
+	const insideStore =
+		storeDir !== null && same(normalized).startsWith(`${same(storeDir)}${path.sep}`);
+	if (!insideInstance && !insideStore) {
 		throw new Error(`refusing to read ${normalized}: outside the instance directory`);
 	}
 

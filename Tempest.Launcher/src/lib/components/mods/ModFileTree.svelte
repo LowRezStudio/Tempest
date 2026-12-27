@@ -8,10 +8,11 @@
 		basePath?: string;
 		displayBasePath?: string;
 		modId?: string;
+		storePath?: string;
 		ownedFiles?: string[];
 	}
 
-	let { files, basePath, displayBasePath, modId, ownedFiles = [] }: Props = $props();
+	let { files, basePath, displayBasePath, modId, storePath, ownedFiles = [] }: Props = $props();
 
 	function normalizePath(path: string): string {
 		return path.replaceAll("\\", "/");
@@ -156,6 +157,7 @@
 				basePath: basePath ?? "",
 				modId,
 				path: key,
+				storePath,
 			});
 			// Keep the UI responsive on very large files (host caps at 50k chars).
 			const text = truncated ? `${raw}${m.mod_details_file_truncated()}` : raw;

@@ -140,7 +140,7 @@
 	<!-- Content Area -->
 	<div class="flex flex-1 flex-col overflow-hidden">
 		{#if activeTab === "content"}
-			<div class="flex-1 [scrollbar-gutter:stable] overflow-y-auto">
+			<div class="flex-1 [scrollbar-gutter:stable] overflow-x-hidden overflow-y-auto">
 				<div class="px-4 pt-3 pb-6">
 					{#if isInitialLoading}
 						<div
@@ -171,7 +171,7 @@
 				</div>
 			</div>
 		{:else if activeTab === "browse"}
-			<div class="flex-1 [scrollbar-gutter:stable] overflow-y-auto">
+			<div class="flex-1 [scrollbar-gutter:stable] overflow-x-hidden overflow-y-auto">
 				<div class="px-4 py-6">
 					{#if isReady && instance}
 						<RepoBrowser

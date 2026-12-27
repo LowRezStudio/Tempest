@@ -51,6 +51,12 @@
 		/** The mod is being turned on or off, or replaced */
 		replacing: boolean;
 		onReplace: (mod: ModRecord, replacement: string) => void;
+		/** V3 load order mode: shows priority column (#1 = highest priority). */
+		showPriority?: boolean;
+		priority?: number;
+		slotStyle?: string;
+		isGhost?: boolean;
+		onpointerdown?: (e: PointerEvent) => void;
 	}
 
 	let {
@@ -75,6 +81,11 @@
 		deprecation,
 		replacing,
 		onReplace,
+		showPriority = false,
+		priority,
+		slotStyle = "",
+		isGhost = false,
+		onpointerdown,
 	}: Props = $props();
 
 	const trust = $derived(repo?.latest?.signer?.trust);
@@ -90,12 +101,26 @@
 		if (e.target instanceof Element && e.target.closest("button, a, input, label")) return;
 		onOpen(mod);
 	}
+	function handlePointerDown(e: PointerEvent) {
+		if (!onpointerdown) return;
+		if (
+			e.target instanceof Element &&
+			e.target.closest("input, label, button:not([data-row-open])")
+		) {
+			return;
+		}
+		onpointerdown(e);
+	}
 </script>
 
 <!-- A click anywhere but on a control opens the mod; from the keyboard, its name does. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <tr
-	class="hover:bg-base-300/40 cursor-pointer"
+	data-id={mod.Id}
+	class={["hover:bg-base-300/40 cursor-pointer", showPriority && "mod-slot"]}
+	class:is-ghost={isGhost}
+	style:transform={slotStyle || undefined}
+	onpointerdown={handlePointerDown}
 	onclick={openFromRow}
 	class:just-installed={fresh}
 	class:pending-row={!!busy}
@@ -103,7 +128,12 @@
 	aria-busy={busy ? "true" : undefined}
 	style:--progress={busy ? `${busy.progress === null ? 100 : busy.progress * 100}%` : undefined}
 >
-	<td class={["transition-opacity", !mod.Enabled && "opacity-40"]}>
+	{#if showPriority}
+		<td class="pr-0 pl-3 text-center font-mono text-xs tabular-nums opacity-50">
+			{priority}
+		</td>
+	{/if}
+	<td class={["transition-opacity", showPriority && "pl-2", !mod.Enabled && "opacity-40"]}>
 		<div class="flex items-center gap-3">
 			<div
 				class="bg-base-300 text-base-content/60 flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg"
@@ -129,6 +159,7 @@
 			<div class="min-w-0 flex-1">
 				<div class="flex min-w-0 items-center gap-1">
 					<button
+						data-row-open
 						class="block max-w-full cursor-pointer truncate text-left text-sm font-bold hover:underline"
 						onclick={() => onOpen(mod)}
 					>

@@ -15,6 +15,7 @@
 	import PaladinsIcon from "$lib/components/ui/PaladinsIcon.svelte";
 	import { relativeDate } from "$lib/mods/listing";
 	import { removeModDownload } from "$lib/mods/modDownloads.svelte";
+	import { isV3Instance } from "$lib/mods/pendingInstalls.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { folderName, formatBytes, formatSpeed } from "$lib/rigby/format";
 	import { restoreQueue } from "$lib/rigby/restore-queue";
@@ -152,7 +153,9 @@
 			{@render info(
 				percent === null
 					? m.mod_row_installing()
-					: m.mod_row_patching({ percent: Math.round(percent) }),
+					: isV3Instance(item.outDir)
+						? m.mod_row_preparing({ percent: Math.round(percent) })
+						: m.mod_row_patching({ percent: Math.round(percent) }),
 				null,
 				"col-span-2 text-primary",
 			)}

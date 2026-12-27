@@ -142,6 +142,7 @@ export async function installModFile(
 			{
 				replace: options.replace ?? false,
 				allowUntrusted: options.allowUntrusted ?? false,
+				priority: options.priority,
 			},
 			defer,
 			tracker.setPatching,
@@ -249,7 +250,7 @@ async function runInstall(
 	fromRepository: boolean,
 	waitForGame: boolean,
 ): Promise<RunResult> {
-	let { replace, allowUntrusted } = choices;
+	let { replace, allowUntrusted, priority } = choices;
 	try {
 		let res = await limitedInstallMod(
 			gamePath,
@@ -258,6 +259,7 @@ async function runInstall(
 			allowUntrusted,
 			defer,
 			onProgress,
+			priority,
 		);
 		if (res.Unverified) {
 			const confirmed = await confirmUnverifiedMod(
@@ -275,6 +277,7 @@ async function runInstall(
 				true,
 				defer,
 				onProgress,
+				priority,
 			);
 		}
 		if (res.Conflict) {
@@ -283,9 +286,18 @@ async function runInstall(
 				res.IsModConflict,
 				res.ConflictingMods ?? [],
 				res.NewModName ?? displayName,
+				false,
+				!!res.SupportsPriority,
 			);
-			if (choice !== "replace") return { status: "cancelled" };
-			replace = true;
+			if (choice === "priority-new") {
+				priority = "above";
+			} else if (choice === "priority-existing") {
+				priority = "below";
+			} else if (choice === "replace") {
+				replace = true;
+			} else {
+				return { status: "cancelled" };
+			}
 			res = await limitedInstallMod(
 				gamePath,
 				filePath,
@@ -293,6 +305,7 @@ async function runInstall(
 				allowUntrusted,
 				defer,
 				onProgress,
+				priority,
 			);
 		}
 		if (res.Deferred && res.HotReloadable && !waitForGame) {
@@ -303,6 +316,7 @@ async function runInstall(
 				allowUntrusted,
 				false,
 				onProgress,
+				priority,
 			);
 		}
 		if (res.Success) return { status: "installed", result: res };
@@ -312,7 +326,7 @@ async function runInstall(
 				status: "in-use",
 				message,
 				lockedFiles: res.LockedFiles ?? [],
-				choices: { replace, allowUntrusted },
+				choices: { replace, allowUntrusted, priority },
 				hotReloadable: !!res.HotReloadable,
 			};
 		}

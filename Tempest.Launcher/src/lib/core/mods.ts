@@ -121,6 +121,24 @@ export type ModRecord = {
 	Side?: string;
 	Incompatible?: ModDependency[];
 	Deprecated?: { Replacement: string; Reason: string } | null;
+	/** Explicit V3 load order (0 = top of list / highest priority). */
+	LoadOrder?: number;
+	/** Loader mode: "V3" for runtime redirection via .tempest/v3/, empty/absent for V1/V2. */
+	Loader?: string;
+	/** Content-addressed key inside the shared mod store (<modId>/<hash16>). */
+	StoreKey?: string;
+	/** Resolved absolute path to the mod's shared store directory. */
+	StorePath?: string;
+};
+
+export type ModMigrationResult = {
+	Success: boolean;
+	Message: string;
+	MigratedCount: number;
+	ReusedFromStoreCount: number;
+	RestoredFiles: number;
+	ManifestFiles: number;
+	Warnings: string[];
 };
 
 export type ModConflictInfo = {
@@ -138,6 +156,8 @@ export type ModInstallResult = {
 	Mod?: ModRecord;
 	Conflict?: boolean;
 	IsModConflict?: boolean;
+	/** True when both mods can stay installed by choosing load priority (--priority above|below). */
+	SupportsPriority?: boolean;
 	/** Code signed by a key that is not trusted; install again with allowUntrusted once the user agrees. */
 	Unverified?: boolean;
 	/** Who signed an Unverified mod, "user id [fingerprint]". */
@@ -162,6 +182,12 @@ export type ModInstallResult = {
 };
 
 export type ModListResult = {
+	Mods: ModRecord[];
+};
+
+export type ModReorderResult = {
+	Success: boolean;
+	Message: string;
 	Mods: ModRecord[];
 };
 
@@ -329,13 +355,55 @@ export const installMod = (
 	/** Run every check, then stop before writing (Deferred): the game is running. */
 	defer = false,
 	onProgress?: PatchProgress,
+	priority?: "above" | "below",
 ): Promise<ModInstallResult> => {
 	const args = ["mod", "install", gamePath, modFile];
 	if (replace) args.push("--replace");
+	if (priority) args.push("--priority", priority);
 	if (defer) args.push("--defer");
 	if (allowUntrusted) args.push("--allow-untrusted");
 	args.push("--json");
 	return runModCommand(args, "install mod", onProgress);
+};
+
+export const reorderMods = async (
+	gamePath: string,
+	modIds: string[],
+	onProgress?: PatchProgress,
+): Promise<ModReorderResult> => {
+	const finish = beginModCommand(gamePath);
+	let successful = false;
+	try {
+		const args = ["mod", "reorder", gamePath, modIds.join(","), "--json"];
+		appendProcessLogs([`Running command: tempest ${args.join(" ")}`], false, "mods");
+		let partial = "";
+		const res = await createCommand(args).execute(
+			onProgress &&
+				((data) => {
+					const lines = (partial + data).split("\n");
+					partial = lines.pop() ?? "";
+					for (const line of lines) {
+						const match = PROGRESS_LINE.exec(line.trim());
+						if (match) onProgress(Number(match[1]) / 100);
+					}
+				}),
+		);
+		if (res.stdout) appendProcessLogs(res.stdout.split("\n").filter(Boolean), false, "mods");
+		const stderr = res.stderr
+			.split("\n")
+			.filter((line) => line && !PROGRESS_LINE.test(line.trim()));
+		if (stderr.length) appendProcessLogs(stderr, true, "mods");
+		try {
+			const parsed = JSON.parse(res.stdout) as ModReorderResult;
+			successful = parsed.Success;
+			return parsed;
+		} catch (error) {
+			console.error("Failed to parse reorder result:", error, res.stdout, res.stderr);
+			return { Success: false, Message: "Internal error parsing CLI output", Mods: [] };
+		}
+	} finally {
+		finish(successful);
+	}
 };
 
 export const removeMod = (gamePath: string, modName: string, onProgress?: PatchProgress) =>
@@ -346,6 +414,53 @@ export const enableMod = (gamePath: string, modName: string, onProgress?: PatchP
 
 export const disableMod = (gamePath: string, modName: string, onProgress?: PatchProgress) =>
 	runModCommand(["mod", "disable", gamePath, modName, "--json"], "disable mod", onProgress);
+
+export const migrateModsToV3 = async (
+	gamePath: string,
+	onProgress?: PatchProgress,
+): Promise<ModMigrationResult> => {
+	const finish = beginModCommand(gamePath);
+	let successful = false;
+	try {
+		const args = ["mod", "migrate", gamePath, "--json"];
+		appendProcessLogs([`Running command: tempest ${args.join(" ")}`], false, "mods");
+		let partial = "";
+		const res = await createCommand(args).execute(
+			onProgress &&
+				((data) => {
+					const lines = (partial + data).split("\n");
+					partial = lines.pop() ?? "";
+					for (const line of lines) {
+						const match = PROGRESS_LINE.exec(line.trim());
+						if (match) onProgress(Number(match[1]) / 100);
+					}
+				}),
+		);
+		if (res.stdout) appendProcessLogs(res.stdout.split("\n").filter(Boolean), false, "mods");
+		const stderr = res.stderr
+			.split("\n")
+			.filter((line) => line && !PROGRESS_LINE.test(line.trim()));
+		if (stderr.length) appendProcessLogs(stderr, true, "mods");
+		try {
+			const parsed = JSON.parse(res.stdout) as ModMigrationResult;
+			successful = parsed.Success;
+			return parsed;
+		} catch (error) {
+			console.error("Failed to parse migrate result:", error, res.stdout, res.stderr);
+			return {
+				Success: false,
+				Message: "Internal error parsing CLI output",
+				MigratedCount: 0,
+				ReusedFromStoreCount: 0,
+				RestoredFiles: 0,
+				ManifestFiles: 0,
+				Warnings: [],
+			};
+		}
+	} finally {
+		finish(successful);
+	}
+};
 
 export const reloadModDll = async (gamePath: string, modId: string): Promise<ModInstallResult> => {
 	const args = ["mod", "reload-dll", gamePath, modId, "--json"];

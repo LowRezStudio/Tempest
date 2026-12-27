@@ -106,7 +106,9 @@ export type LegacyInstall = { id: string; name: string | null };
 export type LegacyUninstallResult = { id: string; name: string | null; code: number };
 
 /** Which mod file "show in explorer" should reveal. */
-export type ModLocation = { kind: "V2"; modId: string } | { kind: "V1"; targetPath: string };
+export type ModLocation =
+	| { kind: "V2"; modId: string; storePath?: string }
+	| { kind: "V1"; targetPath: string };
 
 export type ModPackageInfo = {
 	id: string;
@@ -507,15 +509,21 @@ export interface IpcContract {
 	/** Deletes every copy in the install queue's folder except `keep`. */
 	"mods:queue-prune": { args: { keep: string[] }; result: void };
 	"mods:open-location": { args: { gamePath: string; mod: ModLocation }; result: void };
-	"mods:has-dlls": { args: { gamePath: string; modId: string }; result: boolean };
+	"mods:has-dlls": {
+		args: { gamePath: string; modId: string; storePath?: string };
+		result: boolean;
+	};
 	/** The per-mod TOML config, or null when the mod has no config file. */
 	"mods:read-config": { args: { gamePath: string; modId: string }; result: string | null };
 	/** Replaces an installed mod's existing TOML config. */
 	"mods:write-config": { args: { gamePath: string; modId: string; text: string }; result: void };
-	/** An installed V2 mod's own icon (manifest `icon`, else icon.png) as a data URL; null without one. */
-	"mods:installed-icon": { args: { gamePath: string; modId: string }; result: string | null };
+	/** An installed V2/V3 mod's own icon (manifest `icon`, else icon.png) as a data URL; null without one. */
+	"mods:installed-icon": {
+		args: { gamePath: string; modId: string; storePath?: string };
+		result: string | null;
+	};
 	"mods:read-file": {
-		args: { basePath: string; modId: string | undefined; path: string };
+		args: { basePath: string; modId: string | undefined; path: string; storePath?: string };
 		result: { text: string; truncated: boolean };
 	};
 

@@ -2,7 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import $ from "dax";
-import { buildFaststart, buildUpk, faststartName, upkName } from "./native-tools.js";
+import {
+	buildFaststart,
+	buildUpk,
+	faststartName,
+	modloader32Name,
+	modloader64Name,
+	upkName,
+} from "./native-tools.js";
 import { stampVersion } from "./stamp-version.js";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -19,8 +26,9 @@ const version = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf
 // A folder native-tools.js filled earlier (CI caches it), instead of building them here.
 const prebuilt = process.env.TEMPEST_NATIVE_DIR;
 if (prebuilt) {
-	for (const f of [upkName, faststartName]) {
-		fs.copyFileSync(path.join(prebuilt, f), path.join(binariesDir, f));
+	for (const f of [upkName, faststartName, modloader64Name, modloader32Name]) {
+		const src = path.join(prebuilt, f);
+		if (fs.existsSync(src)) fs.copyFileSync(src, path.join(binariesDir, f));
 	}
 }
 
@@ -39,7 +47,10 @@ await Promise.all([
 	...(prebuilt ? [] : [buildUpk(binariesDir), buildFaststart(binariesDir)]),
 ]);
 
-stampVersion(path.join(binariesDir, faststartName), version);
+for (const f of [faststartName, modloader64Name, modloader32Name]) {
+	const p = path.join(binariesDir, f);
+	if (fs.existsSync(p)) stampVersion(p, version);
+}
 if (process.platform === "win32") stampVersion(path.join(binariesDir, upkName), version);
 
 // Rename the AOT output and drop debug symbols: the sidecar ships without them.

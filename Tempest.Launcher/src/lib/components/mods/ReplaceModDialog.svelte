@@ -3,7 +3,7 @@
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import { m } from "$lib/paraglide/messages";
 
-	type Choice = "cancel" | "replace";
+	type Choice = "cancel" | "replace" | "priority-new" | "priority-existing";
 
 	interface Props {
 		open: boolean;
@@ -19,6 +19,8 @@
 		}>;
 		/** The new mod is installed already and being turned on */
 		enabling?: boolean;
+		/** V3 priority mode: keep both mods installed and pick which one wins */
+		supportsPriority?: boolean;
 		onconfirm: (choice: Choice) => void;
 		oncancel: () => void;
 	}
@@ -29,6 +31,7 @@
 		newModName,
 		conflictingMods = [],
 		enabling = false,
+		supportsPriority = false,
 		onconfirm,
 		oncancel,
 	}: Props = $props();
@@ -42,6 +45,13 @@
 
 	// Said by the mods themselves, not found by comparing files.
 	let incompatible = $derived(hasDetailedConflicts && fileCount === 0 && !isSameModConflict);
+	let pickPriority = $derived(
+		supportsPriority &&
+			hasDetailedConflicts &&
+			!isSameModConflict &&
+			!incompatible &&
+			!enabling,
+	);
 
 	function handleConfirm(choice: Choice) {
 		onconfirm(choice);
@@ -81,6 +91,8 @@
 							{m.conflict_same_mod_subtitle()}
 						{:else if incompatible}
 							{m.conflict_incompatible_subtitle()}
+						{:else if pickPriority}
+							{m.conflict_priority_subtitle()}
 						{:else}
 							{m.conflict_header_subtitle()}
 						{/if}
@@ -110,25 +122,35 @@
 							{displayNew}
 						</p>
 						<p class="truncate text-[11px] opacity-60">
-							{enabling
-								? m.conflict_will_be_enabled()
-								: incompatible
-									? m.conflict_will_be_installed_whole()
-									: m.conflict_will_be_installed({ count: fileCount })}
+							{pickPriority
+								? m.conflict_will_be_installed_keep()
+								: enabling
+									? m.conflict_will_be_enabled()
+									: incompatible
+										? m.conflict_will_be_installed_whole()
+										: m.conflict_will_be_installed({ count: fileCount })}
 						</p>
 					</div>
 				</div>
 
-				<!-- Installed — red, same elements as left -->
-				<div class="border-error/20 bg-error/5 flex flex-col gap-2.5 rounded-xl border p-3">
+				<!-- Installed -->
+				<div
+					class={pickPriority
+						? "border-base-300 bg-base-200/70 flex flex-col gap-2.5 rounded-xl border p-3"
+						: "border-error/20 bg-error/5 flex flex-col gap-2.5 rounded-xl border p-3"}
+				>
 					<div class="flex items-center gap-2">
 						<div
-							class="bg-error text-error-content flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+							class={pickPriority
+								? "bg-base-300 text-base-content flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+								: "bg-error text-error-content flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"}
 						>
 							<Box size={14} />
 						</div>
 						<span
-							class="badge badge-error badge-xs px-1.5 text-[10px] font-bold tracking-widest"
+							class={pickPriority
+								? "badge badge-neutral badge-xs px-1.5 text-[10px] font-bold tracking-widest"
+								: "badge badge-error badge-xs px-1.5 text-[10px] font-bold tracking-widest"}
 							>{m.conflict_badge_installed()}</span
 						>
 					</div>
@@ -141,11 +163,13 @@
 								{conflictingMods[0].ModName}
 							</p>
 							<p class="truncate text-[11px] opacity-60">
-								{enabling
-									? m.conflict_will_be_disabled()
-									: incompatible
-										? m.conflict_will_be_removed_whole()
-										: m.conflict_will_be_removed({ count: fileCount })}
+								{pickPriority
+									? m.conflict_will_stay_installed()
+									: enabling
+										? m.conflict_will_be_disabled()
+										: incompatible
+											? m.conflict_will_be_removed_whole()
+											: m.conflict_will_be_removed({ count: fileCount })}
 							</p>
 						{:else}
 							<p class="truncate text-sm leading-tight font-semibold">
@@ -278,14 +302,33 @@
 	</div>
 
 	{#snippet actions()}
-		<button
-			class="btn btn-error shadow-md transition-shadow hover:shadow-lg"
-			type="button"
-			onclick={() => handleConfirm("replace")}
-		>
-			<Replace size={16} />
-			{enabling ? m.conflict_switch_mod_btn() : m.conflict_replace_mod_btn()}
-		</button>
+		{#if pickPriority}
+			<button
+				class="btn btn-soft"
+				type="button"
+				onclick={() => handleConfirm("priority-existing")}
+			>
+				{conflictingMods.length === 1
+					? m.conflict_keep_existing({ name: conflictingMods[0].ModName })
+					: m.conflict_keep_existing_plural()}
+			</button>
+			<button
+				class="btn btn-primary"
+				type="button"
+				onclick={() => handleConfirm("priority-new")}
+			>
+				{m.conflict_prioritize_new({ name: displayNew })}
+			</button>
+		{:else}
+			<button
+				class="btn btn-error shadow-md transition-shadow hover:shadow-lg"
+				type="button"
+				onclick={() => handleConfirm("replace")}
+			>
+				<Replace size={16} />
+				{enabling ? m.conflict_switch_mod_btn() : m.conflict_replace_mod_btn()}
+			</button>
+		{/if}
 	{/snippet}
 </Modal>
 

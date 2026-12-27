@@ -28,6 +28,7 @@ export type QueuedInstall = {
 	fromRepository?: boolean;
 	replace: boolean;
 	allowUntrusted: boolean;
+	priority?: "above" | "below";
 	/** What was in use at the last attempt, relative to the game folder. */
 	lockedFiles: string[];
 	/** Only Lua scripts: installing it while the game runs reloads it in the game. */
@@ -36,7 +37,11 @@ export type QueuedInstall = {
 };
 
 /** The choices an install sequence made before it was refused; a queued run starts with them. */
-export type InstallChoices = { replace: boolean; allowUntrusted: boolean };
+export type InstallChoices = {
+	replace: boolean;
+	allowUntrusted: boolean;
+	priority?: "above" | "below";
+};
 
 const stored = persistedJSON<QueuedInstall[]>("tempest_install_queue", []);
 
@@ -107,6 +112,7 @@ async function runQueued(item: QueuedInstall, manual: boolean): Promise<InstallS
 		const outcome = await installModFile(item.gamePath, item.file, item.name, {
 			replace: item.replace,
 			allowUntrusted: item.allowUntrusted,
+			priority: item.priority,
 			dependencies: "skip",
 			fromRepository: item.fromRepository,
 			queued: item,

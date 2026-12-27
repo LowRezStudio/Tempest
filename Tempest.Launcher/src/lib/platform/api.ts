@@ -289,8 +289,10 @@ export function onDragDropEvent(
 	}) => boolean | void,
 ): Promise<() => void> {
 	const targetOf = (e: DragEvent) => (e.target instanceof Element ? e.target : null);
-	// Always prevented, even where nothing is taken: a file dropped unhandled would replace the page.
+	const isFileDrag = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes("Files");
+	// Always prevented for file drags, even where nothing is taken: a file dropped unhandled would replace the page.
 	const onHover = (type: "enter" | "over") => (e: DragEvent) => {
+		if (!isFileDrag(e)) return;
 		e.preventDefault();
 		const takes = handler({ payload: { type, paths: [], target: targetOf(e) } });
 		if (takes === false && e.dataTransfer) e.dataTransfer.dropEffect = "none";
@@ -298,11 +300,13 @@ export function onDragDropEvent(
 	const onEnter = onHover("enter");
 	const onOver = onHover("over");
 	const onLeave = (e: DragEvent) => {
+		if (!isFileDrag(e)) return;
 		// Moving between elements leaves one for the next; only leaving the window counts.
 		if (e.relatedTarget) return;
 		handler({ payload: { type: "leave", paths: [], target: null } });
 	};
 	const onDrop = (e: DragEvent) => {
+		if (!isFileDrag(e)) return;
 		e.preventDefault();
 		const files = e.dataTransfer?.files;
 		const paths: string[] = [];

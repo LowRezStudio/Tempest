@@ -1,7 +1,15 @@
 import { createMutation, createQueries, createQuery, useQueryClient } from "@tanstack/svelte-query";
-import { disableMod, installMod, listMods, removeMod } from "$lib/core/mods";
+import {
+	disableMod,
+	installMod,
+	listMods,
+	migrateModsToV3,
+	removeMod,
+	reorderMods,
+} from "$lib/core/mods";
 import { enableModAsking } from "$lib/mods/enable";
 import { trackInstall } from "$lib/mods/pendingInstalls.svelte";
+import { m } from "$lib/paraglide/messages";
 import { invoke } from "$lib/platform/api";
 import type { ModInstallResult, ModRecord, PatchProgress } from "$lib/core/mods";
 import type { PendingInstall } from "$lib/mods/pendingInstalls.svelte";
@@ -46,18 +54,25 @@ export const createModsQueries = (instancePaths: () => string[]) =>
  * @param modIds - The installed V2 mods' ids.
  * @returns A map of mod id to icon; mods without an icon are left out.
  */
-export const createInstalledIconsQuery = (instancePath: () => string, modIds: () => string[]) =>
+export const createInstalledIconsQuery = (
+	instancePath: () => string,
+	modIds: () => string[],
+	storePaths?: () => Record<string, string | undefined>,
+) =>
 	createQuery(() => {
 		const pathValue = instancePath();
 		const ids = [...modIds()].sort();
+		const stores = storePaths?.() ?? {};
 		return {
 			queryKey: ["mods", pathValue, "icons", ids],
 			queryFn: async () => {
 				const icons = await Promise.all(
 					ids.map((modId) =>
-						invoke("mods:installed-icon", { gamePath: pathValue, modId }).catch(
-							() => null,
-						),
+						invoke("mods:installed-icon", {
+							gamePath: pathValue,
+							modId,
+							storePath: stores[modId],
+						}).catch(() => null),
 					),
 				);
 				return new Map(ids.flatMap((id, i) => (icons[i] ? [[id, icons[i]] as const] : [])));
@@ -158,3 +173,56 @@ export const createRemoveModMutation = () =>
 	createModMutation<ModNameVariables>("remove", ({ gamePath, modName }, onProgress) =>
 		removeMod(gamePath, modName, onProgress),
 	);
+
+export const createMigrateModsToV3Mutation = () =>
+	createMutation(() => ({
+		mutationKey: ["mods-edit"],
+		mutationFn: async ({ gamePath, count }: { gamePath: string; count: number }) => {
+			const tracker = trackInstall(gamePath, {
+				name:
+					count === 1 ? m.mods_migrating_title_one() : m.mods_migrating_title({ count }),
+				operation: "migrate",
+			});
+			let successful = false;
+			try {
+				const res = await migrateModsToV3(gamePath, tracker.setProgress);
+				if (!res.Success) throw new Error(res.Message || "Migration failed");
+				successful = true;
+				return res;
+			} finally {
+				await tracker.finish(true, undefined, successful);
+			}
+		},
+	}));
+
+export const createReorderModsMutation = () => {
+	const queryClient = useQueryClient();
+	return createMutation(() => ({
+		mutationKey: ["mods-edit"],
+		mutationFn: async ({ gamePath, nextMods }: { gamePath: string; nextMods: ModRecord[] }) => {
+			const res = await reorderMods(
+				gamePath,
+				nextMods.map((mod) => mod.Id),
+			);
+			if (!res.Success) throw new Error(res.Message || "Could not reorder mods");
+			return res;
+		},
+		onMutate: async ({ gamePath, nextMods }) => {
+			await queryClient.cancelQueries({ queryKey: ["mods", gamePath] });
+			const previous = queryClient.getQueryData<ModRecord[]>(["mods", gamePath]);
+			queryClient.setQueryData<ModRecord[]>(
+				["mods", gamePath],
+				nextMods.map((mod, idx) => ({ ...mod, LoadOrder: idx })),
+			);
+			return { previous };
+		},
+		onError: (_error, variables, context) => {
+			if (context?.previous) {
+				queryClient.setQueryData(["mods", variables.gamePath], context.previous);
+			}
+		},
+		onSettled: (_data, _error, variables) => {
+			void queryClient.invalidateQueries({ queryKey: ["mods", variables.gamePath] });
+		},
+	}));
+};
