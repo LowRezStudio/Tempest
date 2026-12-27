@@ -16,6 +16,8 @@
 				<include path="tempest.exe" />
 				<include path="upk.exe" />
 				<include path="faststart-windows_x86_64.dll" />
+				<include path="modloader-windows_x86_64.dll" />
+				<include path="modloader-windows_x86.dll" />
 				<for-each>
 					<authenticode-sign />
 				</for-each>

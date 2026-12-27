@@ -95,6 +95,8 @@ jobs:
             ${{ env.DIST }}/win-unpacked/resources/binaries/tempest.exe
             ${{ env.DIST }}/win-unpacked/resources/binaries/upk.exe
             ${{ env.DIST }}/win-unpacked/resources/binaries/faststart-windows_x86_64.dll
+            ${{ env.DIST }}/win-unpacked/resources/binaries/modloader-windows_x86_64.dll
+            ${{ env.DIST }}/win-unpacked/resources/binaries/modloader-windows_x86.dll
           version: ${{ needs.plan.outputs.version }}
           output: ${{ env.DIST }}/win-unpacked
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
