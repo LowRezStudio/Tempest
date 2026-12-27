@@ -1,0 +1,43 @@
+# modloader (Tempest V3)
+
+[Agent entry point](../AGENTS.md). Source: [`src/modloader.zig`](../src/modloader.zig).
+
+`modloader-windows_x86_64.dll` and `modloader-windows_x86.dll` implement the V3
+runtime modloader. Instead of overwriting game files on disk (V1/V2), the CLI
+and `upk v3 resolve` generate `<game>/.tempest/v3/manifest.json`, and
+`modloader` redirects Win32 filesystem calls at runtime so the game reads
+resolved outputs (deltas, merged INIs, localization files, JSON patches) and
+shared AppData store files transparently.
+
+## Injection
+
+The CLI injects `modloader` **early**, before the game's entry point executes
+its first file open:
+
+- On Windows: `Tempest.CLI/Launcher/EarlyLaunch.cs` starts the process with
+  `DEBUG_ONLY_THIS_PROCESS`, waits for the initial loader breakpoint, detaches,
+  injects the DLL via `RemoteLoadLibrary`, updates `PackageHashes`, and resumes.
+- Under Wine/Proton: `Tempest.CLI/inject/main.zig` supports
+  `--launch <dll> -- <exe> [args...]` with the same loader-breakpoint flow.
+
+## Hooked Win32 APIs
+
+Installed via `detourz` with a thread-local recursion guard:
+
+- `CreateFileW`, `CreateFileA`
+- `GetFileAttributesW`, `GetFileAttributesA`
+- `GetFileAttributesExW`, `GetFileAttributesExA`
+- `FindFirstFileW`, `FindFirstFileExW`, `FindFirstFileA`, `FindFirstFileExA`
+- `FindNextFileW`, `FindNextFileA`, `FindClose`
+
+Write-mode opens (`GENERIC_WRITE`, `FILE_WRITE_DATA`, `FILE_APPEND_DATA`) on
+shared AppData store files are refused redirection so one instance can never
+corrupt another instance's cached mod data.
+
+## Environment variables
+
+- `TEMPEST_V3_DISABLE=1`: skip installing hooks.
+- `TEMPEST_V3_GAME_ROOT=<path>`: override game root discovery.
+- `TEMPEST_V3_MANIFEST=<path>`: override manifest path.
+- `TEMPEST_V3_LOG=<path>`: override log file path (default:
+  `%TEMP%\tempest-modloader.log`).
