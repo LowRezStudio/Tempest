@@ -87,14 +87,29 @@ fn fake_game_dir() -> std::path::PathBuf {
             std::fs::write(m.join("files/ChaosGame/CookedPCConsole/Skin.upk"), "x").unwrap();
         }
     }
+    // Also add a V3 mod living outside the game folder in an external AppData-style store.
+    let v3_store = dir.join("../tempest-scripting-v3-store/v3-lua-mod/deadbeef12345678");
+    let _ = std::fs::remove_dir_all(&v3_store);
+    std::fs::create_dir_all(v3_store.join("scripts")).unwrap();
+    let v3_body = "shared.ran_v3_lua_mod = true\n";
+    std::fs::write(v3_store.join("scripts/main.lua"), v3_body).unwrap();
+    let v3_checksums = format!("{} scripts/main.lua\n", sha256_hex(v3_body.as_bytes()));
+    std::fs::write(v3_store.join("CHECKSUMS"), &v3_checksums).unwrap();
+    std::fs::write(v3_store.join(".tempest-store-complete"), "deadbeef12345678").unwrap();
+    let v3_manifest_hash = sha256_hex(v3_checksums.as_bytes());
+    let v3_store_json = v3_store.to_string_lossy().replace('\\', "\\\\");
+
     std::fs::write(dir.join(".tempest/mods/mods.json"), format!(
         r#"[
       {{"Id":"lua-mod","Name":"Lua Mod","Version":"1.2.0","Authors":[{{"Name":"Tom"}}],"Enabled":true,"Kind":"V2","InstalledFiles":[],"Signer":"7dbfdf2626dd1c26c0d7fda307e4d5f76f4b5b8db9dea9683a6f5f4d3b3fbe4f","Verified":true,"ManifestHash":"{}"}},
+      {{"Id":"v3-lua-mod","Name":"V3 Lua Mod","Version":"1.0.0","Authors":[{{"Name":"Tempest"}}],"Enabled":true,"Kind":"V2","Loader":"V3","StorePath":"{}","InstalledFiles":[],"Signer":"7dbfdf2626dd1c26c0d7fda307e4d5f76f4b5b8db9dea9683a6f5f4d3b3fbe4f","Verified":true,"ManifestHash":"{}"}},
       {{"Id":"off-mod","Name":"Off","Version":"0.1","Enabled":false,"Kind":"V2","InstalledFiles":[]}},
       {{"Id":"skinpack","Name":"Skins","Version":"2.0","Author":"Someone","Enabled":true,"Kind":"V2","InstalledFiles":["ChaosGame/CookedPCConsole/Skin.upk"]}},
       {{"Id":"oldvoice","Name":"Old voice pack","Version":"1.0","Enabled":true,"Kind":"Voice","InstalledFiles":["a.upk","b.upk"]}}
     ]"#,
         manifest_hashes["lua-mod"],
+        v3_store_json,
+        v3_manifest_hash,
     )).unwrap();
     dir
 }
@@ -263,7 +278,7 @@ fn host_smoke() {
     assert!(written.contains("speed = 2") && written.contains("[nested]"), "{written}");
     assert!(eval("for _, id in ipairs(tempest.mods()) do if id == 'devmod' then return true end end return false").as_boolean().unwrap());
     // Installed mods from the registry: Lua ones run (enabled only), others are listed with their kind.
-    assert!(eval("return shared.ran_lua_mod == true and shared.ran_off_mod == nil").as_boolean().unwrap());
+    assert!(eval("return shared.ran_lua_mod == true and shared.ran_v3_lua_mod == true and shared.ran_off_mod == nil").as_boolean().unwrap());
     assert!(eval("local by = {}; for _, m in ipairs(tempest.installed()) do by[m.id] = m end; \
                   return by['lua-mod'].lua and by['lua-mod'].loaded and by['lua-mod'].authors[1] == 'Tom' and by['lua-mod'].version == '1.2.0' \
                      and by['off-mod'].lua and not by['off-mod'].enabled and not by['off-mod'].loaded \

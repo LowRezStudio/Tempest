@@ -274,6 +274,31 @@ struct ModRecord {
     /// SHA-256 of the mod folder's CHECKSUMS content at verification time; pins it here.
     #[serde(alias = "manifestHash", default)]
     ManifestHash: String,
+    /// Loader mode: "V3" when payloads live in the shared AppData store.
+    #[serde(alias = "loader", default)]
+    Loader: String,
+    /// Resolved AppData store directory for V3 mods.
+    #[serde(alias = "storePath", default)]
+    StorePath: String,
+}
+
+impl ModRecord {
+    fn is_v3(&self) -> bool {
+        self.Loader.eq_ignore_ascii_case("v3")
+    }
+
+    fn resolved_dir(&self, v2_root: Option<&Path>) -> Option<PathBuf> {
+        if self.is_v3() && !self.StorePath.is_empty() {
+            let p = PathBuf::from(&self.StorePath);
+            if p.is_dir() {
+                return Some(p);
+            }
+        }
+        if self.Kind.eq_ignore_ascii_case("v2") {
+            return v2_root.map(|root| root.join(&self.Id)).filter(|p| p.is_dir());
+        }
+        None
+    }
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -500,8 +525,7 @@ pub fn installed() -> Vec<Installed> {
     let v2_root = tempest_dir().map(|t| t.join("v2").join("mods"));
     let mut out = Vec::new();
     for r in read_records().unwrap_or_default() {
-        let is_v2 = r.Kind.eq_ignore_ascii_case("v2");
-        let path = if is_v2 { v2_root.as_ref().map(|root| root.join(&r.Id)).filter(|p| p.is_dir()) } else { None };
+        let path = r.resolved_dir(v2_root.as_deref());
         let lua = path.as_ref().is_some_and(|p| p.join("scripts").is_dir());
         let dll = path.as_ref().is_some_and(|p| {
             std::fs::read_dir(p.join("dlls")).map(|d| d.flatten().any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("dll")))).unwrap_or(false)
@@ -571,13 +595,13 @@ fn is_lua_only(root: &Path, record: &ModRecord) -> bool {
 /// registry cannot be read (the launcher may be writing it).
 pub fn installed_scripts() -> Option<HashMap<String, InstalledScripts>> {
     let records = read_records()?;
-    let root = tempest_dir()?.join("v2").join("mods");
+    let v2_root = tempest_dir().map(|t| t.join("v2").join("mods"));
     Some(
         records
             .into_iter()
             .filter(|r| r.Enabled && r.Kind.eq_ignore_ascii_case("v2") && (r.Signer.is_empty() || r.Verified))
             .filter_map(|r| {
-                let dir = root.join(&r.Id);
+                let dir = r.resolved_dir(v2_root.as_deref())?;
                 dir.join("scripts").is_dir().then(|| {
                     let scripts = InstalledScripts { lua_only: is_lua_only(&dir, &r), version: r.Version, manifest_hash: r.ManifestHash };
                     (r.Id, scripts)
@@ -615,11 +639,13 @@ pub fn mods() -> Vec<Mod> {
     }
     // Installed V2 mods: <game>/.tempest/v2/mods/*/scripts, enabled ones only
     // (this DLL's own mod always counts) and only when they pass integrity.
-    if let Some(mods_root) = tempest_dir().map(|t| t.join("v2").join("mods")) {
-        let own = mod_dir()
-            .and_then(|m| m.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()));
-        let (enabled, by_id) = registry();
-        if let Ok(entries) = std::fs::read_dir(&mods_root) {
+    let v2_root = tempest_dir().map(|t| t.join("v2").join("mods"));
+    let own = mod_dir()
+        .and_then(|m| m.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()));
+    let (enabled, by_id) = registry();
+    let mut loaded_ids: HashSet<String> = HashSet::new();
+    if let Some(mods_root) = &v2_root {
+        if let Ok(entries) = std::fs::read_dir(mods_root) {
             for entry in entries.flatten() {
                 let dir = entry.path();
                 let scripts = dir.join("scripts");
@@ -637,9 +663,30 @@ pub fn mods() -> Vec<Mod> {
                     continue;
                 }
                 let info = manifest(&dir);
+                loaded_ids.insert(lower);
                 out.push(Mod { id, scripts, root: dir, after: info.after, dependencies: info.dependencies, dev: false });
             }
         }
+    }
+    // Installed V3 mods: scripts live inside the shared AppData store (`StorePath`).
+    for (lower, rec) in &by_id {
+        if !rec.is_v3() || !rec.Enabled || loaded_ids.contains(lower) {
+            continue;
+        }
+        let Some(dir) = rec.resolved_dir(v2_root.as_deref()) else {
+            continue;
+        };
+        let scripts = dir.join("scripts");
+        if !scripts.is_dir() {
+            continue;
+        }
+        if let Err(problem) = verify_installed_scripts(&dir, Some(rec)) {
+            crate::log::line("loader", &format!("[{}] not loading scripts: {problem}", rec.Id));
+            continue;
+        }
+        let info = manifest(&dir);
+        loaded_ids.insert(lower.clone());
+        out.push(Mod { id: rec.Id.clone(), scripts, root: dir, after: info.after, dependencies: info.dependencies, dev: false });
     }
     for dev in dev_mods() {
         // A dev mod with an installed mod's id replaces it (the summary line says so).
