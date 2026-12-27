@@ -15,10 +15,12 @@
 	import RiftAccountDialog from "$lib/components/rift/RiftAccountDialog.svelte";
 	import { restoreRunningGames } from "$lib/core/launch";
 	import { checkForCoreUpdatesAndInstall } from "$lib/core/mods";
+	import { browseFilter } from "$lib/mods/browse.svelte";
 	import { startInstallQueue } from "$lib/mods/installQueue.svelte";
 	import { checkModUpdates } from "$lib/mods/updates.svelte";
 	import { invoke } from "$lib/platform/api";
 	import { setQueryClient } from "$lib/queries/client";
+	import { prefetchRepoDiscover } from "$lib/queries/repo";
 	import { restoreQueue } from "$lib/rigby/restore-queue";
 	import { epicLogin } from "$lib/stores/epic.svelte";
 	import { instanceMap } from "$lib/stores/instance.svelte";
@@ -29,7 +31,13 @@
 	import type { Instance } from "$lib/types/instance";
 
 	const { children } = $props();
-	const queryClient = new QueryClient();
+	const queryClient = new QueryClient({
+		defaultOptions: {
+			queries: {
+				gcTime: 15 * 60_000,
+			},
+		},
+	});
 	setQueryClient(queryClient);
 
 	// Periodically dump localStorage to settings.json in the profile dir as a
@@ -75,6 +83,10 @@
 	});
 
 	const inOnboarding = $derived(page.url.pathname === "/onboarding");
+
+	$effect(() => {
+		if (!inOnboarding) prefetchRepoDiscover(browseFilter.sort);
+	});
 
 	$effect(() => {
 		untrack(() => updaterStore.checkForUpdates(true));

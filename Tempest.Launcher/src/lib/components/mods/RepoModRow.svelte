@@ -14,6 +14,7 @@
 	import {
 		cardImageOf,
 		formatCount,
+		formatDateTime,
 		kindLabel,
 		relativeDate,
 		toneBadge,
@@ -21,6 +22,7 @@
 	import { pendingStatus } from "$lib/mods/pendingInstalls.svelte";
 	import { describeDeprecation } from "$lib/mods/replacement";
 	import { m } from "$lib/paraglide/messages";
+	import { prefetchRepoMod } from "$lib/queries/repo";
 	import { compareVersions, describeCompat } from "$lib/utils/version";
 	import RepoModIcon from "./RepoModIcon.svelte";
 	import RepoTrustBadge from "./RepoTrustBadge.svelte";
@@ -75,7 +77,7 @@
 	}
 </script>
 
-<li
+<div
 	class="hover:bg-base-300/40 @container relative flex items-center gap-4 p-3 transition-colors"
 	class:pending-row={!!pending}
 	class:installing={pending?.progress === null}
@@ -117,6 +119,8 @@
 			<!-- The whole row opens the mod; the stretched link keeps it one tab stop. -->
 			<button
 				class="cursor-pointer truncate text-left font-semibold after:absolute after:inset-0 hover:underline"
+				onpointerenter={() => prefetchRepoMod(mod.id)}
+				onfocus={() => prefetchRepoMod(mod.id)}
 				onclick={() => onOpen(mod.id)}
 			>
 				{mod.name}
@@ -168,10 +172,7 @@
 				<Download size={12} />
 				{formatCount(mod.downloads)}
 			</span>
-			<span
-				class="hidden items-center gap-1 @2xl:flex"
-				title={new Date(mod.updatedAt).toLocaleString()}
-			>
+			<span class="hidden items-center gap-1 @2xl:flex" title={formatDateTime(mod.updatedAt)}>
 				<Clock size={12} />
 				{relativeDate(mod.updatedAt)}
 			</span>
@@ -255,4 +256,4 @@
 			</span>
 		{/if}
 	</div>
-</li>
+</div>

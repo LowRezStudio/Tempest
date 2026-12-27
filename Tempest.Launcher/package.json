@@ -27,6 +27,7 @@
 		"@tailwindcss/typography": "^0.5.20",
 		"@tailwindcss/vite": "4.3.3",
 		"@tanstack/svelte-query": "^6.3.5",
+		"@tanstack/svelte-virtual": "^3.14.4",
 		"bits-ui": "^2.20.0",
 		"country-flag-emoji-polyfill": "^0.1.10",
 		"daisyui": "^5.7.50",

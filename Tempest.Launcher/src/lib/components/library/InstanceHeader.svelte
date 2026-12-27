@@ -28,7 +28,7 @@
 
 	interface Props<Tab> {
 		instance: Instance;
-		tabs: { name: string; value: Tab; count?: number }[];
+		tabs: { name: string; value: Tab; count?: number; onprefetch?: () => void }[];
 		activeTab: Tab;
 		/** Mod updates the repository has for it */
 		updateCount?: number;
@@ -94,11 +94,12 @@
 		new Date(timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 	function maskCredentialValue(value: string): string {
-		const quote = value.length >= 2 &&
+		const quote =
+			value.length >= 2 &&
 			((value.startsWith('"') && value.endsWith('"')) ||
 				(value.startsWith("'") && value.endsWith("'")))
-			? value[0]
-			: "";
+				? value[0]
+				: "";
 		const content = quote ? value.slice(1, -1) : value;
 		return `${quote}${"*".repeat(content.length)}${quote}`;
 	}
@@ -240,6 +241,8 @@
 					<Tabs.Trigger
 						value={tab.value}
 						class="tab data-[state=active]:tab-active gap-1.5"
+						onpointerenter={tab.onprefetch}
+						onfocus={tab.onprefetch}
 					>
 						{tab.name}
 						{#if tab.count !== undefined}

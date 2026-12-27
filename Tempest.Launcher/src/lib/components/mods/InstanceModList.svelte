@@ -12,6 +12,7 @@
 	} from "@lucide/svelte";
 	import { SvelteSet } from "svelte/reactivity";
 	import Modal from "$lib/components/ui/Modal.svelte";
+	import { browseFilter } from "$lib/mods/browse.svelte";
 	import {
 		missingDependencies,
 		offerMissingDependencies,
@@ -22,13 +23,18 @@
 	import { deprecationOf, switchToReplacement } from "$lib/mods/replacement";
 	import { m } from "$lib/paraglide/messages";
 	import { invoke } from "$lib/platform/api";
+	import { getQueryClient } from "$lib/queries/client";
 	import {
 		createDisableModMutation,
 		createEnableModMutation,
 		createInstalledIconsQuery,
 		createModConfigsQuery,
 	} from "$lib/queries/mods";
-	import { createRepoModsQuery, createRepoVersionCountsQuery } from "$lib/queries/repo";
+	import {
+		createRepoModsQuery,
+		createRepoVersionCountsQuery,
+		prefetchRepoDiscover,
+	} from "$lib/queries/repo";
 	import { addToast } from "$lib/stores/ui.svelte";
 	import InstalledModRow from "./InstalledModRow.svelte";
 	import InstallQueuePanel from "./InstallQueuePanel.svelte";
@@ -171,6 +177,7 @@
 				text: selectedConfig,
 			});
 			originalConfig = selectedConfig;
+			void getQueryClient()?.invalidateQueries({ queryKey: ["mods", gamePath, "configs"] });
 			addToast({ message: "Mod config saved", tone: "success" });
 		} catch (error) {
 			addToast({
@@ -212,7 +219,13 @@
 			<h2 class="text-xl font-bold">{m.mods_empty_title()}</h2>
 			<p class="text-base-content/60 mt-1 max-w-md text-sm">{m.mods_empty_hint()}</p>
 			<div class="mt-5 flex gap-2">
-				<button class="btn btn-primary btn-sm" disabled={!isReady} onclick={onDiscover}>
+				<button
+					class="btn btn-primary btn-sm"
+					disabled={!isReady}
+					onpointerenter={() => prefetchRepoDiscover(browseFilter.sort)}
+					onfocus={() => prefetchRepoDiscover(browseFilter.sort)}
+					onclick={onDiscover}
+				>
 					<Search size={14} />
 					{m.instance_find_mods()}
 				</button>
@@ -262,7 +275,7 @@
 							config={modConfigs.data?.get(mod.Id)}
 							{repo}
 							icon={mod.Kind === "V2" &&
-							(repoMods.isPending || installedIcons.isPending)
+							(repoMods.pendingIds.has(mod.Id) || installedIcons.isPending)
 								? undefined
 								: (repo?.icon ?? installedIcons.data?.get(mod.Id) ?? null)}
 							update={updates.get(mod.Id)}

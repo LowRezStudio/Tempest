@@ -6,7 +6,7 @@ import { confirmServerMods } from "$lib/mods/ui.svelte";
 import { m } from "$lib/paraglide/messages";
 import { invoke } from "$lib/platform/api";
 import { getQueryClient } from "$lib/queries/client";
-import { getRepoVersions } from "$lib/queries/repo";
+import { fetchRepoVersions } from "$lib/queries/repo";
 import { instanceMap } from "$lib/stores/instance.svelte";
 import { persistedJSON } from "$lib/stores/persisted.svelte";
 import { addToast } from "$lib/stores/ui.svelte";
@@ -49,7 +49,7 @@ async function plan(required: ServerMod[], installed: ModRecord[]): Promise<Serv
 			const have = installed.find((item) => item.Id.toLowerCase() === mod.id);
 			if (have && isServerCopy(have, mod)) return;
 			// Without an answer, the CLI still reports the conflict when the mod installs.
-			const versions = await getRepoVersions(mod.id).catch(() => []);
+			const versions = await fetchRepoVersions(mod.id).catch(() => []);
 			const version = versions.find((item) => item.version === mod.version);
 			if (version?.incompatible) incompatible.set(mod.id, version.incompatible);
 		}),

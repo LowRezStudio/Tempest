@@ -11,12 +11,13 @@
 	import ModDetailsModal from "$lib/components/mods/ModDetailsModal.svelte";
 	import RepoBrowser from "$lib/components/mods/RepoBrowser.svelte";
 	import RepoModModal from "$lib/components/mods/RepoModModal.svelte";
+	import { browseFilter } from "$lib/mods/browse.svelte";
 	import { isDraggingFiles } from "$lib/mods/drop.svelte";
 	import { openModUpdates } from "$lib/mods/updates.svelte";
 	import { useInstallMods } from "$lib/mods/useInstallMods";
 	import { m } from "$lib/paraglide/messages";
 	import { createModsQuery, createRemoveModMutation } from "$lib/queries/mods";
-	import { createRepoUpdatesQuery, updatableMods } from "$lib/queries/repo";
+	import { createRepoUpdatesQuery, prefetchRepoDiscover, updatableMods } from "$lib/queries/repo";
 	import { instanceMap } from "$lib/stores/instance.svelte";
 	import { processesList } from "$lib/stores/processes.svelte";
 	import { addToast } from "$lib/stores/ui.svelte";
@@ -34,6 +35,10 @@
 	const instance = $derived(instanceMap.value[page.params.id!]);
 	let isReady = $derived(instance?.state?.type === "prepared");
 
+	$effect(() => {
+		if (isReady) prefetchRepoDiscover(browseFilter.sort);
+	});
+
 	const { installMods: handleInstallMod } = useInstallMods(() => instance?.path);
 
 	const modsQuery = createModsQuery(() => instance?.path ?? "");
@@ -42,6 +47,7 @@
 	// Only a manual refresh spins the button; background resyncs after edits stay silent.
 	let isRefreshingMods = $state(false);
 	let modSearch = $state("");
+	let browseScrollEl = $state<HTMLDivElement | null>(null);
 
 	const removeModMutation = createRemoveModMutation();
 
@@ -126,7 +132,11 @@
 			{instance}
 			tabs={[
 				{ name: m.instance_content(), value: "content", count: modsQuery.data?.length },
-				{ name: m.instance_browse(), value: "browse" },
+				{
+					name: m.instance_browse(),
+					value: "browse",
+					onprefetch: () => prefetchRepoDiscover(browseFilter.sort),
+				},
 				{ name: m.instance_presets(), value: "presets" },
 				{ name: m.settings_title(), value: "settings" },
 			]}
@@ -138,9 +148,9 @@
 	{/if}
 
 	<!-- Content Area -->
-	<div class="flex flex-1 flex-col overflow-hidden">
+	<div class="flex min-h-0 flex-1 flex-col overflow-hidden">
 		{#if activeTab === "content"}
-			<div class="flex-1 [scrollbar-gutter:stable] overflow-y-auto">
+			<div class="min-h-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto">
 				<div class="px-4 pt-3 pb-6">
 					{#if isInitialLoading}
 						<div
@@ -171,7 +181,10 @@
 				</div>
 			</div>
 		{:else if activeTab === "browse"}
-			<div class="flex-1 [scrollbar-gutter:stable] overflow-y-auto">
+			<div
+				bind:this={browseScrollEl}
+				class="min-h-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto"
+			>
 				<div class="px-4 py-6">
 					{#if isReady && instance}
 						<RepoBrowser
@@ -179,6 +192,7 @@
 							patch={instance.version}
 							installed={modsList}
 							{isRunning}
+							scrollElement={browseScrollEl}
 							onOpenDetails={openRepoMod}
 						/>
 					{:else}

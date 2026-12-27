@@ -5,7 +5,7 @@ import { installFromRepo } from "$lib/mods/repoInstall";
 import { pickCompatibleInstance } from "$lib/mods/ui.svelte";
 import { m } from "$lib/paraglide/messages";
 import { invoke, listen } from "$lib/platform/api";
-import { getRepoMod, getRepoVersions } from "$lib/queries/repo";
+import { fetchRepoMod, fetchRepoVersions } from "$lib/queries/repo";
 import { addToast } from "$lib/stores/ui.svelte";
 import { describeCompat, isCompatible } from "$lib/utils/version";
 import type { InstallTracker } from "$lib/mods/pendingInstalls.svelte";
@@ -40,9 +40,9 @@ export async function handleDeepLink(url: string): Promise<void> {
 	let tracker: InstallTracker | undefined;
 	try {
 		const [mod, versions] = await Promise.all([
-			getRepoMod(link.modId).catch(() => null),
+			fetchRepoMod(link.modId).catch(() => null),
 			// A requested version can still install when the list is unavailable, just unchecked.
-			getRepoVersions(link.modId).catch((error: unknown) => {
+			fetchRepoVersions(link.modId).catch((error: unknown) => {
 				if (!link.version) throw error;
 				return [];
 			}),

@@ -9,7 +9,6 @@
 		Star,
 		TriangleAlert,
 	} from "@lucide/svelte";
-	import { createQuery } from "@tanstack/svelte-query";
 	import ModFileTree from "$lib/components/mods/ModFileTree.svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import { kindLabel } from "$lib/mods/listing";
@@ -19,7 +18,7 @@
 	import { m } from "$lib/paraglide/messages";
 	import { openUrl } from "$lib/platform/api";
 	import { createAboutInfoQuery } from "$lib/queries/about";
-	import { getRepoMod, getRepoVersions } from "$lib/queries/repo";
+	import { createRepoModQuery, createRepoVersionsQuery } from "$lib/queries/repo";
 	import {
 		describeRequirement,
 		modDependencies,
@@ -57,18 +56,14 @@
 		tab = $bindable("readme"),
 	}: Props = $props();
 
-	const modQuery = createQuery(() => ({
-		queryKey: ["repo", "mod", modId],
-		queryFn: () => getRepoMod(modId!),
-		enabled: open && !!modId,
-		staleTime: 60_000,
-	}));
-	const versionsQuery = createQuery(() => ({
-		queryKey: ["repo", "versions", modId],
-		queryFn: () => getRepoVersions(modId!),
-		enabled: open && !!modId,
-		staleTime: 60_000,
-	}));
+	const modQuery = createRepoModQuery(
+		() => modId,
+		() => open,
+	);
+	const versionsQuery = createRepoVersionsQuery(
+		() => modId,
+		() => open,
+	);
 
 	let installing = $state<string | null>(null);
 	let bugOpen = $state(false);
@@ -78,7 +73,14 @@
 	);
 	const versions = $derived((versionsQuery.data ?? []).filter((v) => v.status === "approved"));
 	// The newest version for this patch: what the Overview offers to install.
-	const primaryVersion = $derived(versions.find((v) => isCompatible(v.compat, patch)) ?? null);
+	const primaryVersion = $derived(
+		versions.find((v) => isCompatible(v.compat, patch)) ??
+			(versionsQuery.isPending &&
+			modQuery.data?.latest &&
+			isCompatible(modQuery.data.latest.compat, patch)
+				? modQuery.data.latest
+				: null),
+	);
 	const screenshots = $derived(modQuery.data?.latest?.assets?.screenshots ?? []);
 	const deltaPaths = $derived(
 		(installedMod?.DeltaFiles ?? []).map((file) => {
@@ -110,7 +112,7 @@
 			!satisfies(about.data.appVersion, needsTempest),
 	);
 	const incompatible = $derived(primaryVersion?.incompatible ?? []);
-	const deprecation = $derived(deprecationOf(installedMod, modQuery.data));
+	const deprecation = $derived(deprecationOf(installedMod, modQuery.data ?? undefined));
 	// Whether the AI band has more to show than its one line.
 	const aiOpens = $derived.by(() => {
 		const text = modQuery.data?.aiDisclosure ?? "";
@@ -458,7 +460,17 @@
 						{/if}
 					</figure>
 				{/if}
-				<article class="prose prose-sm max-w-none">{@html readmeHtml}</article>
+				{#if modQuery.isPlaceholderData}
+					<div class="flex h-24 items-center justify-center">
+						<span class="loading loading-spinner loading-md opacity-30"></span>
+					</div>
+				{:else}
+					<article class="prose prose-sm max-w-none">{@html readmeHtml}</article>
+				{/if}
+			{:else if versionsQuery.isPending}
+				<div class="flex h-24 items-center justify-center">
+					<span class="loading loading-spinner loading-md opacity-30"></span>
+				</div>
 			{:else}
 				<ul
 					class="border-base-300 rounded-box divide-base-300 divide-y overflow-hidden border"

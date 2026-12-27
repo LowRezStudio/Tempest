@@ -3,7 +3,7 @@ import { dependantsOf, newestVersion, patchOf } from "$lib/mods/dependencies";
 import { installFromRepo } from "$lib/mods/repoInstall";
 import { m } from "$lib/paraglide/messages";
 import { getQueryClient } from "$lib/queries/client";
-import { getRepoVersions } from "$lib/queries/repo";
+import { fetchRepoVersions } from "$lib/queries/repo";
 import { addToast } from "$lib/stores/ui.svelte";
 import type { ModInstallResult, ModRecord } from "$lib/core/mods";
 import type { RepoMod } from "$lib/queries/repo";
@@ -50,7 +50,7 @@ export async function switchToReplacement(
 		const have = installed.find((item) => item.Id.toLowerCase() === replacement.toLowerCase());
 		const version = have
 			? undefined
-			: newestVersion(await getRepoVersions(replacement), patchOf(gamePath));
+			: newestVersion(await fetchRepoVersions(replacement), patchOf(gamePath));
 		if (!have && !version) {
 			throw new Error(m.mod_replacement_unavailable({ id: replacement }));
 		}
