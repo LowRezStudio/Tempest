@@ -115,9 +115,27 @@ export function formatCount(n: number): string {
 	return String(n);
 }
 
+let formatters:
+	| { locale: string; rtf: Intl.RelativeTimeFormat; dtf: Intl.DateTimeFormat }
+	| undefined;
+
+function getFormatters() {
+	const locale = getLocale();
+	if (formatters?.locale !== locale) {
+		formatters = {
+			locale,
+			rtf: new Intl.RelativeTimeFormat(locale, { numeric: "auto" }),
+			dtf: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }),
+		};
+	}
+	return formatters;
+}
+
+export const formatDateTime = (iso: string) => getFormatters().dtf.format(new Date(iso));
+
 export function relativeDate(iso: string, now = new Date()): string {
 	let diff = (new Date(iso).getTime() - now.getTime()) / 1000;
-	const rtf = new Intl.RelativeTimeFormat(getLocale(), { numeric: "auto" });
+	const { rtf } = getFormatters();
 	const steps: [number, Intl.RelativeTimeFormatUnit][] = [
 		[60, "second"],
 		[60, "minute"],

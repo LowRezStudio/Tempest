@@ -78,10 +78,17 @@ export const createInstalledIconsQuery = (
 				return new Map(ids.flatMap((id, i) => (icons[i] ? [[id, icons[i]] as const] : [])));
 			},
 			enabled: !!pathValue && ids.length > 0,
+			staleTime: 5 * 60_000,
+			gcTime: 30 * 60_000,
 		};
 	});
 
-/** Reads existing per-mod config files for installed V2 mods. */
+/**
+ * Reads existing per-mod config files for installed V2 mods.
+ * @param instancePath - The game path the mods are installed in.
+ * @param modIds - The installed mods' ids.
+ * @returns A map of mod id to config file contents.
+ */
 export const createModConfigsQuery = (instancePath: () => string, modIds: () => string[]) =>
 	createQuery(() => {
 		const pathValue = instancePath();
@@ -103,6 +110,8 @@ export const createModConfigsQuery = (instancePath: () => string, modIds: () => 
 				);
 			},
 			enabled: !!pathValue && ids.length > 0,
+			staleTime: 5 * 60_000,
+			gcTime: 30 * 60_000,
 		};
 	});
 

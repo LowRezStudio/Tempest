@@ -62,6 +62,9 @@ importers:
       '@tanstack/svelte-query':
         specifier: ^6.3.5
         version: 6.3.9(svelte@5.57.3)
+      '@tanstack/svelte-virtual':
+        specifier: ^3.14.4
+        version: 3.14.4(svelte@5.57.3)
       bits-ui:
         specifier: ^2.20.0
         version: 2.20.4(@internationalized/date@3.12.4)(@sveltejs/kit@3.1.1(@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.57.3)(vite@8.3.6(@types/node@26.6.6)(jiti@2.7.0)))(svelte@5.57.3)(typescript@6.0.3)(vite@8.3.6(@types/node@26.6.6)(jiti@2.7.0)))(svelte@5.57.3)
@@ -1036,6 +1039,14 @@ packages:
     resolution: {integrity: sha512-AemjCleZHfuv7MRyS9Bxocm/UON3KByNeMP2BjeGFUTvT/3PiEQMB4Er72Wu33I5oy/qRjq+QY3+LK3zwztZ0w==}
     peerDependencies:
       svelte: ^5.25.0
+
+  '@tanstack/svelte-virtual@3.14.4':
+    resolution: {integrity: sha512-xlD/skrQiSUOZzn8XyrjWTmqbYNkh8Q/5pEG3Azkp25VGBzEMR60d3Rj8GmKArCZDXSQVpZMokiAmcZhx0PugA==}
+    peerDependencies:
+      svelte: ^3.48.0 || ^4.0.0 || ^5.0.0
+
+  '@tanstack/virtual-core@3.22.2':
+    resolution: {integrity: sha512-z/4l0ofpCPSTQPOlKp7BEzCr0ojvKwjJ1RYadtgILUqhTM15hsRPJ5nCKCWRiphZzqT9tBJjBD+Ol81FgK+PCg==}
 
   '@tybys/wasm-util@0.10.4':
     resolution: {integrity: sha512-W3c4gRigFS0T/Ma4qIYF3GDAc5AQdHb1yL5znJT1Zv1YaD9Kitx656wBjvr19qbiosmZT8lWDM5BEMynUqX65A==}
@@ -3349,6 +3360,13 @@ snapshots:
     dependencies:
       '@tanstack/query-core': 5.105.3
       svelte: 5.57.3
+
+  '@tanstack/svelte-virtual@3.14.4(svelte@5.57.3)':
+    dependencies:
+      '@tanstack/virtual-core': 3.22.2
+      svelte: 5.57.3
+
+  '@tanstack/virtual-core@3.22.2': {}
 
   '@tybys/wasm-util@0.10.4':
     dependencies:

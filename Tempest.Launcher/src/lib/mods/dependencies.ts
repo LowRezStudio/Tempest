@@ -6,7 +6,7 @@ import { installFromRepo } from "$lib/mods/repoInstall";
 import { confirmDependencies } from "$lib/mods/ui.svelte";
 import { m } from "$lib/paraglide/messages";
 import { getQueryClient } from "$lib/queries/client";
-import { getRepoDependencies, getRepoVersions } from "$lib/queries/repo";
+import { fetchRepoVersions, getRepoDependencies } from "$lib/queries/repo";
 import { instanceMap } from "$lib/stores/instance.svelte";
 import { addToast } from "$lib/stores/ui.svelte";
 import {
@@ -298,7 +298,7 @@ async function lookUp(
 			needed.push(toEnable(off, [displayName]));
 			continue;
 		}
-		const versions = await getRepoVersions(dep.id).catch(() => []);
+		const versions = await fetchRepoVersions(dep.id).catch(() => []);
 		const pick = newestVersion(versions, patch, dep.requirement);
 		if (pick) {
 			needed.push({

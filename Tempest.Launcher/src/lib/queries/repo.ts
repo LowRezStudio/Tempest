@@ -1,8 +1,9 @@
-import { createQuery, useQueryClient } from "@tanstack/svelte-query";
+import { createQueries, createQuery, queryOptions, useQueryClient } from "@tanstack/svelte-query";
 import { getAppVersion } from "$lib/core/appVersion";
 import { fetch, invoke } from "$lib/platform/api";
+import { getQueryClient } from "$lib/queries/client";
 import { modRepositoryURL } from "$lib/stores/settings.svelte";
-import type { Query, QueryKey } from "@tanstack/svelte-query";
+import type { Query, QueryClient, QueryKey } from "@tanstack/svelte-query";
 
 // Shapes from mods.lowrezstudio.com/contract/openapi.yaml (camelCase).
 export type RepoSigner = {
@@ -89,15 +90,53 @@ export type RepoResolution = {
 
 export type RepoSort = "updated" | "downloads" | "created" | "name";
 export type RepoTag = { tag: string; count: number };
+export type RepoModDetail = RepoMod & { readme: string };
+
+export class RepoHttpError extends Error {
+	readonly status: number;
+
+	constructor(path: string, status: number) {
+		super(`${path}: HTTP ${status}`);
+		this.name = "RepoHttpError";
+		this.status = status;
+	}
+}
 
 export const repoBase = () => modRepositoryURL.value.replace(/\/$/, "");
+
+const MIN = 60_000;
+const REPO_DEFAULTS = {
+	gcTime: 30 * MIN,
+	refetchOnWindowFocus: false,
+	retry: retryRepoQuery,
+} as const;
+
+export const repoKeys = {
+	catalogs: (base: string) => ["repo", "catalog", base] as const,
+	catalog: (base: string, sort: RepoSort) => ["repo", "catalog", base, sort] as const,
+	tags: (base: string) => ["repo", "tags", base] as const,
+	mod: (base: string, id: string) => ["repo", "mod", base, id] as const,
+	versions: (base: string, id: string) => ["repo", "versions", base, id] as const,
+	updates: (base: string, patch: string, mods: { id: string; version: string }[]) =>
+		["repo", "updates", base, patch, mods.map((m) => `${m.id}@${m.version}`).sort()] as const,
+};
+
+function retryRepoQuery(failureCount: number, error: unknown): boolean {
+	if (error instanceof RepoHttpError && error.status >= 400 && error.status < 500) {
+		return false;
+	}
+	return failureCount < 1;
+}
 
 async function get<T>(path: string, init?: RequestInit): Promise<T> {
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), 15_000);
+	const signal = init?.signal
+		? AbortSignal.any([controller.signal, init.signal])
+		: controller.signal;
 	try {
-		const res = await fetch(`${repoBase()}${path}`, { ...init, signal: controller.signal });
-		if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+		const res = await fetch(`${repoBase()}${path}`, { ...init, signal });
+		if (!res.ok) throw new RepoHttpError(path, res.status);
 		return (await res.json()) as T;
 	} finally {
 		clearTimeout(timeout);
@@ -106,28 +145,36 @@ async function get<T>(path: string, init?: RequestInit): Promise<T> {
 
 // The whole listed catalog in the server's order (including meme/joke mods, filtered locally so
 // toggling them is instant). Creation dates are not in the listing, hence the server sort.
-export async function getRepoCatalog(sort: RepoSort): Promise<RepoMod[]> {
-	const items: RepoMod[] = [];
-	for (let page = 1; page <= 20; page++) {
-		const res = await get<RepoPage>(
-			`/api/v1/mods?sort=${sort}&memes=1&page=${page}&per_page=60`,
-		);
-		items.push(...res.items);
-		if (res.items.length === 0 || items.length >= res.total) break;
+export async function getRepoCatalog(sort: RepoSort, signal?: AbortSignal): Promise<RepoMod[]> {
+	const first = await get<RepoPage>(`/api/v1/mods?sort=${sort}&memes=1&page=1&per_page=60`, {
+		signal,
+	});
+	if (first.items.length === 0 || first.items.length >= first.total) {
+		return first.items;
 	}
-	return items;
+	const perPage = first.perPage || 60;
+	const lastPage = Math.min(20, Math.ceil(first.total / perPage));
+	const pages = Array.from({ length: Math.max(0, lastPage - 1) }, (_, i) => i + 2);
+	const rest = await Promise.all(
+		pages.map((page) =>
+			get<RepoPage>(`/api/v1/mods?sort=${sort}&memes=1&page=${page}&per_page=${perPage}`, {
+				signal,
+			}),
+		),
+	);
+	return [...first.items, ...rest.flatMap((p) => p.items)];
 }
 
-export function getRepoTags(): Promise<RepoTag[]> {
-	return get("/api/v1/tags");
+export function getRepoTags(signal?: AbortSignal): Promise<RepoTag[]> {
+	return get("/api/v1/tags", { signal });
 }
 
-export function getRepoMod(id: string): Promise<RepoMod & { readme: string }> {
-	return get(`/api/v1/mods/${encodeURIComponent(id)}`);
+export function getRepoMod(id: string, signal?: AbortSignal): Promise<RepoModDetail> {
+	return get(`/api/v1/mods/${encodeURIComponent(id)}`, { signal });
 }
 
-export function getRepoVersions(id: string): Promise<RepoVersion[]> {
-	return get(`/api/v1/mods/${encodeURIComponent(id)}/versions`);
+export function getRepoVersions(id: string, signal?: AbortSignal): Promise<RepoVersion[]> {
+	return get(`/api/v1/mods/${encodeURIComponent(id)}/versions`, { signal });
 }
 
 // What a version needs, resolved by the repository to installable versions (dependencies of
@@ -194,118 +241,222 @@ export function repoDownloadUrl(modId: string, version: string): string {
 	return `${repoBase()}/api/v1/mods/${encodeURIComponent(modId)}/versions/${encodeURIComponent(version)}/download`;
 }
 
-export const createRepoCatalogQuery = (sort: () => RepoSort) =>
-	createQuery(() => {
+export const repoCatalogQueryOptions = (base: string, sort: RepoSort) =>
+	queryOptions({
+		...REPO_DEFAULTS,
+		queryKey: repoKeys.catalog(base, sort),
+		queryFn: ({ signal }) => getRepoCatalog(sort, signal),
+		staleTime: 5 * MIN,
+	});
+
+export const repoTagsQueryOptions = (base: string) =>
+	queryOptions({
+		...REPO_DEFAULTS,
+		queryKey: repoKeys.tags(base),
+		queryFn: ({ signal }) => getRepoTags(signal),
+		staleTime: 15 * MIN,
+	});
+
+export const repoModQueryOptions = (base: string, id: string) =>
+	queryOptions({
+		...REPO_DEFAULTS,
+		queryKey: repoKeys.mod(base, id),
+		queryFn: async ({ signal }): Promise<RepoModDetail | null> => {
+			try {
+				return await getRepoMod(id, signal);
+			} catch (error) {
+				if (error instanceof RepoHttpError && error.status === 404) return null;
+				throw error;
+			}
+		},
+		staleTime: 10 * MIN,
+	});
+
+export const repoVersionsQueryOptions = (base: string, id: string) =>
+	queryOptions({
+		...REPO_DEFAULTS,
+		queryKey: repoKeys.versions(base, id),
+		queryFn: ({ signal }) => getRepoVersions(id, signal),
+		staleTime: 5 * MIN,
+	});
+
+const sorters: Partial<Record<RepoSort, (a: RepoMod, b: RepoMod) => number>> = {
+	downloads: (a, b) => b.downloads - a.downloads,
+	updated: (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+	name: (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+};
+
+const cachedCatalog = (qc: QueryClient, base: string) =>
+	qc
+		.getQueriesData<RepoMod[]>({ queryKey: repoKeys.catalogs(base) })
+		.find(([, d]) => d?.length)?.[1];
+
+const catalogPlaceholder = (
+	qc: QueryClient,
+	base: string,
+	id: string,
+): RepoModDetail | undefined => {
+	const mod = cachedCatalog(qc, base)?.find((m) => m.id === id);
+	return mod ? { ...mod, readme: "" } : undefined;
+};
+
+export function prefetchRepoDiscover(sort: RepoSort): void {
+	const client = getQueryClient();
+	if (!client) return;
+	const base = repoBase();
+	void client.prefetchQuery(repoCatalogQueryOptions(base, sort));
+	void client.prefetchQuery(repoTagsQueryOptions(base));
+}
+
+export function prefetchRepoCatalogSort(sort: RepoSort): void {
+	void getQueryClient()?.prefetchQuery(repoCatalogQueryOptions(repoBase(), sort));
+}
+
+export function prefetchRepoMod(modId: string): void {
+	const client = getQueryClient();
+	if (!client) return;
+	const base = repoBase();
+	void client.prefetchQuery(repoModQueryOptions(base, modId));
+	void client.prefetchQuery(repoVersionsQueryOptions(base, modId));
+}
+
+export function fetchRepoMod(id: string): Promise<RepoModDetail | null> {
+	const client = getQueryClient();
+	if (client) return client.fetchQuery(repoModQueryOptions(repoBase(), id));
+	return getRepoMod(id).catch((error: unknown) => {
+		if (error instanceof RepoHttpError && error.status === 404) return null;
+		throw error;
+	});
+}
+
+export function fetchRepoVersions(id: string): Promise<RepoVersion[]> {
+	const client = getQueryClient();
+	if (client) return client.fetchQuery(repoVersionsQueryOptions(repoBase(), id));
+	return getRepoVersions(id);
+}
+
+export const createRepoCatalogQuery = (sort: () => RepoSort) => {
+	const queryClient = useQueryClient();
+	return createQuery(() => {
 		const base = repoBase();
 		const s = sort();
 		return {
-			queryKey: ["repo", "catalog", base, s],
-			queryFn: () => getRepoCatalog(s),
-			staleTime: 60_000,
-			retry: 1,
-			placeholderData: (
-				previous: RepoMod[] | undefined,
-				previousQuery: Query<RepoMod[], Error, RepoMod[], QueryKey> | undefined,
-			) => (previousQuery?.queryKey[2] === base ? previous : undefined),
+			...repoCatalogQueryOptions(base, s),
+			placeholderData: (previous, previousQuery) => {
+				const source =
+					previousQuery?.queryKey[2] === base && previous
+						? previous
+						: cachedCatalog(queryClient, base);
+				const cmp = sorters[s];
+				return source ? (cmp ? [...source].sort(cmp) : source) : undefined;
+			},
 		};
 	});
+};
 
-export const createRepoTagsQuery = () =>
+export const createRepoTagsQuery = () => createQuery(() => repoTagsQueryOptions(repoBase()));
+
+export const createRepoModQuery = (
+	id: () => string | null,
+	enabled: () => boolean = () => true,
+) => {
+	const queryClient = useQueryClient();
+	return createQuery(() => {
+		const base = repoBase();
+		const modId = id();
+		return {
+			...repoModQueryOptions(base, modId ?? ""),
+			enabled: enabled() && !!modId,
+			placeholderData: () =>
+				modId ? catalogPlaceholder(queryClient, base, modId) : undefined,
+		};
+	});
+};
+
+export const createRepoVersionsQuery = (
+	id: () => string | null,
+	enabled: () => boolean = () => true,
+) =>
 	createQuery(() => ({
-		queryKey: ["repo", "tags", repoBase()],
-		queryFn: getRepoTags,
-		staleTime: 10 * 60_000,
-		retry: 1,
+		...repoVersionsQueryOptions(repoBase(), id() ?? ""),
+		enabled: enabled() && !!id(),
 	}));
 
 // Repository entries of installed mods, by id. Each one goes through the per-mod cache entry
 // RepoModModal uses, so opening a mod's page does not fetch it again.
 export const createRepoModsQuery = (ids: () => string[]) => {
 	const queryClient = useQueryClient();
-	return createQuery(() => {
-		const sorted = [...ids()].sort();
+	return createQueries(() => {
+		const base = repoBase();
+		const unique = [...new Set(ids())].sort();
 		return {
-			queryKey: ["repo", "mods", sorted],
-			queryFn: async () => {
-				const mods = await Promise.all(
-					sorted.map((id) =>
-						queryClient
-							.fetchQuery({
-								queryKey: ["repo", "mod", id],
-								queryFn: () => getRepoMod(id),
-								staleTime: 10 * 60_000,
-							})
-							.catch(() => null),
-					),
-				);
-				return new Map(
-					mods.flatMap((mod) => (mod ? [[mod.id, mod as RepoMod] as const] : [])),
-				);
+			queries: unique.map((id) => ({
+				...repoModQueryOptions(base, id),
+				placeholderData: () => catalogPlaceholder(queryClient, base, id),
+			})),
+			combine: (results) => {
+				const data = new Map<string, RepoMod>();
+				const pendingIds = new Set<string>();
+				for (const [i, r] of results.entries()) {
+					if (r.data) data.set(unique[i]!, r.data);
+					if (r.isPending) pendingIds.add(unique[i]!);
+				}
+				return { data, pendingIds, isPending: pendingIds.size > 0 };
 			},
-			enabled: sorted.length > 0,
-			staleTime: 10 * 60_000,
 		};
 	});
 };
 
 // How many approved versions each installed mod has on the repository, by id. Goes through the
 // per-mod versions entry RepoModModal reads, so its Versions tab opens without a fetch.
-export const createRepoVersionCountsQuery = (ids: () => string[]) => {
-	const queryClient = useQueryClient();
-	return createQuery(() => {
-		const sorted = [...ids()].sort();
+export const createRepoVersionCountsQuery = (ids: () => string[]) =>
+	createQueries(() => {
+		const base = repoBase();
+		const unique = [...new Set(ids())].sort();
 		return {
-			queryKey: ["repo", "version-counts", sorted],
-			queryFn: async () => {
-				const counts = await Promise.all(
-					sorted.map((id) =>
-						queryClient
-							.fetchQuery({
-								queryKey: ["repo", "versions", id],
-								queryFn: () => getRepoVersions(id),
-								staleTime: 60_000,
-							})
-							.then(
-								(versions) =>
-									versions.filter((v) => v.status === "approved").length,
-							)
-							.catch(() => 0),
+			queries: unique.map((id) => ({
+				...repoVersionsQueryOptions(base, id),
+				select: (versions: RepoVersion[]) =>
+					versions.filter((v) => v.status === "approved").length,
+			})),
+			combine: (results) => ({
+				data: new Map(
+					results.flatMap((r, i) =>
+						r.data !== undefined ? [[unique[i]!, r.data] as const] : [],
 					),
-				);
-				return new Map(sorted.map((id, i) => [id, counts[i]!]));
-			},
-			enabled: sorted.length > 0,
-			staleTime: 60_000,
+				),
+				isPending: results.some((r) => r.isPending),
+			}),
 		};
 	});
-};
 
 // The installed mods the repository can have updates for: it keys on manifest ids (V2 mods).
 export const updatableMods = (mods: { Kind: string; Id: string; Version: string }[]) =>
 	mods.filter((mod) => mod.Kind === "V2").map((mod) => ({ id: mod.Id, version: mod.Version }));
 
-export const repoUpdatesKey = (patch: string, mods: { id: string; version: string }[]) => [
-	"repo",
-	"updates",
-	patch,
-	mods.map((m) => `${m.id}@${m.version}`).sort(),
-];
+export const repoUpdatesKey = (patch: string, mods: { id: string; version: string }[]) =>
+	repoKeys.updates(repoBase(), patch, mods);
 
 export const createRepoUpdatesQuery = (
 	input: () => { patch: string; mods: { id: string; version: string }[] },
 ) =>
 	createQuery(() => {
+		const base = repoBase();
 		const { patch, mods } = input();
 		return {
-			queryKey: repoUpdatesKey(patch, mods),
+			queryKey: repoKeys.updates(base, patch, mods),
 			queryFn: () => checkRepoUpdates(patch, mods),
 			enabled: !!patch && mods.length > 0,
 			staleTime: 10 * 60_000,
-			retry: 1,
+			gcTime: 30 * 60_000,
+			retry: retryRepoQuery,
 			// An install changes the key; the list must not empty out until the new answer is in.
 			placeholderData: (
 				previous: RepoUpdate[] | undefined,
 				previousQuery: Query<RepoUpdate[], Error, RepoUpdate[], QueryKey> | undefined,
-			) => (previousQuery?.queryKey[2] === patch ? previous : undefined),
+			) =>
+				previousQuery?.queryKey[2] === base && previousQuery?.queryKey[3] === patch
+					? previous
+					: undefined,
 		};
 	});

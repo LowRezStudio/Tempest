@@ -12,6 +12,8 @@
 		Star,
 		X,
 	} from "@lucide/svelte";
+	import { createVirtualizer } from "@tanstack/svelte-virtual";
+	import { untrack } from "svelte";
 	import {
 		browseFilter as f,
 		clearBrowseFilters,
@@ -40,23 +42,99 @@
 		patch: string | undefined;
 		installed: ModRecord[];
 		isRunning: boolean;
+		scrollElement: HTMLDivElement | null;
 		onOpenDetails: (modId: string) => void;
 	}
 
-	let { gamePath, patch, installed, isRunning, onOpenDetails }: Props = $props();
+	let { gamePath, patch, installed, isRunning, scrollElement, onOpenDetails }: Props = $props();
 
 	const catalogQuery = createRepoCatalogQuery(() => f.sort);
 	const tagsQuery = createRepoTagsQuery();
 
 	let filtersOpen = $state(false);
 	let searchInput = $state<HTMLInputElement | null>(null);
+	let listEl = $state<HTMLUListElement | null>(null);
+	let scrollMargin = $state(0);
 
 	const catalog = $derived(catalogQuery.data ?? []);
 	const installedById = $derived(new Map(installed.map((mod) => [mod.Id, mod])));
 	const ctx = $derived({ patch, installed: new Set(installedById.keys()) });
 	const shown = $derived(catalog.filter((mod) => matches(mod, f, ctx)));
-	const count = (change: Partial<BrowseFilter>) =>
-		catalog.filter((mod) => matches(mod, { ...f, ...change }, ctx)).length;
+
+	const virtualizer = createVirtualizer<HTMLDivElement, HTMLLIElement>({
+		count: 0,
+		getScrollElement: () => scrollElement,
+		estimateSize: () => 106,
+		overscan: 3,
+		scrollMargin: 0,
+		getItemKey: (index) => shown[index]?.id ?? index,
+	});
+
+	function readMargin() {
+		if (!scrollElement || !listEl) return scrollMargin;
+		const next = Math.max(
+			0,
+			Math.round(
+				listEl.getBoundingClientRect().top -
+					scrollElement.getBoundingClientRect().top +
+					scrollElement.scrollTop,
+			),
+		);
+		if (next !== scrollMargin) scrollMargin = next;
+		return next;
+	}
+
+	$effect(() => {
+		const el = scrollElement;
+		const items = shown;
+		const margin = readMargin();
+		untrack(() => $virtualizer).setOptions({
+			count: items.length,
+			getScrollElement: () => el,
+			scrollMargin: margin,
+			getItemKey: (index) => items[index]?.id ?? index,
+		});
+	});
+
+	$effect(() => {
+		const scroller = scrollElement;
+		const list = listEl;
+		void filtersOpen;
+		void active.length;
+		void shown.length;
+		readMargin();
+		if (!scroller || !list) return;
+		let lastWidth = list.clientWidth;
+		const observer = new ResizeObserver(() => {
+			readMargin();
+			if (list.clientWidth !== lastWidth) {
+				lastWidth = list.clientWidth;
+				untrack(() => $virtualizer).measure();
+			}
+		});
+		observer.observe(list);
+		observer.observe(scroller);
+		return () => observer.disconnect();
+	});
+
+	function measureRow(node: HTMLLIElement, _index: number) {
+		const measure = () => untrack(() => $virtualizer).measureElement(node);
+		measure();
+		return { update: measure };
+	}
+
+	const virtualItems = $derived($virtualizer.getVirtualItems());
+	const totalSize = $derived($virtualizer.getTotalSize());
+	const kindCounts = $derived.by(() => {
+		const counts = { all: 0, assets: 0, scripts: 0, native: 0 };
+		const withoutKind: BrowseFilter = { ...f, kind: null };
+		for (const mod of catalog) {
+			if (!matches(mod, withoutKind, ctx)) continue;
+			counts.all++;
+			counts[mod.kind]++;
+		}
+		return counts;
+	});
 	// Shown again by turning the patch filter off; the hint below the list says so.
 	const otherPatches = $derived(
 		f.compatibleOnly && patch
@@ -179,7 +257,9 @@
 	>
 		<Icon size={14} class="shrink-0" />
 		{label}
-		<span class="ml-auto font-normal tabular-nums opacity-60">{count({ kind })}</span>
+		<span class="ml-auto font-normal tabular-nums opacity-60"
+			>{kind === null ? kindCounts.all : kindCounts[kind]}</span
+		>
 	</button>
 {/snippet}
 
@@ -393,21 +473,36 @@
 				</div>
 			{:else}
 				<ul
+					bind:this={listEl}
 					data-panel
-					class="bg-base-200 border-base-300 rounded-box divide-base-300 divide-y border"
+					class="bg-base-200 border-base-300 rounded-box relative overflow-hidden border"
+					style:height="{totalSize}px"
 				>
-					{#each shown as mod (mod.id)}
-						<RepoModRow
-							{mod}
-							installedVersion={installedById.get(mod.id)?.Version}
-							{patch}
-							pending={pendingByMod.get(mod.id)}
-							queuedVersion={queuedByMod.get(mod.id)?.version}
-							{isRunning}
-							onInstall={install}
-							onUninstall={uninstall}
-							onOpen={onOpenDetails}
-						/>
+					{#each virtualItems as virtualRow (virtualRow.key)}
+						{@const mod = shown[virtualRow.index]}
+						{#if mod}
+							<li
+								data-index={virtualRow.index}
+								use:measureRow={virtualRow.index}
+								class={[
+									"absolute top-0 left-0 w-full",
+									virtualRow.index > 0 && "border-base-300 border-t",
+								]}
+								style:transform="translateY({virtualRow.start - scrollMargin}px)"
+							>
+								<RepoModRow
+									{mod}
+									installedVersion={installedById.get(mod.id)?.Version}
+									{patch}
+									pending={pendingByMod.get(mod.id)}
+									queuedVersion={queuedByMod.get(mod.id)?.version}
+									{isRunning}
+									onInstall={install}
+									onUninstall={uninstall}
+									onOpen={onOpenDetails}
+								/>
+							</li>
+						{/if}
 					{/each}
 				</ul>
 				{#if otherPatches > 0}

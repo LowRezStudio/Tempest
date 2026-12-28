@@ -3,6 +3,7 @@
 	import { DropdownMenu } from "bits-ui";
 	import { sorts } from "$lib/mods/browse.svelte";
 	import { m } from "$lib/paraglide/messages";
+	import { prefetchRepoCatalogSort } from "$lib/queries/repo";
 	import type { RepoSort } from "$lib/queries/repo";
 
 	let { value = $bindable() }: { value: RepoSort } = $props();
@@ -48,6 +49,8 @@
 					<DropdownMenu.RadioItem
 						value={sort}
 						class="rounded-field data-highlighted:bg-base-300 flex cursor-pointer items-start gap-2.5 px-2 py-1.5 text-sm outline-none"
+						onpointerenter={() => prefetchRepoCatalogSort(sort)}
+						onfocus={() => prefetchRepoCatalogSort(sort)}
 					>
 						{#snippet children({ checked })}
 							<Icon size={14} class="mt-0.5 shrink-0 opacity-70" />
