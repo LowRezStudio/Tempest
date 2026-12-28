@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace Tempest.CLI.Mods;
 
 /// <summary>
@@ -69,21 +71,33 @@ public static class ModV3Migrator
         {
             var mod = toMigrate[i];
             var v2Dir = TempestPathUtility.GetLocalV2ModDirectory(resolvedGame, mod.Id);
-            if (!Directory.Exists(v2Dir))
+            if (Directory.Exists(v2Dir))
             {
-                result.Warnings.Add($"Skipped '{mod.Name}': V2 mod directory '{v2Dir}' is missing.");
+                progress?.Invoke((double)i / total * 0.4, $"Importing '{mod.Name}' to shared store");
+                var stored = await ModStore.EnsureFromDirectoryAsync(v2Dir, mod.Id);
+                if (stored.Reused) result.ReusedFromStoreCount++;
+                staged.Add((mod, stored, mod.Enabled));
                 continue;
             }
-            progress?.Invoke((double)i / total * 0.4, $"Importing '{mod.Name}' to shared store");
-            var stored = await ModStore.EnsureFromDirectoryAsync(v2Dir, mod.Id);
-            if (stored.Reused) result.ReusedFromStoreCount++;
-            staged.Add((mod, stored, mod.Enabled));
+
+            progress?.Invoke((double)i / total * 0.4, $"Restoring '{mod.Name}' from cached package");
+            var recovered = await TryImportFromOriginalPackageAsync(mod);
+            if (recovered.HasValue)
+            {
+                if (recovered.Value.Reused) result.ReusedFromStoreCount++;
+                staged.Add((mod, recovered.Value, mod.Enabled));
+                continue;
+            }
+
+            result.Warnings.Add($"Skipped '{mod.Name}': V2 mod directory '{v2Dir}' is missing.");
         }
 
         if (staged.Count == 0)
         {
             result.Success = false;
-            result.Message = "No V2 mod directories could be migrated.";
+            result.Message = result.Warnings.Count > 0
+                ? $"No V2 mod directories could be migrated. {string.Join(" ", result.Warnings)}"
+                : "No V2 mod directories could be migrated.";
             return result;
         }
 
@@ -339,6 +353,20 @@ public static class ModV3Migrator
         result.ManifestFiles = v3Report.Total;
         result.Message = $"Migrated {staged.Count} mod(s) to V3 ({result.ReusedFromStoreCount} reused from store, {adopted.Count} delta file(s) adopted, {restored.Count} game file(s) restored, {v3Report.Total} manifest entry/entries).";
         return result;
+    }
+
+    private static async Task<ModStore.StoredMod?> TryImportFromOriginalPackageAsync(ModRecord mod)
+    {
+        if (string.IsNullOrWhiteSpace(mod.OriginalPath) || string.IsNullOrWhiteSpace(mod.PackageHash))
+            return null;
+        if (!File.Exists(mod.OriginalPath))
+            return null;
+        string actualHash;
+        await using (var fs = File.OpenRead(mod.OriginalPath))
+            actualHash = Convert.ToHexStringLower(await SHA256.HashDataAsync(fs));
+        if (!string.Equals(actualHash, mod.PackageHash, StringComparison.OrdinalIgnoreCase))
+            return null;
+        return await ModStore.EnsureFromFileAsync(mod.OriginalPath, mod.Id);
     }
 
     private static string RelativeGamePath(string resolvedGame, string file)

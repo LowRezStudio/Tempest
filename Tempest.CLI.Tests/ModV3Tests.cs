@@ -725,4 +725,71 @@ public class ModV3Tests : IDisposable
 
         await Assert.ThrowsAnyAsync<Exception>(() => ModStore.EnsureFromFileAsync(tamperedPkg, "reuse-mod", expected));
     }
+
+    [Fact]
+    public async Task MigrateV2ToV3_MissingDir_RecoversFromVerifiedOriginalPath()
+    {
+        var game = CreateGameDir("game-migrate-recover");
+        var pkg = CreateModPackage("recover.tempest", "recover-mod", "Recover Mod", "1.0.0", new()
+        {
+            ["scripts/core.lua"] = Encoding.UTF8.GetBytes("return true"),
+        });
+        string pkgHash;
+        await using (var fs = File.OpenRead(pkg))
+            pkgHash = Convert.ToHexStringLower(await SHA256.HashDataAsync(fs));
+
+        ModCommands.SaveMetadata(game,
+        [
+            new ModRecord
+            {
+                Id = "recover-mod",
+                Name = "Recover Mod",
+                Version = "1.0.0",
+                Enabled = true,
+                Kind = "V2",
+                Loader = "",
+                OriginalPath = pkg,
+                PackageHash = pkgHash,
+                MetadataVersion = 3,
+            },
+        ]);
+
+        var mig = await ModV3Migrator.MigrateAsync(game);
+        Assert.True(mig.Success, mig.Message);
+        Assert.Equal(1, mig.MigratedCount);
+        Assert.Equal("v3", ModV3Migrator.GetStatus(game).Mode);
+
+        var mod = Assert.Single(ModCommands.LoadMetadata(game));
+        Assert.True(mod.IsV3);
+        Assert.NotEmpty(mod.StoreKey);
+        Assert.True(File.Exists(Path.Combine(mod.StorePath, "scripts", "core.lua")));
+    }
+
+    [Fact]
+    public async Task MigrateV2ToV3_MissingDir_WithoutMatchingPackage_IncludesWarningInMessage()
+    {
+        var game = CreateGameDir("game-migrate-missing");
+        ModCommands.SaveMetadata(game,
+        [
+            new ModRecord
+            {
+                Id = "missing-mod",
+                Name = "Missing Mod",
+                Version = "1.0.0",
+                Enabled = true,
+                Kind = "V2",
+                Loader = "",
+                OriginalPath = Path.Combine(_root, "does-not-exist.tempest"),
+                PackageHash = "deadbeef",
+                MetadataVersion = 3,
+            },
+        ]);
+
+        var mig = await ModV3Migrator.MigrateAsync(game);
+        Assert.False(mig.Success);
+        Assert.Single(mig.Warnings);
+        Assert.Contains("No V2 mod directories could be migrated.", mig.Message);
+        Assert.Contains("Missing Mod", mig.Message);
+        Assert.Contains("missing", mig.Message, StringComparison.OrdinalIgnoreCase);
+    }
 }
