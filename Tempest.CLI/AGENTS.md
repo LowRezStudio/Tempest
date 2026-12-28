@@ -23,7 +23,9 @@ Do not hand-edit generated injection output. See
 
 - Read [mod deltas, signing and trust](docs/mods.md) before changing installation,
   removal, enable/disable, launch, packaging, dependencies or key handling.
-- Rebuild derived game files as pristine base + enabled deltas in install order;
+- Mods load by V2 (files in the game folder) or V3 (shared store, runtime redirection): see
+  [loaders](docs/mods.md#loaders-v2-and-v3). V3 never writes to the game's own files.
+- For V2, rebuild derived game files as pristine base + enabled deltas in install order;
   preserve backup restoration, drift reporting and progress output.
 - Code-bearing packages need valid signatures and the existing trust policy;
   revocations win. Keep path containment and game-folder casing protections.

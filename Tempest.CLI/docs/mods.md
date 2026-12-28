@@ -5,7 +5,37 @@
 Paths in this reference retain their original project/repository context; verify details against
 current sources.
 
+## Loaders: V2 and V3
+
+A `.tempest` mod is loaded in one of two ways (`ModRecord.Loader`; package formats 1 to 3 below are
+something else):
+
+- **V2** writes mods into the game folder, with backups in `.tempest/v2/`. They load however the game is
+  started.
+- **V3** leaves the game folder alone. Mods are in a shared store (`Mods/ModStore.cs`, `<app
+  data>/com.lowrezstudio.tempest/mods/<id>/<hash>`, `TEMPEST_MOD_STORE` overrides it, counted in
+  `refs.json`). `Mods/V3Resolver.cs` writes `.tempest/v3/plan.json` and runs `upk v3 resolve`
+  (`tempest-assets/src/v3.rs`), which builds merged files into the shared cache next to the store and
+  lists every redirected file in `.tempest/v3/manifest.json`. The injected
+  [modloader](../../Tempest.Utils/docs/modloader.md) reads that list, so mods load only when Tempest
+  starts the game.
+
+`ModCommands.InstallsAsV3` chooses: `--loader v2|v3`, else V2 when the instance has V2 mods, else V3 (V2
+on a clean instance whose Tempest has no modloader DLL). `tempest mod migrate <game>` moves an instance to
+V3 (`ModV3Migrator`: imports the mods, restores the game's files, adopts deltas that are already built) and
+`--to v2` moves it back (`ModV3Downgrader`). The way back refuses, before it changes anything, JSON patches
+and mods that change the same thing; a later failure puts every file back.
+
+V3 mods have an order (`LoadOrder`, 0 is the top of the list and wins; `tempest mod reorder`). On a
+conflict `--priority above|below` keeps both mods. Besides deltas and whole files, V3 merges INI and
+localization files and JSON patches (`.jsonpatch`, `deltas/<path>.json`).
+
+`mod v3-status`, `mod v3-resolve` and `mod store-prune` report, rebuild and clean up.
+
 ## Mod deltas
+
+This section describes V2, where the game file itself is rebuilt. V3 applies the same deltas into its
+cache, on top of the game's untouched file.
 
 A `.tempest` package changes a game file either whole (`files/<game path>`, replaces the file; two
 mods on one file conflict) or by **delta** (`deltas/<game path>.tdelta`: only the objects or rows

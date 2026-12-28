@@ -24,7 +24,7 @@ If you want to contribute to the project, start by reading the [contributing gui
 
 Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
-Signed: the Windows builds of the Tempest Launcher (the app, its installer and the `tempest`, `upk` and faststart files it ships) and of Tempest Studio Native, built from this repository by its [GitHub Actions release workflows](.github/workflows). Third-party files they include, such as SQLite's `e_sqlite3.dll`, are not signed with this certificate.
+Signed: the Windows builds of the Tempest Launcher (the app, its installer and the `tempest`, `upk`, faststart and modloader files it ships) and of Tempest Studio Native, built from this repository by its [GitHub Actions release workflows](.github/workflows). Third-party files they include, such as SQLite's `e_sqlite3.dll`, are not signed with this certificate.
 
 Team roles:
 

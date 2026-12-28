@@ -41,14 +41,14 @@ The deb and rpm are named after `electron/package.json`'s `name`, not the produc
   fails when the app has no `app-update.yml` (the Windows v1.6.7 and v1.6.8 could not find updates
   because of that) or a file does not match its `latest*.yml`.
 - The bundled CLI sidecar comes from `scripts/build-cli.js`: the AOT `tempest` CLI, `upk` and the
-  faststart DLL, copied to `electron/resources/binaries`, which `electron-builder.yml` ships as the
+  faststart and modloader DLLs, copied to `electron/resources/binaries`, which `electron-builder.yml` ships as the
   app's `resources/binaries` next to the exe. The launcher and the CLI look for `upk` and the SQLite
   library there.
 
 ### What CI keeps between builds
 
 `upk` takes most of a cold build and rarely changes. `scripts/native-tools.js` builds it with the
-faststart DLL and the Wine injectors, and the `native-tools` action caches the result under a hash of
+faststart and modloader DLLs and the Wine injectors, and the `native-tools` action caches the result under a hash of
 their sources. They hold no version, or every release would compile them again:
 `scripts/stamp-version.js` writes it into the Windows files afterwards. `TEMPEST_NATIVE_DIR` makes
 `build-cli.js` take them from a folder.
@@ -96,7 +96,7 @@ secret `SIGNPATH_API_TOKEN`; having those set does not turn signing on.
 SignPath signs files the workflow uploads as GitHub artifacts, which lets it verify they come from
 this repository's build. The `sign` job takes the unpacked app from the build, has
 `Tempest Launcher.exe` and our own `resources/binaries` files (`tempest.exe`, `upk.exe`, the faststart
-DLL; not SQLite's `e_sqlite3.dll`) signed (`launcher-app`), builds the NSIS installer from them with
+and modloader DLLs; not SQLite's `e_sqlite3.dll`) signed (`launcher-app`), builds the NSIS installer from them with
 `--prepackaged` and has it signed (`launcher-installer`). `electron/scripts/refresh-update-info.js`
 then rebuilds `latest.yml` and the blockmap for the signed installer: its bytes changed, and
 electron-updater rejects a download that does not match them. Each request waits up to an hour for an
@@ -105,7 +105,7 @@ approver in SignPath.
 The artifact configurations are kept in `.signpath/artifact-configurations/`; SignPath does not read
 them from the repository, paste a changed one into the project there. They require every signed
 file's product name and version (the launcher's, parameter `version`): `build-cli.js` passes it to
-the CLI (`-p:Version`) and stamps it on upk and faststart. The terms of the SignPath Foundation certificate
+the CLI (`-p:Version`) and stamps it on upk, faststart and modloader. The terms of the SignPath Foundation certificate
 (https://signpath.org/terms) also want the README's "Code signing policy" kept current and a link to
 it on every release page, which the release job adds under the tag notes.
 
