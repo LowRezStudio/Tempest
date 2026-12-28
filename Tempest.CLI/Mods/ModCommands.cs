@@ -307,21 +307,26 @@ internal class ModCommands
         }
     }
 
+    /// <summary>
+    /// Whether a mod installs for V3: as asked, else unless the instance has V2 mods. Without the
+    /// modloader DLL a clean instance gets V2, whose mods load whatever starts the game.
+    /// </summary>
+    internal static bool InstallsAsV3(string? loader, bool hasV2, bool hasV3, bool modLoader)
+    {
+        if (string.Equals(loader, "v2", StringComparison.OrdinalIgnoreCase)) return false;
+        if (string.Equals(loader, "v3", StringComparison.OrdinalIgnoreCase)) return true;
+        return !hasV2 && (hasV3 || modLoader);
+    }
+
     private static IModInstaller ChooseInstallerForInstall(string gamePath, string modFile, string? loader)
     {
         var format = ModFormatDetector.Detect(modFile);
         if (format != ModFormatVersion.V2)
             return ModInstallerFactory.Create(format);
 
-        if (string.Equals(loader, "v2", StringComparison.OrdinalIgnoreCase))
-            return new ModV2Installer();
-        if (string.Equals(loader, "v3", StringComparison.OrdinalIgnoreCase))
-            return new ModV3Installer();
-
-        // Auto: use V3 on clean instances or instances already using V3; keep V2 if unmigrated V2 mods exist.
         var existing = File.Exists(GetMetadataPath(gamePath)) ? LoadMetadata(gamePath) : [];
         var hasUnmigratedV2 = existing.Any(m => string.Equals(m.Kind, "V2", StringComparison.OrdinalIgnoreCase) && !m.IsV3);
-        return hasUnmigratedV2 ? new ModV2Installer() : new ModV3Installer();
+        return InstallsAsV3(loader, hasUnmigratedV2, existing.Any(m => m.IsV3), Launcher.ModLoader.IsAvailable) ? new ModV3Installer() : new ModV2Installer();
     }
 
     /// <summary>Installs one package under <paramref name="modLock"/> and records it; the install result is returned as is.</summary>
@@ -1616,16 +1621,26 @@ internal class ModCommands
         return 0;
     }
 
-    /// <summary>Migrates existing V2 (direct replacement) mods in an instance to V3 runtime loading</summary>
+    /// <summary>Migrates an instance's mods from V2 (direct replacement) to V3 runtime loading, or back</summary>
     /// <param name="path">Path to the game folder or executable</param>
     /// <param name="json">Output as JSON</param>
-    public async Task<int> Migrate([Argument] string path, bool json = false)
+    /// <param name="to">Loader to move the mods to: v3, or v2 for a game started without Tempest</param>
+    public async Task<int> Migrate([Argument] string path, bool json = false, string to = "v3")
     {
         try
         {
-            var result = await ModV3Migrator.MigrateAsync(
-                path,
-                (fraction, what) => Console.Error.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"[progress] {Math.Floor(fraction * 100)}% {what}")));
+            void Progress(double fraction, string what) =>
+                Console.Error.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"[progress] {Math.Floor(fraction * 100)}% {what}"));
+            var result = to.ToLowerInvariant() switch
+            {
+                "v2" => await ModV3Downgrader.DowngradeAsync(path, Progress),
+                "v3" when !Launcher.ModLoader.IsAvailable => new ModMigrationResult
+                {
+                    Message = "Tempest's modloader DLL is missing, so V3 mods would not load. Reinstall Tempest first; the mods stay on V2.",
+                },
+                "v3" => await ModV3Migrator.MigrateAsync(path, Progress),
+                _ => throw new ArgumentException($"Unknown loader '{to}' (expected v2 or v3)."),
+            };
             if (json)
                 Console.WriteLine(JsonSerializer.Serialize(result, ModSourceGenerationContext.Default.ModMigrationResult));
             else

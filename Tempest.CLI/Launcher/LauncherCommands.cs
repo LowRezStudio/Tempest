@@ -64,13 +64,6 @@ internal class LauncherCommands
         await WineExtensions.KillProcessTree(process, sweepPrefix: false);
         if (OperatingSystem.IsLinux()) WineExtensions.ClearIdleProtonPrefix(process);
     }
-    // Where the Tempest.Utils DLLs are: next to the CLI once published, in the zig output before.
-#if DEBUG
-    private static readonly string SidecarDirectory = Path.Combine(AppContext.BaseDirectory, "../../../../Tempest.Utils/zig-out/bin");
-#else
-    private static readonly string SidecarDirectory = AppContext.BaseDirectory;
-#endif
-
     public static async Task<Process> LaunchGame(string path, string[] args, bool noDefaultArgs = false,
                                                  string? platform = null, string? game = null, string[]? dll = null,
                                                  bool isServer = false, string? homedir = null, bool gamescope = false, string? gamescopeArgs = "-f --force-grab-cursor", bool steamRuntime = false, bool enableOpenSslFix = true, bool noDlls = false, GameDiagnostics? diagnostics = null, bool noFastStartup = false)
@@ -170,8 +163,11 @@ internal class LauncherCommands
 
         // V3 runtime modloader: inject before the executable's entry point runs so
         // Win32 filesystem redirection is active for the very first file open.
-        var modLoaderPath = ModLoader.GetDllPath(SidecarDirectory, is64Bit);
-        var useModLoader = !isServer && !noDlls && V3Resolver.HasActiveManifest(resolvedGameForLaunch) && File.Exists(modLoaderPath);
+        var modLoaderPath = ModLoader.GetDllPath(ModLoader.SidecarDirectory, is64Bit);
+        var hasV3Files = !isServer && V3Resolver.HasActiveManifest(resolvedGameForLaunch);
+        var notLoaded = ModLoader.NotLoadedReason(hasV3Files, noDlls, File.Exists(modLoaderPath));
+        if (notLoaded != null) ModLoader.ReportNotLoaded(notLoaded);
+        var useModLoader = hasV3Files && notLoaded == null;
         if (useModLoader)
         {
             var manifestPath = TempestPathUtility.GetLocalV3ManifestPath(resolvedGameForLaunch);
@@ -252,7 +248,7 @@ internal class LauncherCommands
         var fastStartup = Task.FromResult(false);
         if (!isServer && !noDlls && !noFastStartup && FastStartup.Supports(exePath))
         {
-            var fastStartupPath = Path.Combine(SidecarDirectory, FastStartup.DllName);
+            var fastStartupPath = Path.Combine(ModLoader.SidecarDirectory, FastStartup.DllName);
             if (File.Exists(fastStartupPath))
                 fastStartup = process.InjectLibraryAsync(fastStartupPath, is64Bit);
         }

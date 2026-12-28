@@ -394,6 +394,143 @@ public class ModV3Tests : IDisposable
         Assert.Equal(1, followUp.Cached);
     }
 
+    private async Task<ModRecord> InstallV3(string game, string package, string? priority = null)
+    {
+        using var lk = new ModLock(game);
+        var result = await ModCommands.InstallOneAsync(game, package, false, false, false, lk, installer: new ModV3Installer(), priority: priority);
+        Assert.True(result.Success, result.Message);
+        return result.Mod!;
+    }
+
+    private static string GameText(string game, string relative) => File.ReadAllText(Path.Combine(game, relative));
+
+    [Fact]
+    public async Task Downgrade_PutsModsInTheGameFolder_AndRemovingThemRestoresIt()
+    {
+        var game = CreateGameDir("down");
+        const string sample = "ChaosGame/CookedPCConsole/Sample.upk", added = "ChaosGame/CookedPCConsole/Added.upk", ini = "ChaosGame/Config/DefaultEngine.ini";
+        var mod = await InstallV3(game, CreateModPackage("down.tempest", "down-mod", "Down Mod", "1.0.0", new()
+        {
+            [$"files/{sample}"] = Encoding.UTF8.GetBytes("MODDED"),
+            [$"files/{added}"] = Encoding.UTF8.GetBytes("ADDED"),
+            [$"files/{ini}"] = Encoding.UTF8.GetBytes("[Engine.Engine]\nMaxFPS=120\n"),
+        }));
+        var storeDir = mod.StorePath;
+        Assert.Equal("PRISTINE-SAMPLE-UPK", GameText(game, sample));
+
+        var result = await ModV3Downgrader.DowngradeAsync(game);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(1, result.MigratedCount);
+        Assert.Equal("v2", ModV3Migrator.GetStatus(game).Mode);
+        Assert.False(V3Resolver.HasActiveManifest(game));
+        Assert.Equal("MODDED", GameText(game, sample));
+        Assert.Equal("ADDED", GameText(game, added));
+        Assert.Contains("MaxFPS=120", GameText(game, ini));
+        Assert.False(Directory.Exists(storeDir));
+
+        var record = ModCommands.LoadMetadata(game).Single();
+        Assert.True(record.Enabled);
+        Assert.Null(await ModIntegrity.VerifyInstalledAsync(game, record, null, ModIntegrity.GameFileOwners(game, [record])));
+        await new ModV2Installer().RemoveAsync(game, record);
+        Assert.Equal("PRISTINE-SAMPLE-UPK", GameText(game, sample));
+        Assert.False(File.Exists(Path.Combine(game, added)));
+        Assert.Contains("MaxFPS=60", GameText(game, ini));
+    }
+
+    [Fact]
+    public async Task Downgrade_KeepsADisabledModDisabled_AndItCanBeEnabledLater()
+    {
+        var game = CreateGameDir("down-off");
+        const string sample = "ChaosGame/CookedPCConsole/Sample.upk";
+        await InstallV3(game, CreateModPackage("off.tempest", "off-mod", "Off Mod", "1.0.0", new() { [$"files/{sample}"] = Encoding.UTF8.GetBytes("MODDED") }));
+        var mods = ModCommands.LoadMetadata(game);
+        mods[0].Enabled = false;
+        ModCommands.SaveMetadata(game, mods);
+
+        Assert.True((await ModV3Downgrader.DowngradeAsync(game)).Success);
+
+        var record = ModCommands.LoadMetadata(game).Single();
+        Assert.False(record.Enabled);
+        Assert.Equal("PRISTINE-SAMPLE-UPK", GameText(game, sample));
+        await new ModV2Installer().EnableAsync(game, record);
+        Assert.Equal("MODDED", GameText(game, sample));
+        await new ModV2Installer().DisableAsync(game, record);
+        Assert.Equal("PRISTINE-SAMPLE-UPK", GameText(game, sample));
+    }
+
+    [Fact]
+    public async Task Downgrade_RefusesModsThatOnlyV3CanCombine_AndChangesNothing()
+    {
+        var game = CreateGameDir("down-conflict");
+        const string sample = "ChaosGame/CookedPCConsole/Sample.upk";
+        await InstallV3(game, CreateModPackage("a.tempest", "a-mod", "A Mod", "1.0.0", new() { [$"files/{sample}"] = Encoding.UTF8.GetBytes("A") }));
+        await InstallV3(game, CreateModPackage("b.tempest", "b-mod", "B Mod", "1.0.0", new() { [$"files/{sample}"] = Encoding.UTF8.GetBytes("B") }), priority: "above");
+
+        var result = await ModV3Downgrader.DowngradeAsync(game);
+
+        Assert.False(result.Success);
+        Assert.Contains("A Mod", result.Message);
+        Assert.Contains("B Mod", result.Message);
+        Assert.Equal("v3", ModV3Migrator.GetStatus(game).Mode);
+        Assert.Equal("PRISTINE-SAMPLE-UPK", GameText(game, sample));
+        Assert.False(Directory.Exists(Path.Combine(game, ".tempest", "v2")));
+    }
+
+    [Fact]
+    public async Task Downgrade_RefusesJsonPatches_WhichV2CannotApply()
+    {
+        var game = CreateGameDir("down-json");
+        await InstallV3(game, CreateModPackage("j.tempest", "j-mod", "J Mod", "1.0.0", new() { ["files/ChaosGame/Config/settings.jsonpatch"] = Encoding.UTF8.GetBytes("{\"a\":2}") }));
+        var result = await ModV3Downgrader.DowngradeAsync(game);
+        Assert.False(result.Success);
+        Assert.Contains("J Mod", result.Message);
+        Assert.Equal("v3", ModV3Migrator.GetStatus(game).Mode);
+    }
+
+    [Fact]
+    public async Task Downgrade_RollsBackWhenAGameFileCannotBeBuilt()
+    {
+        var game = CreateGameDir("down-fail");
+        const string sample = "ChaosGame/CookedPCConsole/Sample.upk", owned = "ChaosGame/CookedPCConsole/Owned.upk";
+        File.WriteAllText(Path.Combine(game, owned), "PRISTINE-OWNED");
+        var mod = await InstallV3(game, CreateModPackage("f.tempest", "f-mod", "F Mod", "1.0.0", new() { [$"files/{owned}"] = Encoding.UTF8.GetBytes("MODDED") }));
+        // A delta that cannot be applied, so building the game file fails after the others were written.
+        var delta = Path.Combine(mod.StorePath, "deltas", sample + ".tdelta");
+        Directory.CreateDirectory(Path.GetDirectoryName(delta)!);
+        File.WriteAllText(delta, "NOT-A-DELTA");
+
+        var result = await ModV3Downgrader.DowngradeAsync(game);
+
+        Assert.False(result.Success);
+        Assert.Contains("nothing was changed", result.Message);
+        Assert.Equal("v3", ModV3Migrator.GetStatus(game).Mode);
+        Assert.True(V3Resolver.HasActiveManifest(game));
+        Assert.True(Directory.Exists(mod.StorePath));
+        Assert.Equal("PRISTINE-OWNED", GameText(game, owned));
+        Assert.Equal("PRISTINE-SAMPLE-UPK", GameText(game, sample));
+        Assert.False(Directory.Exists(TempestPathUtility.GetLocalV2ModDirectory(game, "f-mod")));
+        Assert.False(File.Exists(TempestPathUtility.GetLocalV2BackupPath(game, owned)));
+    }
+
+    [Theory]
+    [InlineData(null, false, false, true, true)]   // clean instance
+    [InlineData(null, false, false, false, false)] // the modloader is missing
+    [InlineData(null, true, false, true, false)]   // V2 mods not migrated yet
+    [InlineData(null, false, true, false, true)]   // stays V3 rather than mixing both
+    [InlineData("v2", false, true, true, false)]
+    [InlineData("v3", true, false, false, true)]
+    public void InstallsAsV3_OnlyWhereItCanLoad(string? loader, bool hasV2, bool hasV3, bool modLoader, bool expected) =>
+        Assert.Equal(expected, ModCommands.InstallsAsV3(loader, hasV2, hasV3, modLoader));
+
+    [Theory]
+    [InlineData(true, false, true, null)]
+    [InlineData(false, false, false, null)] // nothing to redirect
+    [InlineData(true, false, false, "missing")]
+    [InlineData(true, true, true, "disabled")]
+    public void Launch_SaysWhyModsWillNotLoad(bool activeManifest, bool noDlls, bool dllExists, string? expected) =>
+        Assert.Equal(expected, Tempest.CLI.Launcher.ModLoader.NotLoadedReason(activeManifest, noDlls, dllExists));
+
     [Fact]
     public async Task StoreEnsureFromDirectory_ReturnsFileHashes_AndBatchRefs()
     {

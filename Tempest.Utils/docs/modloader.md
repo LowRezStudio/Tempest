@@ -20,6 +20,14 @@ its first file open:
 - Under Wine/Proton: `Tempest.CLI/inject/main.zig` supports
   `--launch <dll> -- <exe> [args...]` with the same loader-breakpoint flow.
 
+Without the DLL (or with `--no-dlls`) the game starts unmodded: the CLI warns and prints
+`[mods-not-loaded] <missing|disabled|failed>`, which the launcher shows. Clean instances then
+install mods as V2, and `tempest mod migrate` refuses to move mods to V3.
+
+A game started without Tempest (from Steam) gets no redirection either. `tempest mod migrate <game>
+--to v2` writes the mods into the game folder instead; it refuses mods V2 cannot combine and puts
+everything back when a step fails.
+
 ## Hooked Win32 APIs
 
 Installed via `detourz` with a thread-local recursion guard:

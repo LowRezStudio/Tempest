@@ -133,7 +133,11 @@ internal static class EarlyLaunch
                 _ = process.SafeHandle;
                 try
                 {
-                    await RemoteLoadLibrary.InjectAsync((int)pi.dwProcessId, dllPath, is64Bit);
+                    if (!await RemoteLoadLibrary.InjectAsync((int)pi.dwProcessId, dllPath, is64Bit))
+                    {
+                        if (Antivirus.Removed(dllPath) || Antivirus.Refuses(dllPath)) Antivirus.Report(Path.GetDirectoryName(dllPath)!);
+                        ModLoader.ReportNotLoaded("failed");
+                    }
                     if (hashPatches.Count > 0)
                         PackageHashes.Apply(process, hashPatches);
                 }
