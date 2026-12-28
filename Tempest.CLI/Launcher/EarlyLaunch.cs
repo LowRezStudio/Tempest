@@ -129,6 +129,8 @@ internal static class EarlyLaunch
             if (detached)
             {
                 var process = Process.GetProcessById((int)pi.dwProcessId);
+                // Opened while the game is still suspended, so its exit code can be read however soon it exits.
+                _ = process.SafeHandle;
                 try
                 {
                     await RemoteLoadLibrary.InjectAsync((int)pi.dwProcessId, dllPath, is64Bit);
@@ -293,6 +295,8 @@ internal static class EarlyLaunch
         public uint dwThreadId;
     }
 
+    // Only the start of the native record: its trailing parameters would be a managed array, which
+    // .NET refuses to overlap with the pointers of the other events in DEBUG_EVENT_UNION.
     [StructLayout(LayoutKind.Sequential)]
     private struct EXCEPTION_RECORD
     {
@@ -300,16 +304,12 @@ internal static class EarlyLaunch
         public uint ExceptionFlags;
         public IntPtr ExceptionRecord;
         public IntPtr ExceptionAddress;
-        public uint NumberParameters;
-        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 15)]
-        public IntPtr[] ExceptionInformation;
     }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct EXCEPTION_DEBUG_INFO
     {
         public EXCEPTION_RECORD ExceptionRecord;
-        public uint dwFirstChance;
     }
 
     [StructLayout(LayoutKind.Sequential)]

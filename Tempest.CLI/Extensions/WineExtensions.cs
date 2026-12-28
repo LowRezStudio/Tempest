@@ -236,14 +236,18 @@ internal static class WineExtensions
     public static async Task KillProcessTree(Process process, bool sweepPrefix = true)
     {
         var markers = new List<string>();
-        if (process.StartInfo.EnvironmentVariables.ContainsKey("STEAM_COMPAT_DATA_PATH") &&
-            process.StartInfo.EnvironmentVariables["STEAM_COMPAT_DATA_PATH"] is { } compat && !string.IsNullOrEmpty(compat))
-            markers.Add(compat);
-        if (process.StartInfo.EnvironmentVariables.ContainsKey("WINEPREFIX") &&
-            process.StartInfo.EnvironmentVariables["WINEPREFIX"] is { } wpref && !string.IsNullOrEmpty(wpref))
-            markers.Add(wpref);
+        // Read only for the sweep: EarlyLaunch looks the game up by id, and such a process has no StartInfo.
+        if (sweepPrefix && OperatingSystem.IsLinux())
+        {
+            if (process.StartInfo.EnvironmentVariables.ContainsKey("STEAM_COMPAT_DATA_PATH") &&
+                process.StartInfo.EnvironmentVariables["STEAM_COMPAT_DATA_PATH"] is { } compat && !string.IsNullOrEmpty(compat))
+                markers.Add(compat);
+            if (process.StartInfo.EnvironmentVariables.ContainsKey("WINEPREFIX") &&
+                process.StartInfo.EnvironmentVariables["WINEPREFIX"] is { } wpref && !string.IsNullOrEmpty(wpref))
+                markers.Add(wpref);
+        }
 
-        if (sweepPrefix && OperatingSystem.IsLinux() && markers.Count > 0)
+        if (markers.Count > 0)
         {
             foreach (var procDir in Directory.EnumerateDirectories("/proc"))
             {

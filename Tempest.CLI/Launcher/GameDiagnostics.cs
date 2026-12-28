@@ -19,7 +19,7 @@ internal sealed class GameDiagnostics(string? outputDirectory = null) : IAsyncDi
     {
         try
         {
-            DevModsPath = ResolveDevModsPath(game, GameFolderResolver.Resolve(gamePath));
+            DevModsPath = ResolveDevModsPath(GameFolderResolver.Resolve(gamePath));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or TomlException)
         {
@@ -52,9 +52,11 @@ internal sealed class GameDiagnostics(string? outputDirectory = null) : IAsyncDi
         }
     }
 
-    private static string ResolveDevModsPath(Process game, string root)
+    private static string ResolveDevModsPath(string root)
     {
-        var config = game.StartInfo.Environment.TryGetValue("TEMPEST_SCRIPT_CONFIG", out var configured) && !string.IsNullOrEmpty(configured)
+        // The game inherits this process's environment. Not read from its StartInfo, which a game
+        // EarlyLaunch started does not have.
+        var config = Environment.GetEnvironmentVariable("TEMPEST_SCRIPT_CONFIG") is { Length: > 0 } configured
             ? configured : Path.Combine(root, "ChaosGame", "Config", "tempest.toml");
         var mods = "mods";
         if (File.Exists(config))
