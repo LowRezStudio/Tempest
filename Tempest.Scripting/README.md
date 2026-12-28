@@ -59,7 +59,8 @@ DLL; any number of script-only mods can sit next to it.
 The CLI refuses unsigned packages that contain code (DLLs or Lua scripts)
 and asks before installing one signed by a key it does not trust
 (`keys/trusted.keys` at the repo root, see AGENTS.md), so `package.sh` and
-`package.ps1` sign all four with `tempest mod sign`. The key is
+`package.ps1` pack and sign all four with `tempest mod pack` (needs the .NET
+SDK), which also writes the `[build]` table the mod repository requires. The key is
 `$TEMPEST_SIGNING_KEY`, otherwise
 `<app data>/com.lowrezstudio.tempest/signing/tempest.key` (`just mod-keygen`
 creates it). Without a key the packages stay unsigned and will not install;
@@ -486,7 +487,7 @@ examples/      00_status .. 12_data: reference scripts, run by the host smoke te
 types/         tempest.d.lua (LuaLS API definitions, shipped in scripting and dev);
                types/sdk/ is the in-game `tempest_sdk` output for 8.1 (regenerate after a game update)
 .luarc.json    LuaLS config for this repo: completion in examples/ and mods/ against types/
-scripts/       package.sh (macOS/Linux), package.ps1 (Windows), pack.py (zip + CHECKSUMS),
+scripts/       package.sh (macOS/Linux), package.ps1 (Windows),
                luajit-hostcc32.sh (Wine-backed HOST_CC for the Win32 LuaJIT build),
                gen_imgui.py (regenerates the ImGui bindings and types/imgui.d.lua)
 ```

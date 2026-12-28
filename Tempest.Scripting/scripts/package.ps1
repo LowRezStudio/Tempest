@@ -24,6 +24,23 @@ try {
     }
     $Luarc = '{ "runtime.version": "LuaJIT", "workspace.library": ["types"], "workspace.checkThirdParty": false, "diagnostics.globals": ["MOD", "shared"] }'
 
+    # Packages with code (DLLs, Lua) must be signed to install
+    # (same key lookup as package.sh; -NoSign or a missing key leaves them unsigned).
+    $Key = if ($env:TEMPEST_SIGNING_KEY) { $env:TEMPEST_SIGNING_KEY } else { Join-Path $env:APPDATA "com.lowrezstudio.tempest/signing/tempest.key" }
+    $SignArgs = @()
+    if ($NoSign) {
+        Write-Host "signing skipped (-NoSign)"
+    }
+    elseif (Test-Path $Key) {
+        $SignArgs = @("--key", $Key)
+    }
+    else {
+        Write-Warning "no signing key at $Key; packages are unsigned and will not install (just mod-keygen, or set TEMPEST_SIGNING_KEY)"
+    }
+    $Cli = Join-Path $Root "../Tempest.CLI"
+    dotnet build $Cli -v q -nologo
+    if ($LASTEXITCODE -ne 0) { throw "Tempest.CLI build failed" }
+
     function Stage([string]$Name, [string]$Source, [bool]$Dll, [bool]$Types) {
         $S = Join-Path $Out $Name
         if (Test-Path $S) { Remove-Item $S -Recurse -Force }
@@ -34,33 +51,14 @@ try {
             Copy-Item "types/tempest.d.lua", "types/imgui.d.lua" "$S/types/"
             [System.IO.File]::WriteAllText((Join-Path $S ".luarc.json"), $Luarc)
         }
-        python scripts/pack.py $S (Join-Path $Out "$Name.tempest")
+        # Also writes the manifest's [build] table (the mod repository refuses packages without it).
+        dotnet run --no-build --project $Cli -- mod pack $S (Join-Path $Out "$Name.tempest") @SignArgs
         if ($LASTEXITCODE -ne 0) { throw "pack failed for $Name" }
-        Write-Host "packed: $Out/$Name.tempest"
     }
     Stage "scripting" "mods/scripting" $true $true
     Stage "console" "mods/console" $false $false
     Stage "dev" "mods/dev" $false $true
     Stage "lib" "mods/lib" $false $false
-
-    # Packages with code (DLLs, Lua) must be signed to install
-    # (same key lookup as package.sh; -NoSign or a missing key leaves them unsigned).
-    $Key = if ($env:TEMPEST_SIGNING_KEY) { $env:TEMPEST_SIGNING_KEY } else { Join-Path $env:APPDATA "com.lowrezstudio.tempest/signing/tempest.key" }
-    if ($NoSign) {
-        Write-Host "signing skipped (-NoSign)"
-    }
-    elseif (Test-Path $Key) {
-        $Cli = Join-Path $Root "../Tempest.CLI"
-        dotnet build $Cli -v q -nologo
-        if ($LASTEXITCODE -ne 0) { throw "Tempest.CLI build failed" }
-        foreach ($Name in "scripting", "console", "dev", "lib") {
-            dotnet run --no-build --project $Cli -- mod sign (Join-Path $Out "$Name.tempest") --key $Key
-            if ($LASTEXITCODE -ne 0) { throw "signing failed for $Name" }
-        }
-    }
-    else {
-        Write-Warning "no signing key at $Key; packages are unsigned and will not install (just mod-keygen, or set TEMPEST_SIGNING_KEY)"
-    }
 }
 finally {
     Pop-Location
