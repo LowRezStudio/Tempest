@@ -55,6 +55,85 @@ public sealed class EarlyLaunchTests
 		}
 	}
 
+	/// <summary>Windows loads the DLLs a program imports before the modloader is in, so its hooks miss them.</summary>
+	[Theory]
+	[InlineData("store")]
+	[InlineData("d\u00e9p\u00f4t")]
+	public async Task StartWithDll_LoadsAModsCopyOfAnImportedDll(string folder)
+	{
+		if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess) return;
+		var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+		var root = Directory.CreateTempSubdirectory("tempest-imports-").FullName;
+		var copy = Path.Combine(Directory.CreateDirectory(Path.Combine(root, folder)).FullName, "iphlpapi.dll");
+		File.Copy(Path.Combine(system, "iphlpapi.dll"), copy);
+		try
+		{
+			using var process = await EarlyLaunch.StartWithDllAsync(
+				Path.Combine(system, "ping.exe"), ["-n", "30", "127.0.0.1"], new Dictionary<string, string?>(),
+				Path.Combine(system, "version.dll"), is64Bit: true, [],
+				new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["iphlpapi.dll"] = copy });
+			try
+			{
+				var loaded = process.Modules.Cast<ProcessModule>()
+					.Where(m => m.ModuleName.Equals("iphlpapi.dll", StringComparison.OrdinalIgnoreCase))
+					.Select(m => m.FileName);
+				Assert.Equal([copy], loaded, StringComparer.OrdinalIgnoreCase);
+			}
+			finally
+			{
+				process.Kill();
+				process.WaitForExit();
+			}
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
+	/// <summary>
+	/// A DLL can forward its functions to one that only a mod has. No import names that one, and Windows looks for
+	/// it before the modloader is in, but it does look in PATH.
+	/// </summary>
+	[Fact]
+	public async Task StartWithDll_LetsWindowsFindDllsOnlyAModHas()
+	{
+		if (!OperatingSystem.IsWindows()) return;
+		var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+		var root = Directory.CreateTempSubdirectory("tempest-imports-").FullName;
+		var added = Path.Combine(root, "tempest-added.dll");
+		File.WriteAllText(added, "");
+		try
+		{
+			using var process = await EarlyLaunch.StartWithDllAsync(
+				Path.Combine(system, "where.exe"), ["/q", "tempest-added.dll"],
+				new Dictionary<string, string?> { ["PATH"] = system },
+				Path.Combine(system, "version.dll"), is64Bit: true, [],
+				new Dictionary<string, string> { ["tempest-added.dll"] = added });
+			await process.WaitForExitAsync();
+			Assert.Equal(0, process.ExitCode);
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[Fact]
+	public void ModDlls_AreTheOnesNextToTheExecutable()
+	{
+		var game = Path.Combine(Path.GetTempPath(), "game");
+		var dlls = ModLoader.DllsNextTo(Path.Combine(game, "Binaries", "Win64", "Paladins.exe"), game, new Dictionary<string, string>
+		{
+			["binaries/win64/Voice.dll"] = "a",
+			["Binaries/Win32/Voice.dll"] = "b",
+			["Binaries/Win64/notes.md"] = "c",
+			["Binaries/Win64/sub/Other.dll"] = "d",
+		});
+		Assert.Equal("a", Assert.Single(dlls).Value);
+		Assert.Equal("a", dlls["VOICE.DLL"]);
+	}
+
 	[Fact]
 	public async Task KillProcessTree_StopsAProcessLookedUpById()
 	{

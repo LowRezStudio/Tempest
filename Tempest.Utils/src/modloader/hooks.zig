@@ -6,6 +6,7 @@
 //!   - `GetFileAttributesExW`, `GetFileAttributesExA`
 //!   - `FindFirstFileW`, `FindFirstFileExW`, `FindFirstFileA`, `FindFirstFileExA`
 //!   - `FindNextFileW`, `FindNextFileA`, `FindClose`
+//!   - `LdrLoadDll`, which every `LoadLibrary` ends in and which opens files below kernel32
 //!
 //! Uses a thread-local recursion guard so nested kernel32 calls (e.g.
 //! `CreateFileA` -> `CreateFileW` or `FindFirstFileW` -> `FindFirstFileExW`)
@@ -16,6 +17,7 @@ const windows = std.os.windows;
 const detourz = @import("detourz");
 const path_util = @import("path.zig");
 const manifest_mod = @import("manifest.zig");
+const dll_util = @import("dll.zig");
 
 const BOOL = windows.BOOL;
 const HANDLE = windows.HANDLE;
@@ -66,6 +68,7 @@ const WIN32_FIND_DATAA = extern struct {
 };
 
 extern "kernel32" fn GetModuleHandleW(name: ?[*:0]const u16) callconv(.winapi) ?*anyopaque;
+extern "kernel32" fn GetModuleFileNameW(module: ?*anyopaque, buffer: [*]u16, size: u32) callconv(.winapi) u32;
 extern "kernel32" fn GetProcAddress(module: *anyopaque, name: [*:0]const u8) callconv(.winapi) ?*anyopaque;
 extern "kernel32" fn GetCurrentThread() callconv(.winapi) HANDLE;
 extern "kernel32" fn GetLastError() callconv(.winapi) DWORD;
@@ -87,6 +90,8 @@ const FindFirstFileAFn = *const fn ([*:0]const u8, *WIN32_FIND_DATAA) callconv(.
 const FindFirstFileExAFn = *const fn ([*:0]const u8, u32, *WIN32_FIND_DATAA, u32, ?*anyopaque, DWORD) callconv(.winapi) HANDLE;
 const FindNextFileWFn = *const fn (HANDLE, *WIN32_FIND_DATAW) callconv(.winapi) BOOL;
 const FindNextFileAFn = *const fn (HANDLE, *WIN32_FIND_DATAA) callconv(.winapi) BOOL;
+const UNICODE_STRING = extern struct { length: u16, maximum_length: u16, buffer: ?[*]const u16 };
+const LdrLoadDllFn = *const fn (usize, ?*u32, *const UNICODE_STRING, *?*anyopaque) callconv(.winapi) i32;
 const FindCloseFn = *const fn (HANDLE) callconv(.winapi) BOOL;
 
 var orig_create_file_w: CreateFileWFn = undefined;
@@ -102,6 +107,11 @@ var orig_find_first_ex_a: FindFirstFileExAFn = undefined;
 var orig_find_next_w: FindNextFileWFn = undefined;
 var orig_find_next_a: FindNextFileAFn = undefined;
 var orig_find_close: FindCloseFn = undefined;
+var orig_ldr_load_dll: LdrLoadDllFn = undefined;
+
+/// The folder of the game's executable, lowercase: where Windows looks for a DLL first.
+var exe_dir_buf: [1024]u8 = undefined;
+var exe_dir: []const u8 = "";
 
 var active_manifest: ?*const manifest_mod.Manifest = null;
 var log_fn: ?*const fn ([]const u8) void = null;
@@ -707,8 +717,58 @@ fn hookFindClose(handle: HANDLE) callconv(.winapi) BOOL {
     return orig_find_close(handle);
 }
 
+/// The mod's file for a DLL about to be loaded, or null when no mod has one.
+fn redirectedDll(m: *const manifest_mod.Manifest, search_path: usize, name: *const UNICODE_STRING) ?*const manifest_mod.RedirectEntry {
+    const source = name.buffer orelse return null;
+    const len = name.length / 2;
+    var name_w: [1024]u16 = undefined;
+    if (len == 0 or len >= name_w.len) return null;
+    @memcpy(name_w[0..len], source[0..len]);
+    name_w[len] = 0;
+
+    var utf8: [2048]u8 = undefined;
+    const utf8_len = WideCharToMultiByte(65001, 0, &name_w, @intCast(len), &utf8, utf8.len, null, null);
+    if (utf8_len <= 0) return null;
+    const text = utf8[0..@intCast(utf8_len)];
+
+    var path_buf: [2048]u8 = undefined;
+    if (std.mem.indexOfAny(u8, text, "\\/:") != null) {
+        const path = normalizeW(@ptrCast(&name_w), &path_buf) orelse return null;
+        return m.lookupFile(path);
+    }
+    const path = dll_util.besideExecutable(&path_buf, exe_dir, text, search_path) orelse return null;
+    const entry = m.lookupFile(path) orelse return null;
+    // A plain name means the module that already has it, wherever that one came from.
+    if (GetModuleHandleW(entry.name_w.ptr) != null) return null;
+    return entry;
+}
+
+fn hookLdrLoadDll(search_path: usize, characteristics: ?*u32, name: *const UNICODE_STRING, handle: *?*anyopaque) callconv(.winapi) i32 {
+    // No recursion guard: a DLL may load others while it starts, and those can be a mod's too.
+    if (active_manifest) |m| {
+        const saved_err = GetLastError();
+        const redirected = redirectedDll(m, search_path, name);
+        SetLastError(saved_err);
+        if (redirected) |entry| {
+            const size: u16 = @intCast(entry.target_w.len * 2);
+            const target: UNICODE_STRING = .{ .length = size, .maximum_length = size + 2, .buffer = entry.target_w.ptr };
+            logMsg("loading {s}", .{entry.target_utf8});
+            return orig_ldr_load_dll(search_path, characteristics, &target, handle);
+        }
+    }
+    return orig_ldr_load_dll(search_path, characteristics, name, handle);
+}
+
 // ---------------------------------------------------------------------------
 // Installation
+
+fn findExecutableDir() void {
+    var name_w: [1024]u16 = undefined;
+    const n = GetModuleFileNameW(null, &name_w, name_w.len);
+    if (n == 0 or n >= name_w.len) return;
+    const path = normalizeW(@ptrCast(&name_w), &exe_dir_buf) orelse return;
+    exe_dir = path_util.splitDirName(path).dir;
+}
 
 fn attachOne(comptime name: [:0]const u8, k32: *anyopaque, original: anytype, hook: anytype) bool {
     const proc = GetProcAddress(k32, name) orelse {
@@ -728,6 +788,8 @@ pub fn install(manifest: *const manifest_mod.Manifest, logger: ?*const fn ([]con
     log_fn = logger;
 
     const k32 = GetModuleHandleW(std.unicode.utf8ToUtf16LeStringLiteral("kernel32.dll")) orelse return false;
+    const ntdll = GetModuleHandleW(std.unicode.utf8ToUtf16LeStringLiteral("ntdll.dll")) orelse return false;
+    findExecutableDir();
 
     detourz.transactionBegin() catch return false;
     detourz.updateThread(GetCurrentThread()) catch {};
@@ -746,11 +808,12 @@ pub fn install(manifest: *const manifest_mod.Manifest, logger: ?*const fn ([]con
     ok = attachOne("FindNextFileW", k32, &orig_find_next_w, &hookFindNextFileW) and ok;
     ok = attachOne("FindNextFileA", k32, &orig_find_next_a, &hookFindNextFileA) and ok;
     ok = attachOne("FindClose", k32, &orig_find_close, &hookFindClose) and ok;
+    ok = attachOne("LdrLoadDll", ntdll, &orig_ldr_load_dll, &hookLdrLoadDll) and ok;
 
     detourz.transactionCommit() catch {
         logMsg("modloader: detour transaction commit failed", .{});
         return false;
     };
-    logMsg("modloader: installed {} hooks ({} redirected file(s))", .{ @as(u32, if (ok) 13 else 0), manifest.count });
+    logMsg("modloader: installed {} hooks ({} redirected file(s))", .{ @as(u32, if (ok) 14 else 0), manifest.count });
     return ok;
 }

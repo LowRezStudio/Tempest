@@ -83,9 +83,17 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("src/modloader/manifest.zig"),
         }),
     });
+    const dll_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .target = host_target,
+            .optimize = .Debug,
+            .root_source_file = b.path("src/modloader/dll.zig"),
+        }),
+    });
     const test_step = b.step("test", "Run host unit tests for modloader path & manifest logic");
     test_step.dependOn(&b.addRunArtifact(path_tests).step);
     test_step.dependOn(&b.addRunArtifact(manifest_tests).step);
+    test_step.dependOn(&b.addRunArtifact(dll_tests).step);
 
     // Wine integration test harness executables (opt-in via `zig build test-harness`).
     const harness64 = b.addExecutable(.{

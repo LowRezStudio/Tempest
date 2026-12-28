@@ -11,7 +11,8 @@ namespace Tempest.CLI.Launcher;
 /// after <c>LdrInitializeThunk</c> releases the loader lock (and before the executable's
 /// entry point executes a single instruction), restores the byte, rewinds RIP/EIP,
 /// detaches the debugger, injects the V3 modloader DLL, applies <see cref="PackageHashes"/>,
-/// and resumes the main thread.
+/// and resumes the main thread. On the way there <see cref="ImportRedirect"/> makes the modules that
+/// Windows loads first use mods' DLLs.
 /// </summary>
 internal static class EarlyLaunch
 {
@@ -22,7 +23,8 @@ internal static class EarlyLaunch
         IReadOnlyDictionary<string, string?> environment,
         string dllPath,
         bool is64Bit,
-        IReadOnlyList<PackageHashes.Patch> hashPatches)
+        IReadOnlyList<PackageHashes.Patch> hashPatches,
+        IReadOnlyDictionary<string, string>? modDlls = null)
     {
         var cmdLine = new StringBuilder();
         AppendQuoted(cmdLine, exePath);
@@ -36,7 +38,7 @@ internal static class EarlyLaunch
         var si = new STARTUPINFO { cb = System.Runtime.InteropServices.Marshal.SizeOf<STARTUPINFO>() };
         var cmdBuilder = new StringBuilder(cmdLine.ToString());
 
-        var envBlock = BuildEnvironmentBlock(environment);
+        var envBlock = BuildEnvironmentBlock(environment, modDlls);
         var envHandle = GCHandle.Alloc(envBlock, GCHandleType.Pinned);
         PROCESS_INFORMATION pi;
         try
@@ -78,6 +80,7 @@ internal static class EarlyLaunch
                 {
                     var hFile = ev.u.CreateProcessInfo.hFile;
                     if (hFile != IntPtr.Zero) CloseHandle(hFile);
+                    if (modDlls != null) ImportRedirect.Apply(pi.hProcess, ev.u.CreateProcessInfo.lpBaseOfImage, modDlls);
                     entryPoint = ev.u.CreateProcessInfo.lpStartAddress;
                     if (entryPoint != IntPtr.Zero)
                     {
@@ -93,6 +96,7 @@ internal static class EarlyLaunch
                 {
                     var hFile = ev.u.LoadDll.hFile;
                     if (hFile != IntPtr.Zero) CloseHandle(hFile);
+                    if (modDlls != null) ImportRedirect.Apply(pi.hProcess, ev.u.LoadDll.lpBaseOfDll, modDlls);
                 }
                 else if (ev.dwDebugEventCode == ExceptionDebugEvent)
                 {
@@ -206,7 +210,7 @@ internal static class EarlyLaunch
         }
     }
 
-    private static byte[] BuildEnvironmentBlock(IReadOnlyDictionary<string, string?> extra)
+    private static byte[] BuildEnvironmentBlock(IReadOnlyDictionary<string, string?> extra, IReadOnlyDictionary<string, string>? modDlls)
     {
         var map = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
@@ -221,6 +225,13 @@ internal static class EarlyLaunch
         {
             if (v == null) map.Remove(k);
             else map[k] = v;
+        }
+        // A mod's DLL can forward its functions to one that only the mod has. No import names that one for
+        // ImportRedirect to change, but Windows looks for it in PATH.
+        if (modDlls is { Count: > 0 })
+        {
+            var folders = modDlls.Values.Select(Path.GetDirectoryName).Distinct(StringComparer.OrdinalIgnoreCase);
+            map["PATH"] = string.Join(';', folders.Append(map.GetValueOrDefault("PATH")).Where(p => !string.IsNullOrEmpty(p)));
         }
         var sb = new StringBuilder();
         foreach (var (k, v) in map)

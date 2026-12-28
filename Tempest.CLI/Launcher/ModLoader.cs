@@ -28,6 +28,20 @@ internal static class ModLoader
     internal static string? NotLoadedReason(bool activeManifest, bool noDlls, bool dllExists) =>
         !activeManifest ? null : noDlls ? "disabled" : dllExists ? null : "missing";
 
+    /// <summary>
+    /// The DLLs mods put next to the game's executable, name to the file in the mod store. Windows resolves the
+    /// game's imports before the modloader is in, so <see cref="EarlyLaunch"/> points them there itself.
+    /// </summary>
+    internal static Dictionary<string, string> DllsNextTo(string exePath, string game, IReadOnlyDictionary<string, string> targets)
+    {
+        var folder = Path.GetRelativePath(game, Path.GetDirectoryName(exePath)!).Replace('\\', '/') + "/";
+        return targets
+            .Where(t => t.Key.StartsWith(folder, StringComparison.OrdinalIgnoreCase)
+                && t.Key.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                && !t.Key[folder.Length..].Contains('/'))
+            .ToDictionary(t => t.Key[folder.Length..], t => t.Value, StringComparer.OrdinalIgnoreCase);
+    }
+
     /// <summary>Tells the user the game runs unmodded. The launcher watches stderr for the marker line.</summary>
     internal static void ReportNotLoaded(string reason)
     {

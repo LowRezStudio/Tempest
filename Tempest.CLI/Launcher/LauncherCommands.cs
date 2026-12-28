@@ -179,12 +179,15 @@ internal class LauncherCommands
                 : ToWinePath(manifestPath);
         }
 
+        var modDlls = useModLoader
+            ? ModLoader.DllsNextTo(exePath, resolvedGameForLaunch, V3Resolver.ReadManifestTargets(resolvedGameForLaunch))
+            : [];
         if (useModLoader && OperatingSystem.IsWindows())
         {
             var envDict = new Dictionary<string, string?>();
             foreach (var (k, v) in process.StartInfo.Environment) envDict[k] = v;
             var gameArgs = process.StartInfo.ArgumentList.ToArray();
-            process = await EarlyLaunch.StartWithDllAsync(exePath, gameArgs, envDict, modLoaderPath, is64Bit, hashPatches);
+            process = await EarlyLaunch.StartWithDllAsync(exePath, gameArgs, envDict, modLoaderPath, is64Bit, hashPatches, modDlls);
         }
         else
         {
@@ -197,6 +200,12 @@ internal class LauncherCommands
                 process.StartInfo.ArgumentList.Clear();
                 process.StartInfo.ArgumentList.Add("--launch");
                 process.StartInfo.ArgumentList.Add(ToWinePath(modLoaderPath));
+                foreach (var (name, file) in modDlls)
+                {
+                    process.StartInfo.ArgumentList.Add("--import");
+                    process.StartInfo.ArgumentList.Add(name);
+                    process.StartInfo.ArgumentList.Add(ToWinePath(file));
+                }
                 process.StartInfo.ArgumentList.Add("--");
                 process.StartInfo.ArgumentList.Add(ToWinePath(exePath));
                 foreach (var ga in gameArgs) process.StartInfo.ArgumentList.Add(ga);

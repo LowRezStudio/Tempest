@@ -22,6 +22,13 @@ its first file open:
 - Under Wine/Proton: `Tempest.CLI/inject/main.zig` supports
   `--launch <dll> -- <exe> [args...]` with the same loader-breakpoint flow.
 
+Windows loads the DLLs the game imports before that point, so the hooks miss them. For the DLLs
+mods put next to the executable, both launchers change the import names of each module as it is
+mapped to the mod's file (`ImportRedirect.cs`, `inject/imports.zig`; in memory only), and put the
+mod's folder in the game's `PATH` for functions forwarded to a DLL only the mod has. DLLs loaded
+later go through the `LdrLoadDll` hook. Not covered: a DLL loaded later that itself imports one a
+mod replaces, and under Wine a store path with non-ASCII characters.
+
 Without the DLL (or with `--no-dlls`) the game starts unmodded: the CLI warns and prints
 `[mods-not-loaded] <missing|disabled|failed>`, which the launcher shows. Clean instances then
 install mods as V2, and `tempest mod migrate` refuses to move mods to V3.
@@ -39,6 +46,7 @@ Installed via `detourz` with a thread-local recursion guard:
 - `GetFileAttributesExW`, `GetFileAttributesExA`
 - `FindFirstFileW`, `FindFirstFileExW`, `FindFirstFileA`, `FindFirstFileExA`
 - `FindNextFileW`, `FindNextFileA`, `FindClose`
+- `LdrLoadDll` (ntdll), which every `LoadLibrary` ends in
 
 Write-mode opens (`GENERIC_WRITE`, `FILE_WRITE_DATA`, `FILE_APPEND_DATA`) on
 shared AppData store files are refused redirection so one instance can never

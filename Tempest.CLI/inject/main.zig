@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const windows = std.os.windows;
 const hashes = @import("hashes.zig");
+const imports = @import("imports.zig");
 
 const PROCESS_CREATE_THREAD = 0x0002;
 const PROCESS_QUERY_INFORMATION = 0x0400;
@@ -259,6 +260,7 @@ fn appendQuotedArg(out: *std.ArrayList(u8), allocator: std.mem.Allocator, arg: [
 
 fn launchWithDlls(allocator: std.mem.Allocator, args: []const []const u8) !u8 {
     var dlls: std.ArrayList([]const u8) = .empty;
+    var mod_dlls: std.ArrayList(imports.Redirect) = .empty;
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         if (std.mem.eql(u8, args[i], "--")) {
@@ -271,12 +273,19 @@ fn launchWithDlls(allocator: std.mem.Allocator, args: []const []const u8) !u8 {
             }
             i += 1;
             try dlls.append(allocator, args[i]);
+        } else if (std.mem.eql(u8, args[i], "--import")) {
+            if (i + 2 >= args.len) {
+                std.debug.print("Error: --import expects a DLL name and a path\n", .{});
+                return 1;
+            }
+            try mod_dlls.append(allocator, .{ .name = args[i + 1], .target = args[i + 2] });
+            i += 2;
         } else {
             try dlls.append(allocator, args[i]);
         }
     }
     if (i >= args.len) {
-        std.debug.print("Usage: --launch <dll_path> [--launch <dll_path>...] -- <exe_path> [args...]\n", .{});
+        std.debug.print("Usage: --launch <dll_path> [--launch <dll_path>...] [--import <name> <path>...] -- <exe_path> [args...]\n", .{});
         return 1;
     }
 
@@ -296,6 +305,9 @@ fn launchWithDlls(allocator: std.mem.Allocator, args: []const []const u8) !u8 {
         }
         break :blk null;
     };
+
+    // The game inherits it.
+    try imports.addToPath(allocator, mod_dlls.items);
 
     var si: STARTUPINFOW = .{};
     var pi: PROCESS_INFORMATION = undefined;
@@ -332,6 +344,7 @@ fn launchWithDlls(allocator: std.mem.Allocator, args: []const []const u8) !u8 {
         switch (ev.dwDebugEventCode) {
             CREATE_PROCESS_DEBUG_EVENT => {
                 if (ev.u.CreateProcessInfo.hFile) |hf| _ = CloseHandle(hf);
+                imports.redirect(pi.hProcess, ev.u.CreateProcessInfo.lpBaseOfImage, mod_dlls.items);
                 entry_point = ev.u.CreateProcessInfo.lpStartAddress;
                 if (entry_point) |ep| {
                     var read: windows.SIZE_T = 0;
@@ -342,6 +355,7 @@ fn launchWithDlls(allocator: std.mem.Allocator, args: []const []const u8) !u8 {
             },
             LOAD_DLL_DEBUG_EVENT => {
                 if (ev.u.LoadDll.hFile) |hf| _ = CloseHandle(hf);
+                imports.redirect(pi.hProcess, ev.u.LoadDll.lpBaseOfDll, mod_dlls.items);
             },
             EXCEPTION_DEBUG_EVENT => {
                 const exc_code = ev.u.Exception.ExceptionRecord.ExceptionCode;
@@ -406,7 +420,7 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print(
             "Usage: <pid> <dll_path>\n" ++
                 "       --hashes <exe> (<name> <rva> <sha1>)...\n" ++
-                "       --launch <dll_path> [--launch <dll_path>...] -- <exe_path> [args...]\n",
+                "       --launch <dll_path> [--launch <dll_path>...] [--import <name> <path>...] -- <exe_path> [args...]\n",
             .{},
         );
         std.process.exit(1);
