@@ -57,6 +57,9 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .root_source_file = b.path("src/modloader.zig"),
             .link_libc = true,
+            // Its .debug_frame section would follow the resources, and the launcher's version
+            // stamping only rewrites those when nothing but relocations comes after them.
+            .strip = if (optimize == .Debug) null else true,
         }),
     });
     modloader32.root_module.addImport("detourz", detourz32);
