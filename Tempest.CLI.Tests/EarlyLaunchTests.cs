@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Tempest.CLI.Extensions;
 using Tempest.CLI.Launcher;
 using Xunit;
@@ -29,6 +30,29 @@ public sealed class EarlyLaunchTests
 			Path.Combine(system, "version.dll"), is64Bit: true, []);
 		await process.WaitForExitAsync();
 		Assert.Equal(7, process.ExitCode);
+	}
+
+	/// <summary>
+	/// Windows gives a process started by a debugger its slow debug heap for as long as it runs, also after the
+	/// debugger has let go. The game then takes minutes to start and looks hung.
+	/// </summary>
+	[Fact]
+	public async Task StartWithDll_LeavesTheDebugHeapOff()
+	{
+		if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess) return;
+		var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+		using var process = await EarlyLaunch.StartWithDllAsync(
+			Path.Combine(system, "ping.exe"), ["-n", "30", "127.0.0.1"], new Dictionary<string, string?>(),
+			Path.Combine(system, "version.dll"), is64Bit: true, []);
+		try
+		{
+			// FLG_HEAP_ENABLE_TAIL_CHECK | FLG_HEAP_ENABLE_FREE_CHECK | FLG_HEAP_VALIDATE_PARAMETERS
+			Assert.Equal(0u, ReadNtGlobalFlag(process) & 0x70u);
+		}
+		finally
+		{
+			process.Kill();
+		}
 	}
 
 	[Fact]
@@ -75,4 +99,20 @@ public sealed class EarlyLaunchTests
 	private static Process StartSleeper() => OperatingSystem.IsWindows()
 		? Process.Start(new ProcessStartInfo("ping", "-n 30 127.0.0.1") { CreateNoWindow = true })!
 		: Process.Start("sleep", "30");
+
+	private static uint ReadNtGlobalFlag(Process process)
+	{
+		var info = new IntPtr[6];
+		Assert.Equal(0, NtQueryInformationProcess(process.Handle, 0, info, info.Length * IntPtr.Size, out _));
+		var flag = new byte[4];
+		// info[1] is the address of the PEB, where a 64-bit process has NtGlobalFlag at 0xBC.
+		Assert.True(ReadProcessMemory(process.Handle, info[1] + 0xBC, flag, flag.Length, out _));
+		return BitConverter.ToUInt32(flag);
+	}
+
+	[DllImport("ntdll.dll")]
+	private static extern int NtQueryInformationProcess(IntPtr process, int infoClass, [Out] IntPtr[] info, int size, out int returned);
+
+	[DllImport("kernel32.dll", SetLastError = true)]
+	private static extern bool ReadProcessMemory(IntPtr process, IntPtr address, [Out] byte[] buffer, nint size, out nint read);
 }

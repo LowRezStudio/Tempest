@@ -214,6 +214,9 @@ internal static class EarlyLaunch
             if (entry.Key is string k && entry.Value is string v)
                 map[k] = v;
         }
+        // Windows gives a process started by a debugger its debug heap, and keeps it on after the debugger
+        // detaches. It makes the game's start so slow that it looks hung.
+        map.TryAdd("_NO_DEBUG_HEAP", "1");
         foreach (var (k, v) in extra)
         {
             if (v == null) map.Remove(k);

@@ -17,6 +17,8 @@ its first file open:
 - On Windows: `Tempest.CLI/Launcher/EarlyLaunch.cs` starts the process with
   `DEBUG_ONLY_THIS_PROCESS`, waits for the initial loader breakpoint, detaches,
   injects the DLL via `RemoteLoadLibrary`, updates `PackageHashes`, and resumes.
+  It sets `_NO_DEBUG_HEAP=1`: without it Windows keeps its debug heap on after the
+  detach, and the game takes minutes to start.
 - Under Wine/Proton: `Tempest.CLI/inject/main.zig` supports
   `--launch <dll> -- <exe> [args...]` with the same loader-breakpoint flow.
 
