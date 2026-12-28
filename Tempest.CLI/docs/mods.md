@@ -32,6 +32,13 @@ localization files and JSON patches (`.jsonpatch`, `deltas/<path>.json`).
 
 `mod v3-status`, `mod v3-resolve` and `mod store-prune` report, rebuild and clean up.
 
+More than one Tempest can change a game's mods: the launcher's, a standalone CLI, the one in the Studio.
+One that does not know a field of `mods.json` drops it when it saves. Raise
+`ModRecord.CurrentMetadataVersion` when that would break mods: a CLI with a lower one only lists them
+(`ModLock` throws `NewerModFormatException`). CLIs from before 1.8.2 do not check. Those from before V3
+turned every V3 mod into a V2 one without files; migrating finds them in the store again
+(`ModStore.FindLostAsync`), but their order is lost.
+
 ## Mod deltas
 
 This section describes V2, where the game file itself is rebuilt. V3 applies the same deltas into its

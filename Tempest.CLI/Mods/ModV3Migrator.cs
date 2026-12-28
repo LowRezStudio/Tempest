@@ -80,8 +80,9 @@ public static class ModV3Migrator
                 continue;
             }
 
-            progress?.Invoke((double)i / total * 0.4, $"Restoring '{mod.Name}' from cached package");
-            var recovered = await TryImportFromOriginalPackageAsync(mod);
+            // Already a V3 mod, but a Tempest from before V3 saved its record without the store key.
+            progress?.Invoke((double)i / total * 0.4, $"Looking for '{mod.Name}' in the shared store");
+            var recovered = await ModStore.FindLostAsync(mod, resolvedGame) ?? await TryImportFromOriginalPackageAsync(mod);
             if (recovered.HasValue)
             {
                 if (recovered.Value.Reused) result.ReusedFromStoreCount++;
@@ -89,15 +90,14 @@ public static class ModV3Migrator
                 continue;
             }
 
-            result.Warnings.Add($"Skipped '{mod.Name}': V2 mod directory '{v2Dir}' is missing.");
+            result.Warnings.Add($"Skipped '{mod.Name}': its files are missing from '{v2Dir}'. Install it again.");
         }
+        var skipped = string.Concat(result.Warnings.Select(w => " " + w));
 
         if (staged.Count == 0)
         {
             result.Success = false;
-            result.Message = result.Warnings.Count > 0
-                ? $"No V2 mod directories could be migrated. {string.Join(" ", result.Warnings)}"
-                : "No V2 mod directories could be migrated.";
+            result.Message = $"No V2 mod directories could be migrated.{skipped}";
             return result;
         }
 
@@ -310,7 +310,7 @@ public static class ModV3Migrator
             mod.StorePath = stored.StoreDir;
             mod.Enabled = wasEnabled;
             mod.LoadOrder = orderMap[mod.Id];
-            mod.MetadataVersion = Math.Max(mod.MetadataVersion, 3);
+            mod.MetadataVersion = ModRecord.CurrentMetadataVersion;
         }
         ModCommands.SaveMetadata(gamePath, ModCommands.OrderForDisplay(mods));
 
@@ -351,7 +351,7 @@ public static class ModV3Migrator
         result.MigratedCount = staged.Count;
         result.RestoredFiles = restored.Count;
         result.ManifestFiles = v3Report.Total;
-        result.Message = $"Migrated {staged.Count} mod(s) to V3 ({result.ReusedFromStoreCount} reused from store, {adopted.Count} delta file(s) adopted, {restored.Count} game file(s) restored, {v3Report.Total} manifest entry/entries).";
+        result.Message = $"Migrated {staged.Count} mod(s) to V3 ({result.ReusedFromStoreCount} reused from store, {adopted.Count} delta file(s) adopted, {restored.Count} game file(s) restored, {v3Report.Total} manifest entry/entries).{skipped}";
         return result;
     }
 

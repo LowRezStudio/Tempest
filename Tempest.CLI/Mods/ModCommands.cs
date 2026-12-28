@@ -18,6 +18,26 @@ internal class ModCommands
         return Path.Combine(metadataDir, "mods.json");
     }
 
+    /// <summary>Whether a Tempest with a newer <see cref="ModRecord.CurrentMetadataVersion"/> wrote the game's mods.json.</summary>
+    internal static bool IsNewerFormat(string gamePath)
+    {
+        var path = GetMetadataPath(gamePath);
+        if (!File.Exists(path)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            return doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.EnumerateArray().Any(mod =>
+                mod.ValueKind == JsonValueKind.Object
+                && mod.TryGetProperty(nameof(ModRecord.MetadataVersion), out var version)
+                && version.TryGetInt32(out var number)
+                && number > ModRecord.CurrentMetadataVersion);
+        }
+        catch (JsonException)
+        {
+            return false; // LoadMetadata reports it
+        }
+    }
+
     internal static List<ModRecord> LoadMetadata(string gamePath)
     {
         var path = GetMetadataPath(gamePath);
@@ -690,7 +710,7 @@ internal class ModCommands
         {
             // Installs running alongside rewrite mods.json; wait rather than read it half-written.
             List<ModRecord> mods;
-            using (await ModLock.AcquireAsync(path)) mods = LoadMetadata(path);
+            using (await ModLock.AcquireAsync(path, readOnly: true)) mods = LoadMetadata(path);
             if (json)
             {
                 var result = new ModListResult { Mods = mods };

@@ -2,6 +2,13 @@ namespace Tempest.CLI.Mods;
 
 public class ModRecord
 {
+    /// <summary>
+    /// The newest <see cref="MetadataVersion"/> this Tempest writes. Raise it whenever a Tempest that
+    /// does not know the change would break the mods by saving <c>mods.json</c>: it then refuses to
+    /// (<see cref="ModLock"/>). 3 is the V3 loader.
+    /// </summary>
+    public const int CurrentMetadataVersion = 3;
+
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string Author { get; set; } = "Unknown";

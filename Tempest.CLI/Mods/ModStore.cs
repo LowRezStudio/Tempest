@@ -364,33 +364,7 @@ public static class ModStore
         if (!Directory.Exists(fullSource))
             throw new DirectoryNotFoundException($"Mod directory not found: {sourceDir}");
 
-        var rawFiles = new List<(string FullPath, string RelativePath)>();
-        foreach (var file in Directory.EnumerateFiles(fullSource, "*", SearchOption.AllDirectories))
-        {
-            var rel = Path.GetRelativePath(fullSource, file).Replace('\\', '/');
-            if (string.Equals(rel, CompleteMarker, StringComparison.OrdinalIgnoreCase)) continue;
-            rawFiles.Add((file, rel));
-        }
-
-        var parallelOptions = new ParallelOptions
-        {
-            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 8),
-        };
-        var itemsBag = new ConcurrentBag<(string RelativePath, long Length, string Sha256)>();
-        await Parallel.ForEachAsync(rawFiles, parallelOptions, async (entry, ct) =>
-        {
-            var info = new FileInfo(entry.FullPath);
-            await using var stream = new FileStream(entry.FullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true);
-            var hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, ct));
-            itemsBag.Add((entry.RelativePath, info.Length, hash));
-        });
-
-        var items = itemsBag.ToList();
-        var fileHashes = new Dictionary<string, (long Length, string Sha256)>(items.Count, StringComparer.OrdinalIgnoreCase);
-        foreach (var (rel, len, sha) in items)
-            fileHashes[rel] = (len, sha);
-
-        var hash16 = ComputeTreeHash(items);
+        var (rawFiles, fileHashes, hash16) = await HashDirectoryAsync(fullSource);
         var storeKey = $"{sanitizedId}/{hash16}";
         var storeDir = TempestPathUtility.GetStoreModDirectory(storeKey);
 
@@ -402,7 +376,7 @@ public static class ModStore
         try
         {
             Directory.CreateDirectory(staging);
-            await Parallel.ForEachAsync(rawFiles, parallelOptions, (entry, ct) =>
+            await Parallel.ForEachAsync(rawFiles, HashingOptions, (entry, ct) =>
             {
                 var dest = ResolveUnder(staging, entry.RelativePath);
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
@@ -421,6 +395,81 @@ public static class ModStore
         }
 
         return new StoredMod(storeKey, storeDir, Reused: false, FileHashes: fileHashes);
+    }
+
+    /// <summary>
+    /// The entry this game uses for a mod whose record lost its store key: a Tempest from before V3
+    /// saves mods.json without it. Null unless exactly one is the version that was installed, with its
+    /// files as they were stored.
+    /// </summary>
+    public static async Task<StoredMod?> FindLostAsync(ModRecord mod, string resolvedGame)
+    {
+        var prefix = SanitizeModId(mod.Id) + "/";
+        var gameKey = NormalizeGameKey(resolvedGame);
+        List<string> keys;
+        using (await AcquireLockAsync())
+        {
+            keys = LoadRefs()
+                .Where(r => r.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    && r.Value.Contains(gameKey, StringComparer.OrdinalIgnoreCase))
+                .Select(r => r.Key)
+                .ToList();
+        }
+
+        StoredMod? found = null;
+        foreach (var key in keys)
+        {
+            var dir = TempestPathUtility.GetStoreModDirectory(key);
+            if (!File.Exists(Path.Combine(dir, CompleteMarker)) || !IsVersionOf(mod, dir)) continue;
+            var (_, fileHashes, hash16) = await HashDirectoryAsync(dir);
+            if (!key.EndsWith("/" + hash16, StringComparison.OrdinalIgnoreCase)) continue;
+            if (found != null) return null;
+            found = new StoredMod(key, dir, Reused: true, FileHashes: fileHashes);
+        }
+        return found;
+    }
+
+    /// <summary>Whether a store entry holds the package of <paramref name="mod"/>: by its CHECKSUMS, else by the manifest's version.</summary>
+    private static bool IsVersionOf(ModRecord mod, string storeDir)
+    {
+        var checksums = Path.Combine(storeDir, ModSigning.ChecksumsName);
+        if (File.Exists(checksums))
+            return string.Equals(mod.ManifestHash, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(File.ReadAllText(checksums)))), StringComparison.OrdinalIgnoreCase);
+        var manifest = Path.Combine(storeDir, "manifest.toml");
+        return mod.ManifestHash.Length == 0 && File.Exists(manifest) && ModV2Installer.ParseManifest(File.ReadAllText(manifest)).Version == mod.Version;
+    }
+
+    private static readonly ParallelOptions HashingOptions = new()
+    {
+        MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 8),
+    };
+
+    /// <summary>The files of a mod folder (without the store's marker), their hashes, and the content hash its store key ends in.</summary>
+    private static async Task<(List<(string FullPath, string RelativePath)> Files, Dictionary<string, (long Length, string Sha256)> Hashes, string Hash16)> HashDirectoryAsync(string fullSource)
+    {
+        var rawFiles = new List<(string FullPath, string RelativePath)>();
+        foreach (var file in Directory.EnumerateFiles(fullSource, "*", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(fullSource, file).Replace('\\', '/');
+            if (string.Equals(rel, CompleteMarker, StringComparison.OrdinalIgnoreCase)) continue;
+            rawFiles.Add((file, rel));
+        }
+
+        var itemsBag = new ConcurrentBag<(string RelativePath, long Length, string Sha256)>();
+        await Parallel.ForEachAsync(rawFiles, HashingOptions, async (entry, ct) =>
+        {
+            var info = new FileInfo(entry.FullPath);
+            await using var stream = new FileStream(entry.FullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true);
+            var hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, ct));
+            itemsBag.Add((entry.RelativePath, info.Length, hash));
+        });
+
+        var items = itemsBag.ToList();
+        var fileHashes = new Dictionary<string, (long Length, string Sha256)>(items.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var (rel, len, sha) in items)
+            fileHashes[rel] = (len, sha);
+
+        return (rawFiles, fileHashes, ComputeTreeHash(items));
     }
 
     public static async Task AddReferenceAsync(string storeKey, string resolvedGame) =>

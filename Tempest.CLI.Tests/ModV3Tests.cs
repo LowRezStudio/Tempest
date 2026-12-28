@@ -792,4 +792,93 @@ public class ModV3Tests : IDisposable
         Assert.Contains("Missing Mod", mig.Message);
         Assert.Contains("missing", mig.Message, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>What a Tempest from before V3 leaves of the records: it saves mods.json without the fields it does not know.</summary>
+    private static void SaveAsBeforeV3(string game)
+    {
+        var mods = ModCommands.LoadMetadata(game);
+        foreach (var mod in mods)
+        {
+            mod.Loader = mod.StoreKey = mod.StorePath = "";
+            mod.LoadOrder = null;
+        }
+        ModCommands.SaveMetadata(game, mods);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MigrateV2ToV3_RecordsLostTheirStoreKey_FindsTheVersionInTheStore(bool withChecksums)
+    {
+        const string sample = "ChaosGame/CookedPCConsole/Sample.upk";
+        var game = CreateGameDir("lost-key");
+        var other = CreateGameDir("lost-key-other");
+        string Package(string version) => CreateModPackage($"lost-{version}.tempest", "lost-mod", "Lost Mod", version,
+            new() { [$"files/{sample}"] = Encoding.UTF8.GetBytes($"MODDED-{version}") }, withChecksums);
+        var package = Package("1.0.0");
+        // Another version, in the store for another game, must not be taken for this one.
+        await InstallV3(other, Package("2.0.0"));
+        var storeKey = (await InstallV3(game, package)).StoreKey;
+        SaveAsBeforeV3(game);
+        File.Delete(package);
+        Assert.Equal("v2", ModV3Migrator.GetStatus(game).Mode);
+
+        var result = await ModV3Migrator.MigrateAsync(game);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Empty(result.Warnings);
+        var mod = Assert.Single(ModCommands.LoadMetadata(game));
+        Assert.True(mod.IsV3);
+        Assert.Equal(storeKey, mod.StoreKey);
+        Assert.Equal("MODDED-1.0.0", File.ReadAllText(V3Resolver.ReadManifestTargets(game)[sample]));
+        Assert.Equal("PRISTINE-SAMPLE-UPK", GameText(game, sample));
+    }
+
+    [Fact]
+    public async Task MigrateV2ToV3_ChangedStoreFiles_AreNotTaken_AndTheMessageSaysWhatWasSkipped()
+    {
+        var game = CreateGameDir("lost-key-changed");
+        string Package(string id, string file) => CreateModPackage($"{id}.tempest", id, id, "1.0.0",
+            new() { [$"files/ChaosGame/CookedPCConsole/{file}"] = Encoding.UTF8.GetBytes("MODDED") });
+        var changed = Package("changed-mod", "Changed.upk");
+        var stored = await InstallV3(game, changed);
+        await InstallV3(game, Package("fine-mod", "Fine.upk"));
+        SaveAsBeforeV3(game);
+        File.Delete(changed);
+        File.WriteAllText(Path.Combine(stored.StorePath, "files", "ChaosGame", "CookedPCConsole", "Changed.upk"), "SOMETHING ELSE");
+
+        var result = await ModV3Migrator.MigrateAsync(game);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(1, result.MigratedCount);
+        Assert.Contains("changed-mod", result.Message);
+        Assert.False(ModCommands.LoadMetadata(game).Single(m => m.Id == "changed-mod").IsV3);
+    }
+
+    [Fact]
+    public async Task ModsOfANewerTempest_AreListedButNotChanged()
+    {
+        var game = CreateGameDir("newer");
+        const string sample = "ChaosGame/CookedPCConsole/Sample.upk";
+        var path = ModCommands.GetMetadataPath(game);
+        var records = $$"""[{"Id":"next","Name":"Next","Kind":"V2","MetadataVersion":{{ModRecord.CurrentMetadataVersion + 1}},"Loader":"V4","Unknown":1}]""";
+        File.WriteAllText(path, records);
+        var package = CreateModPackage("late.tempest", "late", "Late", "1.0.0", new() { [$"files/{sample}"] = Encoding.UTF8.GetBytes("MODDED") });
+
+        foreach (IModInstaller installer in new IModInstaller[] { new ModV2Installer(), new ModV3Installer() })
+        {
+            string message;
+            using var modLock = new ModLock(game);
+            try { message = (await ModCommands.InstallOneAsync(game, package, true, true, false, modLock, installer: installer)).Message; }
+            catch (Exception ex) { message = ex.Message; }
+            Assert.Contains("newer Tempest", message);
+        }
+        await Assert.ThrowsAsync<NewerModFormatException>(() => ModV3Migrator.MigrateAsync(game));
+
+        Assert.Equal(records, File.ReadAllText(path));
+        Assert.Equal("PRISTINE-SAMPLE-UPK", GameText(game, sample));
+        Assert.Equal("next", Assert.Single(ModCommands.LoadMetadata(game)).Id);
+        // The refused change let go of the lock.
+        using (await ModLock.AcquireAsync(game, readOnly: true)) { }
+    }
 }

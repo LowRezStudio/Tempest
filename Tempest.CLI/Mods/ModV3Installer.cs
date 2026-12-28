@@ -464,7 +464,7 @@ public class ModV3Installer : IModInstaller
                 InstalledFiles = allGameFiles.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
                 OwnedFiles = ownedFiles,
                 DeltaFiles = deltaFiles,
-                MetadataVersion = 3,
+                MetadataVersion = ModRecord.CurrentMetadataVersion,
                 Readme = manifest.Readme,
                 Signer = verification.Key == null ? "" : ModSigning.Fingerprint(verification.Key),
                 Verified = true,

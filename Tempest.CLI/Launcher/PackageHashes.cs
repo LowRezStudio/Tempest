@@ -81,7 +81,7 @@ internal static class PackageHashes
 
                 List<Patch> wanted;
                 // The mod command still rebuilds game files after it wrote the list; this waits for it.
-                using (await ModLock.AcquireAsync(gamePath))
+                using (await ModLock.AcquireAsync(gamePath, readOnly: true))
                 {
                     modsChanged = ModsChangedAt(gamePath);
                     wanted = ForMods(exePath, gamePath);
