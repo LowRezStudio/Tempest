@@ -96,20 +96,21 @@ jobs:
         with:
           global-json-file: global.json
 
-      # For the script that writes upk.exe's version.
+      # For the script that writes the version of upk.exe and the modloader DLLs.
       - uses: ./.github/actions/js-setup
         if: runner.os == 'Windows'
 
-      - name: Take the built upk
+      - name: Take the built upk and modloader
         shell: bash
         run: |
           if [[ $RUNNER_OS == Windows ]]; then
             upk="$TEMPEST_NATIVE_DIR/upk.exe"
-            node Tempest.Launcher/scripts/stamp-version.js "${{ needs.plan.outputs.version }}" "$upk"
+            node Tempest.Launcher/scripts/stamp-version.js "${{ needs.plan.outputs.version }}" "$upk" "$TEMPEST_NATIVE_DIR"/modloader-windows_*.dll
           else
             upk="$TEMPEST_NATIVE_DIR/upk"
           fi
           echo "UPK=$upk" >> "$GITHUB_ENV"
+          echo "MODLOADER_DIR=$TEMPEST_NATIVE_DIR" >> "$GITHUB_ENV"
 
       - name: Import the Apple certificate
         if: runner.os == 'macOS'

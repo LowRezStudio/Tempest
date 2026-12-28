@@ -10,7 +10,8 @@ current sources.
 Mod view (`cooker.rs`, `account.rs`, `modmeta.rs`), laid out like the website's mod page: a header
 with the mod's icon (initials on a tone when it has none), name and facts, Name this mod… (an
 unnamed mod), Remove from game (shown once `mod list --json` finds the mod installed here; also in
-⋯; `mod remove` by the installed name), Play in Tempest Launcher (`tempest://`: the Launcher owns
+⋯; `mod remove` by the installed name; the installed Launcher's `tempest` lists, installs and removes,
+`games::launcher_cli`, so the mods stay in the format it knows, and the Studio's own only without one), Play in Tempest Launcher (`tempest://`: the Launcher owns
 launching), ⋯ (Build only…, Check on a server, Install here anyway, Install elsewhere…, Save a copy…, Remove from game,
 Publish…) and **Build & install** (a fast build, into a temporary folder for an unnamed mod, then
 `mod install` into this game unless files saved in place would hide whether the mod works); tabs

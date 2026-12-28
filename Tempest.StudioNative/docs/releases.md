@@ -8,8 +8,9 @@ current sources.
 ## Release, self-update and file associations
 
 **Release and updates**: `scripts/bundle.sh [out]` (`just studio-native-bundle`) builds the app,
-`upk` and the AOT `tempest` (prebuilt ones via `STUDIO_BIN`/`UPK`/`CLI_DIR`) and lays them out
-side by side (the cooker finds `tempest` next to the exe, `tempest` finds `upk`): on macOS
+`upk`, the AOT `tempest` and, outside macOS, the V3 modloader DLLs (prebuilt ones via
+`STUDIO_BIN`/`UPK`/`CLI_DIR`/`MODLOADER_DIR`) and lays them out side by side (the cooker finds
+`tempest` next to the exe, `tempest` finds `upk`, and installs mods as V2 without the DLLs): on macOS
 `Tempest Studio Native.app` (`com.lowrezstudio.tempest.studio-native`, `.upk`/`.twrk` document types
 in its Info.plist, signed with `APPLE_SIGNING_IDENTITY` or ad-hoc, notarized with
 `APPLE_NOTARY_PROFILE`) as a zip and a DMG, elsewhere a zip of a folder holding the
@@ -34,7 +35,7 @@ Windows have no console (`windows_subsystem`) and carry the icon (`build.rs`, wi
 **Windows code signing** (SignPath): the same switch as the launcher's, `WINDOWS_SIGNING` or the
 `signing` choice when the workflow is started by hand (`none`, `test`, `release`; see the launcher's
 [releases.md](../../Tempest.Launcher/docs/releases.md)). The `sign` job sends the Windows zip to
-SignPath, which signs the exes inside it (`tempest-studio.exe`, `tempest.exe`, `upk.exe`; artifact
+SignPath, which signs what we build inside it (`tempest-studio.exe`, `tempest.exe`, `upk.exe`, the modloader DLLs; artifact
 configuration `studio-native`, kept in `.signpath/artifact-configurations/studio-native.xml` and pasted
 into the SignPath project; each must carry its product name and the Studio's version), then writes the
 `.sha256` again. The release notes get a link to the README's code signing policy.

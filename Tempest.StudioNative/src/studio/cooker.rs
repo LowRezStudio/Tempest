@@ -249,6 +249,15 @@ fn cli_path() -> Option<PathBuf> {
     ["Release", "Debug"].iter().map(|c| repo.join(c).join("net10.0").join(dev)).find(|p| p.exists())
 }
 
+/// The tempest that reads and changes the mods installed in a game: the Launcher's, which keeps them
+/// in the format that Launcher knows whatever the Studio's age, else the Studio's own.
+fn game_cli_path() -> Option<PathBuf> {
+    if std::env::var_os("TEMPEST_CLI").is_some() {
+        return cli_path();
+    }
+    super::games::launcher_cli().or_else(cli_path)
+}
+
 pub(super) fn app_data() -> PathBuf {
     if cfg!(target_os = "macos") {
         std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support")).unwrap_or_default()
@@ -268,9 +277,33 @@ pub(crate) fn run_cli_split(args: &[String]) -> Result<(i32, String, String), St
     run_tool("mod", args)
 }
 
+/// `tempest mod <args>` on a game's installed mods: exit code, stdout and stderr.
+fn run_game_cli(args: &[String]) -> Result<(i32, String, String), String> {
+    run_program(game_cli_path(), "mod", args)
+}
+
+/// Install or remove a mod of a game (`tempest mod <args> --json`): what it says, or why it was not done.
+fn change_game(mut args: Vec<String>) -> Result<String, String> {
+    args.push("--json".into());
+    run_game_cli(&args).and_then(|(_, out, err)| change_result(&out, &err))
+}
+
+/// The outcome in the JSON `out`: a failed `tempest mod install` exits with 0 too.
+fn change_result(out: &str, err: &str) -> Result<String, String> {
+    let Ok(result) = serde_json::from_str::<J>(out.trim()) else {
+        return Err(format!("{}\n{}", out.trim(), err.trim()).trim().to_string());
+    };
+    let message = result["Message"].as_str().unwrap_or_default().to_string();
+    if result["Success"].as_bool() == Some(true) { Ok(message) } else { Err(message) }
+}
+
 /// `tempest <group> <args>`: exit code, stdout and stderr.
 fn run_tool(group: &str, args: &[String]) -> Result<(i32, String, String), String> {
-    let cli = cli_path().ok_or("tempest was not found (build Tempest.CLI, or set TEMPEST_CLI)")?;
+    run_program(cli_path(), group, args)
+}
+
+fn run_program(cli: Option<PathBuf>, group: &str, args: &[String]) -> Result<(i32, String, String), String> {
+    let cli = cli.ok_or("tempest was not found (build Tempest.CLI, or set TEMPEST_CLI)")?;
     let out = std::process::Command::new(cli).arg(group).args(args).output().map_err(|e| e.to_string())?;
     Ok((out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string()))
 }
@@ -1217,10 +1250,10 @@ impl Cooker {
             let r = cx
                 .background_executor()
                 .spawn(async move {
-                    let (_, out, _) = run_cli_split(&["list".into(), g.clone(), "--json".into()])?;
+                    let (_, out, _) = run_game_cli(&["list".into(), g.clone(), "--json".into()])?;
                     let list: J = serde_json::from_str(out.trim()).map_err(|e| format!("tempest mod list: {e}"))?;
                     let Some(name) = installed_name(&list, &i) else { return Ok(None) };
-                    run_cli(&["remove".into(), g, name.clone()]).map(|(code, text)| Some((code, text, name)))
+                    Ok::<_, String>(Some((change_game(vec!["remove".into(), g, name.clone()]), name)))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -1230,12 +1263,12 @@ impl Cooker {
                         this.installed = false;
                         this.toast(Tone::Info, "This mod is not installed in this game", cx);
                     }
-                    Ok(Some((0, _, name))) => {
+                    Ok(Some((Ok(_), name))) => {
                         this.installed = false;
                         this.say(Line::Ok, format!("Removed {name} from {game}"), cx);
                         this.toast(Tone::Success, "Mod removed from the game", cx);
                     }
-                    Ok(Some((_, text, _))) => this.say(Line::Error, format!("Could not remove the mod: {}", super::ui::explain_error(text.trim())), cx),
+                    Ok(Some((Err(text), _))) => this.say(Line::Error, format!("Could not remove the mod: {}", super::ui::explain_error(text.trim())), cx),
                     Err(e) => this.say(Line::Error, super::ui::explain_error(&e), cx),
                 }
             });
@@ -1246,13 +1279,13 @@ impl Cooker {
     /// Whether this mod is installed in this game, so Remove from game shows only then.
     fn check_installed(&mut self, cx: &mut Context<Self>) {
         let (game, id) = (self.game_root(), self.mod_id(cx));
-        if id.is_empty() || cli_path().is_none() {
+        if id.is_empty() || game_cli_path().is_none() {
             return;
         }
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()
-                .spawn(async move { run_cli_split(&["list".into(), game, "--json".into()]).ok().and_then(|(_, out, _)| serde_json::from_str::<J>(out.trim()).ok()).is_some_and(|l| installed_name(&l, &id).is_some()) })
+                .spawn(async move { run_game_cli(&["list".into(), game, "--json".into()]).ok().and_then(|(_, out, _)| serde_json::from_str::<J>(out.trim()).ok()).is_some_and(|l| installed_name(&l, &id).is_some()) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.installed = found;
@@ -1279,17 +1312,16 @@ impl Cooker {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let g = game.clone();
-            let r = cx.background_executor().spawn(async move { run_cli(&["install".into(), g, pkg, "--replace".into(), "--allow-untrusted".into()]) }).await;
+            let r = cx.background_executor().spawn(async move { change_game(vec!["install".into(), g, pkg, "--replace".into(), "--allow-untrusted".into()]) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = None;
                 match r {
-                    Ok((0, _)) => {
+                    Ok(_) => {
                         this.installed |= game == this.game_root();
                         this.say(Line::Ok, format!("Installed into {game}. Play it from Tempest Launcher to test it."), cx);
                         this.toast(Tone::Success, "Mod installed: play from Tempest Launcher to test it", cx);
                     }
-                    Ok((_, text)) => this.say(Line::Error, format!("Install failed: {}", super::ui::explain_error(text.trim())), cx),
-                    Err(e) => this.say(Line::Error, super::ui::explain_error(&e), cx),
+                    Err(e) => this.say(Line::Error, format!("Install failed: {}", super::ui::explain_error(e.trim())), cx),
                 }
             });
         })
@@ -3048,6 +3080,13 @@ impl Cooker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_install_is_not_taken_for_an_installed_mod() {
+        assert_eq!(change_result("{\"Success\":true,\"Message\":\"Mod installed\"}\n", "[progress] 100% x"), Ok("Mod installed".into()));
+        assert_eq!(change_result("{\"Success\":false,\"Message\":\"in use\"}", "[progress] 5% x"), Err("in use".into()));
+        assert_eq!(change_result("", "Unhandled exception"), Err("Unhandled exception".into()));
+    }
 
     #[test]
     fn finds_the_installed_name() {

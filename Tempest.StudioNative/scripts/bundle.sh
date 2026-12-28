@@ -2,7 +2,8 @@
 # Release bundle of the native Studio for the platform it runs on (macOS,
 # Linux, Windows under Git Bash), with tempest (the mod cooker's pack,
 # sign, install, publish) and upk (tempest rebuilds delta-patched game
-# files with it) next to the app:
+# files with it) next to the app, and outside macOS the modloader DLLs (without
+# them tempest takes it that V3 mods cannot load, and installs into the game folder):
 #
 #   macOS    Tempest Studio Native.app (signed, .upk/.twrk associations) as a
 #            zip (what the updater downloads) and a DMG
@@ -16,7 +17,8 @@
 # Usage: scripts/bundle.sh [out dir]   (default: Tempest.StudioNative/dist)
 #
 # Prebuilt parts skip their build: STUDIO_BIN (the app), UPK (upk binary),
-# CLI_DIR (a `dotnet publish` folder of Tempest.CLI).
+# CLI_DIR (a `dotnet publish` folder of Tempest.CLI), MODLOADER_DIR (the folder
+# with the modloader-windows_*.dll of Tempest.Utils).
 # CARGO_BUILD_TARGET=aarch64-apple-darwin bundles for Apple silicon on an Intel Mac.
 # macOS signing: APPLE_SIGNING_IDENTITY (else ad-hoc); with
 # APPLE_NOTARY_PROFILE (a `notarytool store-credentials` profile) the app is
@@ -63,6 +65,16 @@ if [[ -z ${CLI_DIR:-} ]]; then
 	[[ $os == macos ]] && publish+=(-r "osx-$arch")
 	"${publish[@]}"
 fi
+# Not in the macOS app: codesign takes what is next to its programs for code, and can only sign a
+# Windows DLL with extended attributes, which copying the app may lose.
+modloader=()
+if [[ $os != macos ]]; then
+	if [[ -z ${MODLOADER_DIR:-} ]]; then
+		(cd "$repo/Tempest.Utils" && "${ZIG:-zig}" build -Doptimize=ReleaseSafe)
+		MODLOADER_DIR=$repo/Tempest.Utils/zig-out/bin
+	fi
+	modloader=("$MODLOADER_DIR/modloader-windows_x86_64.dll" "$MODLOADER_DIR/modloader-windows_x86.dll")
+fi
 
 stage=$out/stage
 rm -rf "$stage"
@@ -77,6 +89,7 @@ put_binaries() {
 	shopt -s nullglob
 	for lib in "$CLI_DIR"/*.dylib "$CLI_DIR"/*.so "$CLI_DIR"/*.dll; do cp "$lib" "$dir/"; done
 	shopt -u nullglob
+	[[ $os == macos ]] || cp "${modloader[@]}" "$dir/"
 	chmod +x "$dir/tempest-studio$exe" "$dir/upk$exe" "$dir/tempest$exe"
 }
 

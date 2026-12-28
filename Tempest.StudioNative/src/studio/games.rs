@@ -44,6 +44,53 @@ fn launcher_dir() -> Option<PathBuf> {
     }
 }
 
+/// The `tempest` CLI of the installed Launcher, found through what the Launcher sets up when it
+/// starts: its `tempest://` links on Windows, the `tempest` command elsewhere.
+pub fn launcher_cli() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let candidates = link_command().and_then(|c| cli_beside(&c)).into_iter();
+    #[cfg(not(windows))]
+    let candidates = {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let places = if cfg!(target_os = "macos") {
+            let app = "Applications/Tempest Launcher.app/Contents/Resources/binaries/tempest";
+            [PathBuf::from("/usr/local/bin/tempest"), Path::new("/").join(app), home.join(app)]
+        } else {
+            [home.join(".local/bin/tempest"), "/usr/local/bin/tempest".into(), "/opt/Tempest Launcher/resources/binaries/tempest".into()]
+        };
+        places.into_iter()
+    };
+    candidates.filter_map(|p| bundled_cli(&p)).next()
+}
+
+/// What `path` leads to, when that is the CLI inside a Launcher: other programs are called `tempest` too.
+fn bundled_cli(path: &Path) -> Option<PathBuf> {
+    // Resolved for the check only: Windows' `\\?\` form of a path is not for passing on.
+    let real = path.canonicalize().ok().filter(|p| p.is_file())?;
+    let folder = real.parent()?;
+    let inside = folder.file_name()? == "binaries" && folder.parent()?.file_name()?.eq_ignore_ascii_case("resources");
+    inside.then(|| if cfg!(windows) { path.to_path_buf() } else { real })
+}
+
+/// The CLI of the Launcher that `command` (`"C:\...\Tempest Launcher.exe" "%1"`) starts.
+#[cfg(any(windows, test))]
+fn cli_beside(command: &str) -> Option<PathBuf> {
+    let exe = command.trim().strip_prefix('"')?.split('"').next()?;
+    Some(Path::new(exe).parent()?.join("resources").join("binaries").join(if cfg!(windows) { "tempest.exe" } else { "tempest" }))
+}
+
+/// The command Windows runs for `tempest://` links.
+#[cfg(windows)]
+fn link_command() -> Option<String> {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CLASSES_ROOT, RRF_RT_REG_SZ};
+    let key: Vec<u16> = "tempest\\shell\\open\\command\0".encode_utf16().collect();
+    let mut text = [0u16; 2048];
+    let mut bytes = std::mem::size_of_val(&text) as u32;
+    // SAFETY: `key` ends in a zero, and `bytes` is the size of `text`; a longer value is an error.
+    let status = unsafe { RegGetValueW(HKEY_CLASSES_ROOT, key.as_ptr(), std::ptr::null(), RRF_RT_REG_SZ, std::ptr::null_mut(), text.as_mut_ptr().cast(), &mut bytes) };
+    (status == 0).then(|| String::from_utf16_lossy(&text[..bytes as usize / 2]).trim_end_matches('\0').to_string())
+}
+
 /// The instances of the Launcher's `settings.json` (`instances:<id>` keys
 /// holding JSON with `label`, `version` and `path`), the last launched first.
 pub fn launcher_games(settings: &str) -> Vec<Game> {
@@ -107,6 +154,41 @@ pub fn vdf_paths(vdf: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takes_only_the_cli_of_a_launcher() {
+        let root = std::env::temp_dir().join(format!("tempest-launcher-cli-{}", std::process::id()));
+        let name = if cfg!(windows) { "tempest.exe" } else { "tempest" };
+        let (launcher, other) = (root.join("Tempest Launcher"), root.join("bin"));
+        let cli = launcher.join("resources").join("binaries").join(name);
+        for file in [&cli, &other.join(name)] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        let command = format!("\"{}\" \"%1\"", launcher.join("Tempest Launcher.exe").display());
+        assert_eq!(cli_beside(&command).as_deref(), Some(cli.as_path()));
+        assert_eq!(cli_beside("nothing quoted"), None);
+        assert!(bundled_cli(&cli).is_some_and(|p| p.ends_with(Path::new("binaries").join(name))));
+        assert_eq!(bundled_cli(&other.join(name)), None);
+        assert_eq!(bundled_cli(&root.join("missing")), None);
+        // The command the Launcher links on macOS and Linux.
+        #[cfg(unix)]
+        {
+            let link = other.join("linked");
+            std::os::unix::fs::symlink(&cli, &link).unwrap();
+            assert_eq!(bundled_cli(&link), Some(cli.canonicalize().unwrap()));
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs an installed Launcher"]
+    fn finds_the_installed_launcher() {
+        let cli = launcher_cli().expect("no Launcher found");
+        let out = std::process::Command::new(&cli).args(["mod", "--help"]).output().unwrap();
+        println!("{}: {}", cli.display(), String::from_utf8_lossy(&out.stdout));
+        assert!(out.status.success());
+    }
 
     #[test]
     fn reads_launcher_instances_last_played_first() {
