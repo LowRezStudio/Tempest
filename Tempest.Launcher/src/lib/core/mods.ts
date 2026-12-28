@@ -415,14 +415,16 @@ export const enableMod = (gamePath: string, modName: string, onProgress?: PatchP
 export const disableMod = (gamePath: string, modName: string, onProgress?: PatchProgress) =>
 	runModCommand(["mod", "disable", gamePath, modName, "--json"], "disable mod", onProgress);
 
-export const migrateModsToV3 = async (
+/** Moves an instance's mods to V3 runtime loading, or back to V2, which patches the game's files. */
+export const migrateMods = async (
 	gamePath: string,
+	to: "v2" | "v3",
 	onProgress?: PatchProgress,
 ): Promise<ModMigrationResult> => {
 	const finish = beginModCommand(gamePath);
 	let successful = false;
 	try {
-		const args = ["mod", "migrate", gamePath, "--json"];
+		const args = ["mod", "migrate", gamePath, "--to", to, "--json"];
 		appendProcessLogs([`Running command: tempest ${args.join(" ")}`], false, "mods");
 		let partial = "";
 		const res = await createCommand(args).execute(

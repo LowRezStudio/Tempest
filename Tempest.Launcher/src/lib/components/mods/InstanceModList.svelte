@@ -30,7 +30,7 @@
 		createDisableModMutation,
 		createEnableModMutation,
 		createInstalledIconsQuery,
-		createMigrateModsToV3Mutation,
+		createMigrateModsMutation,
 		createModConfigsQuery,
 		createReorderModsMutation,
 	} from "$lib/queries/mods";
@@ -100,10 +100,11 @@
 	const unmigratedV2Count = $derived(
 		mods.filter((mod) => mod.Kind === "V2" && mod.Loader !== "V3").length,
 	);
+	const v3Count = $derived(mods.filter((mod) => mod.Loader === "V3").length);
 	const isV3Mode = $derived(
 		mods.length > 0 && unmigratedV2Count === 0 && mods.some((mod) => mod.Loader === "V3"),
 	);
-	const migrateMutation = createMigrateModsToV3Mutation();
+	const migrateMutation = createMigrateModsMutation();
 	const reorderMutation = createReorderModsMutation();
 	const reordering = $derived(reorderMutation.isPending);
 	let tbodyEl: HTMLTableSectionElement | undefined = $state();
@@ -136,16 +137,15 @@
 		},
 	});
 
-	async function runMigration() {
-		if (isMigrating || isRunning || unmigratedV2Count === 0) return;
+	async function runMigration(to: "v2" | "v3") {
+		const count = to === "v3" ? unmigratedV2Count : v3Count;
+		if (isMigrating || isRunning || count === 0) return;
 		try {
-			const res = await migrateMutation.mutateAsync({
-				gamePath,
-				count: unmigratedV2Count,
-			});
+			const res = await migrateMutation.mutateAsync({ gamePath, count, to });
 			addToast({ message: res.Message, tone: "success" });
 		} catch (error) {
-			addToast({ message: errorMessage(error), tone: "error" });
+			// Stays until dismissed: it can list the mods to remove first.
+			addToast({ message: errorMessage(error), tone: "error", duration: 0 });
 		}
 	}
 	let configOpen = $state(false);
@@ -326,7 +326,7 @@
 				<button
 					class="btn btn-primary btn-sm shrink-0"
 					disabled={isRunning}
-					onclick={runMigration}
+					onclick={() => runMigration("v3")}
 				>
 					{m.mods_migrate_action()}
 				</button>
@@ -439,6 +439,17 @@
 		{#if isV3Mode}
 			<p class="text-base-content/40 mt-2 text-center text-xs">
 				{m.mods_priority_hint()}
+			</p>
+			<p class="text-base-content/40 mt-2 text-center text-xs">
+				{m.mods_downgrade_hint()}
+				<button
+					class="link hover:text-base-content disabled:no-underline disabled:opacity-60"
+					title={m.mods_downgrade_tooltip()}
+					disabled={isMigrating || isRunning}
+					onclick={() => runMigration("v2")}
+				>
+					{m.mods_downgrade_action()}
+				</button>
 			</p>
 		{/if}
 		{#if isReady}

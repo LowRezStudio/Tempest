@@ -3,7 +3,7 @@ import {
 	disableMod,
 	installMod,
 	listMods,
-	migrateModsToV3,
+	migrateMods,
 	removeMod,
 	reorderMods,
 } from "$lib/core/mods";
@@ -183,18 +183,33 @@ export const createRemoveModMutation = () =>
 		removeMod(gamePath, modName, onProgress),
 	);
 
-export const createMigrateModsToV3Mutation = () =>
+export const createMigrateModsMutation = () =>
 	createMutation(() => ({
 		mutationKey: ["mods-edit"],
-		mutationFn: async ({ gamePath, count }: { gamePath: string; count: number }) => {
+		mutationFn: async ({
+			gamePath,
+			count,
+			to,
+		}: {
+			gamePath: string;
+			count: number;
+			to: "v2" | "v3";
+		}) => {
+			const title =
+				to === "v3"
+					? count === 1
+						? m.mods_migrating_title_one()
+						: m.mods_migrating_title({ count })
+					: count === 1
+						? m.mods_downgrading_title_one()
+						: m.mods_downgrading_title({ count });
 			const tracker = trackInstall(gamePath, {
-				name:
-					count === 1 ? m.mods_migrating_title_one() : m.mods_migrating_title({ count }),
+				name: title,
 				operation: "migrate",
 			});
 			let successful = false;
 			try {
-				const res = await migrateModsToV3(gamePath, tracker.setProgress);
+				const res = await migrateMods(gamePath, to, tracker.setProgress);
 				if (!res.Success) throw new Error(res.Message || "Migration failed");
 				successful = true;
 				return res;

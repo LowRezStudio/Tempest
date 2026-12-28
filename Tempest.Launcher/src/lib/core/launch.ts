@@ -24,6 +24,7 @@ import { watchAntivirusBlocks } from "./antivirus.svelte";
 import { createCommand, processArgs } from "./command";
 import { checkForCrash, watchGameLogFolders } from "./crash.svelte";
 import { fastStartupDisableList, fastStartupEnableList } from "./faststart";
+import { watchModsNotLoaded } from "./modsNotLoaded";
 import { launchArgs } from "./presets";
 import type { GameLogFolders } from "$ipc/contract";
 import type { Instance } from "$lib/types/instance";
@@ -326,6 +327,7 @@ const startGame = async (instance: Instance, noDlls: boolean, wait: () => Promis
 			if (launchState.process) void stopGameWindow(launchState.process);
 		},
 	});
+	watchModsNotLoaded(command, () => launchState.blocked);
 	command.on("close", () => {
 		launchState.closed = true;
 		if (launchState.childPid !== undefined) forgetProcess(launchState.childPid);
