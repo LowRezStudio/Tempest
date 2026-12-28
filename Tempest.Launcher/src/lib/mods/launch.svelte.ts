@@ -13,6 +13,11 @@ const requests = new Map<string, { controller: AbortController; promise: Promise
 
 export const isLaunchScheduled = (instanceId: string) => scheduled.has(instanceId);
 
+export const isInstanceMigrating = (gamePath: string) =>
+	pendingInstalls.value.some(
+		(item) => item.gamePath === gamePath && item.operation === "migrate",
+	);
+
 export const hasPendingModOperations = (gamePath: string) =>
 	(activeModCommands.get(gamePath) ?? 0) > 0 ||
 	pendingInstalls.value.some((item) => item.gamePath === gamePath) ||
@@ -58,6 +63,9 @@ export function launchAfterModOperations(
 	instance: Instance,
 	start: (wait: () => Promise<boolean>) => Promise<void>,
 ): Promise<void> {
+	if (isInstanceMigrating(instance.path)) {
+		return Promise.reject(new Error(m.launch_blocked_migrating()));
+	}
 	const existing = requests.get(instance.id);
 	if (existing) return existing.promise;
 	const controller = new AbortController();

@@ -6,6 +6,7 @@
 		Cpu,
 		ExternalLink,
 		FolderOpen,
+		Layers,
 		Palette,
 		RefreshCw,
 		Rocket,
@@ -30,22 +31,26 @@
 	import { manifestIdOf, runSetup, verifyFiles } from "$lib/core/instance-maintenance";
 	import versions from "$lib/data/versions.json";
 	import { relativeDate } from "$lib/mods/listing";
+	import { pendingInstalls } from "$lib/mods/pendingInstalls.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { getLocale } from "$lib/paraglide/runtime";
 	import { open as openDialog, openUrl } from "$lib/platform/api";
 	import { createEpicAccountsQuery } from "$lib/queries/epic";
 	import { createInstancePlatformsQuery } from "$lib/queries/instance";
-	import { createModsQuery } from "$lib/queries/mods";
+	import { createMigrateModsMutation, createModsQuery } from "$lib/queries/mods";
 	import { WIKI_BASE_URL } from "$lib/rigby/constants";
 	import { openEpicLogin } from "$lib/stores/epic.svelte";
 	import { updateInstance } from "$lib/stores/instance.svelte";
 	import { loginServers } from "$lib/stores/login-servers.svelte";
+	import { addToast } from "$lib/stores/ui.svelte";
 	import {
 		instancePlatforms,
+		modStorageFormats,
 		type AuthProvider,
 		type Instance,
 		type InstanceAuth,
 		type InstancePlatform,
+		type ModStorageFormat,
 	} from "$lib/types/instance";
 	import { parseArgs } from "$lib/utils/args";
 	import { getContrastColor, getInstanceColor } from "$lib/utils/color";
@@ -81,6 +86,7 @@
 		{ id: "general", title: m.settings_general(), icon: SlidersHorizontal },
 		{ id: "appearance", title: m.settings_appearance(), icon: Palette },
 		{ id: "launching", title: m.settings_launching(), icon: Rocket },
+		{ id: "mods", title: m.instance_mod_storage_title(), icon: Layers },
 		{ id: "maintenance", title: m.instance_maintenance(), icon: Wrench },
 		{ id: "remove", title: m.instance_remove_title(), icon: Trash, tone: "danger" },
 	]);
@@ -255,6 +261,54 @@
 	const modsQuery = createModsQuery(() => editPath);
 	const mods = $derived(modsQuery.data ?? []);
 	const enabledMods = $derived(mods.filter((mod) => mod.Enabled).length);
+	const unmigratedV2Count = $derived(
+		mods.filter((mod) => mod.Kind === "V2" && mod.Loader !== "V3").length,
+	);
+	const v3Count = $derived(mods.filter((mod) => mod.Loader === "V3").length);
+	const isMixedStorage = $derived(unmigratedV2Count > 0 && v3Count > 0);
+	const activeModStorage = $derived<ModStorageFormat | "mixed">(
+		isMixedStorage
+			? "mixed"
+			: v3Count > 0
+				? "v3"
+				: unmigratedV2Count > 0
+					? "v2"
+					: (instance.modStorageFormat ?? "v3"),
+	);
+	const modStorageLabels: Record<ModStorageFormat, { title: () => string; hint: () => string }> =
+		{
+			v3: { title: m.instance_mod_storage_v3, hint: m.instance_mod_storage_v3_hint },
+			v2: { title: m.instance_mod_storage_v2, hint: m.instance_mod_storage_v2_hint },
+		};
+	const migrateMutation = createMigrateModsMutation();
+	const isMigrating = $derived(
+		pendingInstalls.value.some(
+			(p) => p.gamePath === instance.path && p.operation === "migrate",
+		),
+	);
+
+	async function selectModStorage(target: ModStorageFormat) {
+		if (isMigrating || isRunning || phase !== "prepared") return;
+		const countToMigrate = target === "v3" ? unmigratedV2Count : v3Count;
+		if (countToMigrate === 0) {
+			if (instance.modStorageFormat !== target) {
+				updateInstance(instance.id, { modStorageFormat: target });
+			}
+			return;
+		}
+		try {
+			const res = await migrateMutation.mutateAsync({
+				gamePath: instance.path,
+				count: countToMigrate,
+				to: target,
+			});
+			updateInstance(instance.id, { modStorageFormat: target });
+			addToast({ message: res.Message, tone: "success" });
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			addToast({ message, tone: "error", duration: 0 });
+		}
+	}
 
 	// The Epic account picker needs the accounts the launcher holds.
 	const epicAccountsQuery = createEpicAccountsQuery();
@@ -726,6 +780,62 @@
 						/>
 						<p class="text-base-content/60 text-xs">{m.instance_space_separated()}</p>
 					</div>
+				</div>
+			</Panel>
+
+			<Panel {...tracker.panel("mods")}>
+				<div class="flex flex-col gap-2">
+					<div
+						class="grid gap-2 @md:grid-cols-2"
+						role="radiogroup"
+						aria-label={m.instance_mod_storage_title()}
+					>
+						{#each modStorageFormats as format (format)}
+							{@const active = activeModStorage === format}
+							{@const disabled = isMigrating || isRunning || phase !== "prepared"}
+							<button
+								type="button"
+								role="radio"
+								aria-checked={active}
+								{disabled}
+								class={[
+									"bg-base-100 rounded-field flex items-start gap-3 border p-3 text-left transition-colors",
+									active
+										? "border-primary ring-primary/20 ring-2"
+										: "border-base-300",
+									disabled && "opacity-50",
+									!disabled &&
+										!active &&
+										"hover:border-primary/50 cursor-pointer",
+								]}
+								onclick={() => void selectModStorage(format)}
+							>
+								<span
+									class={[
+										"flex size-8 shrink-0 items-center justify-center rounded-full transition-colors",
+										active
+											? "bg-primary/15 text-primary"
+											: "bg-base-300 text-base-content/60",
+									]}><Layers size={16} /></span
+								>
+								<span class="min-w-0 flex-1">
+									<span class="block text-sm font-medium">
+										{modStorageLabels[format].title()}
+									</span>
+									<span class="text-base-content/60 block text-xs">
+										{modStorageLabels[format].hint()}
+									</span>
+								</span>
+								<Check
+									size={14}
+									class={["mt-1 shrink-0", active ? "text-primary" : "invisible"]}
+								/>
+							</button>
+						{/each}
+					</div>
+					{#if isMixedStorage}
+						<p class="text-warning text-xs">{m.instance_mod_storage_mixed()}</p>
+					{/if}
 				</div>
 			</Panel>
 

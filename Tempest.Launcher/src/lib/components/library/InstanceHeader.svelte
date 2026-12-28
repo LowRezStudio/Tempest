@@ -11,7 +11,11 @@
 	} from "@lucide/svelte";
 	import { Tabs } from "bits-ui";
 	import { activePreset, launchArgs } from "$lib/core/presets";
-	import { cancelScheduledLaunch, isLaunchScheduled } from "$lib/mods/launch.svelte";
+	import {
+		cancelScheduledLaunch,
+		isInstanceMigrating,
+		isLaunchScheduled,
+	} from "$lib/mods/launch.svelte";
 	import { relativeDate } from "$lib/mods/listing";
 	import { m } from "$lib/paraglide/messages";
 	import { openPath } from "$lib/platform/api";
@@ -62,9 +66,11 @@
 	const kill = createKillGameMutation();
 	const busy = $derived(launch.isPending || kill.isPending);
 	const scheduled = $derived(isLaunchScheduled(instance.id));
+	const migrating = $derived(isInstanceMigrating(instance.path));
 	const selectedPreset = $derived(activePreset(instance));
 
 	const playLabel = $derived.by(() => {
+		if (migrating) return m.common_migrating();
 		if (scheduled) return m.common_waiting_for_mods();
 		if (phase === "setup") return m.common_setting_up();
 		if (launch.isPending) return m.common_launching();
@@ -205,12 +211,18 @@
 				class="btn min-w-32"
 				class:btn-success={!running}
 				class:btn-error={running}
-				disabled={!scheduled && (busy || (!running && phase !== "prepared"))}
-				aria-busy={busy || phase === "setup"}
-				title={scheduled ? m.common_cancel_scheduled_launch() : undefined}
+				disabled={migrating || (!scheduled && (busy || (!running && phase !== "prepared")))}
+				aria-busy={busy || migrating || phase === "setup"}
+				title={migrating
+					? m.launch_blocked_migrating()
+					: scheduled
+						? m.common_cancel_scheduled_launch()
+						: undefined}
 				onclick={toggle}
 			>
-				{#if scheduled}
+				{#if migrating}
+					<span class="loading loading-spinner loading-xs"></span>
+				{:else if scheduled}
 					<Square size={16} />
 				{:else if busy || phase === "setup"}
 					<span class="loading loading-spinner loading-xs"></span>

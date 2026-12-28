@@ -24,6 +24,10 @@ export const instancePlatforms = ["Win64", "Win32"] as const satisfies readonly 
 
 export type InstancePlatform = (typeof instancePlatforms)[number];
 
+export const modStorageFormats = ["v3", "v2"] as const;
+
+export type ModStorageFormat = (typeof modStorageFormats)[number];
+
 export type LaunchPreset = {
 	id: string;
 	title: string;
@@ -62,6 +66,8 @@ export type Instance = {
 	launchOptions: InstanceLaunchOptions;
 	state: InstanceState;
 	color?: string;
+	/** Preferred mod storage format for this instance; absent defaults to V3. */
+	modStorageFormat?: ModStorageFormat;
 	/** Unix ms of the last launch; missing for instances not launched since it was tracked. */
 	lastPlayedAt?: number;
 };

@@ -4,7 +4,11 @@
 	import PopoverMenuItem from "$lib/components/ui/PopoverMenuItem.svelte";
 	import { stopGameWindow } from "$lib/core/launch";
 	import { activePreset } from "$lib/core/presets";
-	import { cancelScheduledLaunch, isLaunchScheduled } from "$lib/mods/launch.svelte";
+	import {
+		cancelScheduledLaunch,
+		isInstanceMigrating,
+		isLaunchScheduled,
+	} from "$lib/mods/launch.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { createLaunchGameMutation } from "$lib/queries/core";
 	import { processesList } from "$lib/stores/processes.svelte";
@@ -36,7 +40,8 @@
 
 	let windows = $derived(processesList.value.filter((p) => p.instance.id === instance.id));
 	const scheduled = $derived(isLaunchScheduled(instance.id));
-	let disabled = $derived(!scheduled && (busy || launchMutation.isPending));
+	const migrating = $derived(isInstanceMigrating(instance.path));
+	let disabled = $derived(migrating || (!scheduled && (busy || launchMutation.isPending)));
 
 	const formatTime = (timestamp: number) =>
 		new Date(timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });

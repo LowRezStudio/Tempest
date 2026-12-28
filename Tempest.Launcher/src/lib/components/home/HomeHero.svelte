@@ -18,7 +18,11 @@
 	import InstanceSessionControls from "$lib/components/library/InstanceSessionControls.svelte";
 	import maps from "$lib/data/maps.json";
 	import { browseFilter } from "$lib/mods/browse.svelte";
-	import { cancelScheduledLaunch, isLaunchScheduled } from "$lib/mods/launch.svelte";
+	import {
+		cancelScheduledLaunch,
+		isInstanceMigrating,
+		isLaunchScheduled,
+	} from "$lib/mods/launch.svelte";
 	import { relativeDate } from "$lib/mods/listing";
 	import { m } from "$lib/paraglide/messages";
 	import { createKillGameMutation, createLaunchGameMutation } from "$lib/queries/core";
@@ -87,8 +91,10 @@
 	const kill = createKillGameMutation();
 	const busy = $derived(launch.isPending || kill.isPending);
 	const scheduled = $derived(!!instance && isLaunchScheduled(instance.id));
+	const migrating = $derived(!!instance && isInstanceMigrating(instance.path));
 
 	const playLabel = $derived.by(() => {
+		if (migrating) return m.common_migrating();
 		if (scheduled) return m.common_waiting_for_mods();
 		if (settingUp) return m.common_setting_up();
 		if (launch.isPending) return m.common_launching();
@@ -239,12 +245,18 @@
 						class="btn min-w-32"
 						class:btn-success={!running}
 						class:btn-error={running}
-						disabled={!scheduled && (busy || settingUp)}
-						aria-busy={busy || settingUp}
-						title={scheduled ? m.common_cancel_scheduled_launch() : undefined}
+						disabled={migrating || (!scheduled && (busy || settingUp))}
+						aria-busy={busy || migrating || settingUp}
+						title={migrating
+							? m.launch_blocked_migrating()
+							: scheduled
+								? m.common_cancel_scheduled_launch()
+								: undefined}
 						onclick={toggle}
 					>
-						{#if scheduled}
+						{#if migrating}
+							<span class="loading loading-spinner loading-xs"></span>
+						{:else if scheduled}
 							<Square size={16} />
 						{:else if busy || settingUp}
 							<span class="loading loading-spinner loading-xs"></span>

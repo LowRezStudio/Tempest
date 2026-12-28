@@ -10,7 +10,11 @@
 		Square,
 	} from "@lucide/svelte";
 	import PaladinsIcon from "$lib/components/ui/PaladinsIcon.svelte";
-	import { cancelScheduledLaunch, isLaunchScheduled } from "$lib/mods/launch.svelte";
+	import {
+		cancelScheduledLaunch,
+		isInstanceMigrating,
+		isLaunchScheduled,
+	} from "$lib/mods/launch.svelte";
 	import { relativeDate } from "$lib/mods/listing";
 	import { m } from "$lib/paraglide/messages";
 	import { createKillGameMutation, createLaunchGameMutation } from "$lib/queries/core";
@@ -54,6 +58,7 @@
 	const kill = createKillGameMutation();
 	const busy = $derived(launch.isPending || kill.isPending);
 	const scheduled = $derived(isLaunchScheduled(instance.id));
+	const migrating = $derived(isInstanceMigrating(instance.path));
 
 	const badge = $derived.by(() => {
 		if (running) return { label: m.library_badge_running(), tone: "badge-success" };
@@ -197,12 +202,18 @@
 				class="btn btn-sm min-w-24"
 				class:btn-success={!running}
 				class:btn-error={running}
-				disabled={!scheduled && (busy || phase === "setup")}
-				aria-busy={busy}
-				title={scheduled ? m.common_cancel_scheduled_launch() : undefined}
+				disabled={migrating || (!scheduled && (busy || phase === "setup"))}
+				aria-busy={busy || migrating}
+				title={migrating
+					? m.launch_blocked_migrating()
+					: scheduled
+						? m.common_cancel_scheduled_launch()
+						: undefined}
 				onclick={toggle}
 			>
-				{#if scheduled}
+				{#if migrating}
+					<span class="loading loading-spinner loading-xs"></span>
+				{:else if scheduled}
 					<Square size={14} />
 				{:else if busy || phase === "setup"}
 					<span class="loading loading-spinner loading-xs"></span>
@@ -211,13 +222,15 @@
 				{:else}
 					<Play size={14} />
 				{/if}
-				{scheduled
-					? m.common_waiting_for_mods()
-					: running
-						? windows.length > 1
-							? m.sessions_stop_all()
-							: m.common_stop()
-						: m.common_play()}
+				{migrating
+					? m.common_migrating()
+					: scheduled
+						? m.common_waiting_for_mods()
+						: running
+							? windows.length > 1
+								? m.sessions_stop_all()
+								: m.common_stop()
+							: m.common_play()}
 			</button>
 		{:else if phase === "paused" && download}
 			<button class="btn btn-sm min-w-24" onclick={() => restoreQueue.resume(download.id)}>

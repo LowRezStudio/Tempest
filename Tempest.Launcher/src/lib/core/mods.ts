@@ -1,6 +1,7 @@
 import { beginModCommand } from "$lib/mods/pendingInstalls.svelte";
 import { fetch as httpFetch, invoke, listen } from "$lib/platform/api";
 import { getQueryClient } from "$lib/queries/client";
+import { instanceMap } from "$lib/stores/instance.svelte";
 import { appendProcessLogs } from "$lib/stores/processes.svelte";
 import { modRepositoryURL } from "$lib/stores/settings.svelte";
 import { reportAntivirusBlocks } from "./antivirus.svelte";
@@ -347,6 +348,14 @@ async function executeModCommand(
 	}
 }
 
+const normalizePath = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
+
+const modLoaderForGamePath = (gamePath: string) => {
+	const target = normalizePath(gamePath);
+	return Object.values(instanceMap.value).find((i) => i?.path && normalizePath(i.path) === target)
+		?.modStorageFormat;
+};
+
 export const installMod = (
 	gamePath: string,
 	modFile: string,
@@ -358,6 +367,8 @@ export const installMod = (
 	priority?: "above" | "below",
 ): Promise<ModInstallResult> => {
 	const args = ["mod", "install", gamePath, modFile];
+	const loader = modLoaderForGamePath(gamePath);
+	if (loader === "v2") args.push("--loader", "v2");
 	if (replace) args.push("--replace");
 	if (priority) args.push("--priority", priority);
 	if (defer) args.push("--defer");
