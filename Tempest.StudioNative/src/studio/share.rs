@@ -46,6 +46,21 @@ fn place_words(at: &str) -> String {
         .join(", ")
 }
 
+/// A question's place (`/row/DATA_SET_EFFECTS/0/VALUE`) the way a comparison
+/// writes it (`DATA_SET_EFFECTS[0].VALUE`).
+fn place_of(at: &str) -> String {
+    let mut o = String::new();
+    for p in at.trim_start_matches("/row/").trim_start_matches('/').split('/') {
+        if !o.is_empty() && p.parse::<usize>().is_ok() {
+            o += &format!("[{p}]");
+        } else {
+            o += if o.is_empty() { "" } else { "." };
+            o += p;
+        }
+    }
+    o
+}
+
 /// A file's name, and where it is when that says more.
 fn file_names(path: &str) -> (String, String) {
     path.rsplit_once('/').map_or((path.to_string(), String::new()), |(_, n)| (n.to_string(), path.to_string()))
@@ -594,7 +609,7 @@ impl Studio {
             let clashes = c["clashes"].as_array().cloned().unwrap_or_default();
             for k in &clashes {
                 let at = k["at"].as_str().unwrap_or_default().to_string();
-                let field = at.trim_start_matches("/row/").trim_start_matches('/').replace('/', ".");
+                let field = place_of(&at);
                 let was = if k["base"].is_null() { "Was not there before".to_string() } else { format!("Was {}", short(&k["base"])) };
                 let pick = |side: &'static str, title: String, cx: &mut Context<Self>| {
                     let v = &k[side];
@@ -605,7 +620,7 @@ impl Studio {
                 q = q.child(
                     v_flex()
                         .gap_1()
-                        .child(h_flex().flex_wrap().gap_2().child(div().text_sm().child(place_words(&field))).child(div().text_xs().font_family(ui::mono()).text_color(theme.muted_foreground).child(field.clone())).child(div().text_xs().text_color(theme.muted_foreground).child(was)))
+                        .child(h_flex().flex_wrap().gap_2().child(div().text_sm().child(place_words(&field))).child(div().text_xs().font_family(ui::mono()).text_color(theme.muted_foreground).child(field.clone())).child(div().text_xs().min_w_0().whitespace_normal().text_color(theme.muted_foreground).child(was)))
                         .child(h_flex().items_stretch().gap_2().child(mine).child(other)),
                 );
                 n += 1;
@@ -719,6 +734,7 @@ mod tests {
     fn places_in_words() {
         assert_eq!(place_words("HIT_POINTS"), "Hit points");
         assert_eq!(place_words("DATA_SET_BOT_DEVICES[3].DEVICE_ID"), "Bot devices 4, Device id");
+        assert_eq!([place_of("/row/PRICE"), place_of("/name"), place_of("/row/DATA_SET_EFFECTS/0/BASE_VALUE")], ["PRICE", "name", "DATA_SET_EFFECTS[0].BASE_VALUE"]);
         assert_eq!(place_words("SizeX"), "SizeX");
         assert_eq!(place_words("[0].X"), "1, X");
     }

@@ -373,8 +373,18 @@ impl Clash {
     }
 }
 
-/// Three-way merge of JSON: objects field by field, anything else as a
-/// whole. `choose` answers for a place both changed; without an answer it is
+/// Whether two lists hold the same things in the same order, by their IDs: the
+/// rows inside a row (a card's effects). Then they merge field by field too.
+fn same_things(a: &[J], b: &[J]) -> bool {
+    let ids = |v: &J| -> Option<Vec<(String, J)>> {
+        let ids: Vec<_> = v.as_object()?.iter().filter(|(k, _)| k.ends_with("_ID")).map(|(k, v)| (k.clone(), v.clone())).collect();
+        (!ids.is_empty()).then_some(ids)
+    };
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| ids(a).is_some_and(|i| Some(i) == ids(b)))
+}
+
+/// Three-way merge of JSON: objects field by field, lists of the same things
+/// one by one, anything else as a whole. `choose` answers for a place both changed; without an answer it is
 /// returned as a clash and holds my value.
 pub fn merge3(base: Option<&J>, mine: Option<&J>, theirs: Option<&J>, at: &str, choose: &dyn Fn(&str) -> Option<Side>, clashes: &mut Vec<Clash>) -> Option<J> {
     if mine == theirs || base == theirs {
@@ -406,6 +416,13 @@ pub fn merge3(base: Option<&J>, mine: Option<&J>, theirs: Option<&J>, at: &str, 
             }
         }
         return Some(J::Object(out));
+    }
+    if let (Some(J::Array(m)), Some(J::Array(t))) = (mine, theirs) {
+        let b = base.and_then(J::as_array);
+        // A base with other things in it: one of us may have moved or replaced some.
+        if same_things(m, t) && b.is_none_or(|b| same_things(b, m)) {
+            return Some(J::Array((0..m.len()).filter_map(|i| merge3(b.map(|b| &b[i]), m.get(i), t.get(i), &format!("{at}/{i}"), choose, clashes)).collect()));
+        }
     }
     match choose(at) {
         Some(Side::Mine) => mine.cloned(),
@@ -748,6 +765,31 @@ mod tests {
         assert_eq!(c, ["/row/c"]);
         let (v, c) = merge(b.clone(), json!({ "row": { "a": 1, "b": 2 } }), b);
         assert_eq!((v, c.len()), (json!({ "row": { "a": 1, "b": 2 } }), 0));
+    }
+
+    #[test]
+    fn rows_in_a_row_merge() {
+        let e = |id: u32, v: f64, s: f64| json!({ "EFFECT_ID": id, "VALUE": v, "SCALE": s });
+        let of = |l: Vec<J>| json!({ "row": { "E": l } });
+        let b = of(vec![e(1, 0.5, 1.0), e(2, 3.0, 1.0)]);
+        // Different fields, and different ones of them: both are kept.
+        let (v, c) = merge(b.clone(), of(vec![e(1, 2.0, 1.0), e(2, 3.0, 1.0)]), of(vec![e(1, 0.5, 4.0), e(2, 5.0, 1.0)]));
+        assert_eq!((v, c.len()), (of(vec![e(1, 2.0, 4.0), e(2, 5.0, 1.0)]), 0));
+        // The same one: a question about that value alone.
+        let (m, t) = (of(vec![e(1, 2.0, 1.0), e(2, 3.0, 1.0)]), of(vec![e(1, 1.5, 1.0), e(2, 3.0, 1.0)]));
+        assert_eq!(merge(b.clone(), m.clone(), t.clone()).1, ["/row/E/0/VALUE"]);
+        let mut c = Vec::new();
+        assert_eq!(merge3(Some(&b), Some(&m), Some(&t), "", &|at| (at == "/row/E/0/VALUE").then_some(Side::Theirs), &mut c), Some(t.clone()));
+        // Without a base too.
+        assert_eq!((merge3(None, Some(&m), Some(&t), "", &|_| None, &mut c), c[0].at.as_str(), c.len()), (Some(m.clone()), "/row/E/0/VALUE", 1));
+        // One removed, replaced or moved some: the list as a whole.
+        for other in [vec![e(1, 0.5, 1.0)], vec![e(1, 0.5, 1.0), e(9, 3.0, 1.0)], vec![e(2, 3.0, 1.0), e(1, 0.5, 1.0)]] {
+            assert_eq!(merge(b.clone(), m.clone(), of(other)).1, ["/row/E"]);
+        }
+        // Both made the same list of something else out of it.
+        assert_eq!(merge(b, of(vec![e(7, 1.0, 1.0)]), of(vec![e(7, 2.0, 1.0)])).1, ["/row/E"]);
+        // Plain values have no identity.
+        assert_eq!(merge(json!([1, 2]), json!([1, 3]), json!([4, 2])).1, [""]);
     }
 
     #[test]
