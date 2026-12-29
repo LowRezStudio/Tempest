@@ -616,7 +616,8 @@ impl Studio {
                 let shown = if all { sides.len() } else { SHOWN };
                 let of = |side: &'static str, gone: bool| {
                     let mut b = v_flex().gap_1();
-                    if let Some(i) = self.shared.pictures.get(&(path.clone(), side.to_string())) {
+                    let picture = self.shared.pictures.get(&(path.clone(), side.to_string()));
+                    if let Some(i) = picture {
                         b = b.child(gpui::img(i.clone()).max_w(px(PICTURE)).max_h(px(PICTURE)).rounded_md().object_fit(gpui::ObjectFit::Contain));
                     }
                     if gone {
@@ -635,7 +636,7 @@ impl Studio {
                                 .child(div().flex_1().min_w_0().whitespace_normal().child(if s["base"].is_null() { text } else { format!("{} → {text}", short(&s["base"])) })),
                         );
                     }
-                    if any { b } else { b.child(ui::hint(if sides.is_empty() { "What is in it cannot be shown here." } else { "No other field changed." }, &theme)) }
+                    if any || (sides.is_empty() && picture.is_some()) { b } else { b.child(ui::hint(if sides.is_empty() { "What is in it cannot be shown here." } else { "No other field changed." }, &theme)) }
                 };
                 let gone = |side: &str| matches!(c[side].as_str(), Some("deleted" | "none"));
                 let (a, b) = (of("mine", gone("mine")), of("theirs", gone("theirs")));
