@@ -213,7 +213,7 @@ impl MovieEditor {
             Node::Texts => {
                 let texts = self.info["texts"].as_array().cloned().unwrap_or_default();
                 if texts.is_empty() {
-                    out = out.child(div().p_2().text_color(theme.muted_foreground).child("No edit-text fields; the UI's texts come from the language files (Game data view) or from scripts."));
+                    out = out.child(div().p_2().text_color(theme.muted_foreground).child("No edit-text fields; the UI's texts come from the language files (All data tables) or from scripts."));
                 }
                 out = out.child(h_flex().gap_2().px_1().py_0p5().font_family(crate::studio::ui::mono()).text_color(theme.muted_foreground).child(div().w(px(50.0)).child("id")).child(div().w(px(160.0)).child("variable")).child(div().w(px(140.0)).child("font")).child("initial text"));
                 for t in &texts {

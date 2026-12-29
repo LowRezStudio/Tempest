@@ -21,7 +21,14 @@ impl Studio {
     fn label_of(&self, place: &Place) -> String {
         match place {
             Place::Home => "Start".into(),
-            Place::Champions(id) => id
+            Place::Items => "Items & cards".into(),
+            Place::Item { id, .. } => self.items.as_ref().and_then(|i| i.name_of(*id)).unwrap_or_else(|| "Items & cards".into()),
+            Place::Menus => "Menus & HUD".into(),
+            Place::Share(super::versions::ShareTab::History) => "History".into(),
+            Place::Share(super::versions::ShareTab::Version(id)) => self.shared.versions.commit(id).map(super::versions::title).unwrap_or_else(|| "Version".into()),
+            Place::Share(super::versions::ShareTab::Questions) => "Choose what to keep".into(),
+            Place::Share(_) => "Share".into(),
+            Place::Champions(id, _) => id
                 .and_then(|id| u64::try_from(id).ok())
                 .and_then(|id| self.champions.as_ref()?.all().iter().find(|c| c.id == id).map(|c| c.name.clone()))
                 .unwrap_or_else(|| "Champions".into()),
@@ -40,7 +47,9 @@ impl Studio {
                 Some(p) => file_name(p).trim_end_matches(".pck").to_string(),
                 None => "Sounds".into(),
             },
-            Place::Mod => "Mod".into(),
+            Place::Mod(super::cooker::ModTab::Changes) => "Changes".into(),
+            Place::Mod(_) => "Details & publish".into(),
+            Place::Map { path, .. } if path.is_empty() => "Maps".into(),
             Place::Map { path, view, .. } => format!("{}{}", file_name(path).trim_end_matches(".upk"), if view == "scene" { String::new() } else { format!(" · {view}") }),
         }
     }

@@ -278,6 +278,71 @@ impl Server {
         Ok(json!({ "resource": resource, "width": width, "height": height, "path": path, "index": index }))
     }
 
+    /// `mcts.thumbs {items?: [id], bots?: [id], objects?: [path], maxSize?}` → `{key: {png, path, index}}`: the
+    /// icon of each item (an item id), the portrait of each champion (`bot:<id>`, its default skin's
+    /// icon) and each texture asked for by path, at most `maxSize` wide. What has no picture is left out.
+    pub(super) fn mcts_thumbs(&mut self, p: &J) -> Res<J> {
+        let max = opt_u(p, "maxSize").unwrap_or(96) as u32;
+        let ids = |k: &str| -> Vec<u64> { p.get(k).and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.as_u64()).collect() };
+        let mut wanted: Vec<(String, String)> = Vec::new();
+        let items = ids("items");
+        if !items.is_empty() {
+            let icons = self.mcts()?.icons(&json!({ "items": items }))?;
+            wanted.extend(icons["items"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))));
+        }
+        for bot in ids("bots") {
+            let icons = self.mcts()?.icons(&json!({ "bot": bot }))?;
+            if let Some(name) = icons["defaultSkin"].as_u64().and_then(|d| icons["items"][d.to_string()].as_str()) {
+                wanted.push((format!("bot:{bot}"), name.to_string()));
+            }
+        }
+        wanted.extend(p.get("objects").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.as_str()).map(|o| (o.to_string(), o.to_string())));
+        let mut out = Map::new();
+        for (k, resource) in wanted {
+            if let Ok((png, path, index)) = self.thumb(&resource, max) {
+                out.insert(k, json!({ "png": self.bins.add(png), "path": path, "index": index }));
+            }
+        }
+        Ok(J::Object(out))
+    }
+
+    /// A resource's picture as a PNG at most `max` wide, a texture or the one a movie draws, and
+    /// the package and export holding it.
+    fn thumb(&mut self, resource: &str, max: u32) -> Res<(Vec<u8>, String, usize)> {
+        let object = resource_object(resource).ok_or("no picture")?;
+        // `SkinIcon_Cassie.…` is in CASSIE_UI_ASSETS_SF: found without the index of every package.
+        let own = object.split('.').next().and_then(|g| g.split_once('_')).map(|(_, who)| format!("{who}_UI_ASSETS_SF"));
+        let own = own.and_then(|n| self.packages.iter().find(|w| w.name.eq_ignore_ascii_case(&n)).map(|w| w.path.to_string_lossy().to_string()));
+        let mut at = None;
+        if let Some(path) = own {
+            at = at_path(self.editor(&path)?, &object).map(|i| (path, i));
+        }
+        let (path, index) = match at {
+            Some(at) => at,
+            None => {
+                self.index_all();
+                let owners = self.path_owners();
+                let name = index_lookup(&owners, &self.packages, &object).ok_or("in no package")?;
+                let path = self.package_file(&name).ok_or("in no package")?;
+                let i = at_path(self.editor(&path)?, &object).ok_or("the object is gone")?;
+                (path, i)
+            }
+        };
+        let index = if resource.to_ascii_lowercase().ends_with(".swf") {
+            let ed = self.editor(&path)?;
+            let m = Movie::parse(&ed.with_object(index, media::swf_export)??)?;
+            let (_, img) = main_image(&m).ok_or("the movie draws no single picture")?;
+            beside(ed, index, image_object(&img))?
+        } else {
+            index
+        };
+        let o = self.texture_object(&path, index)?;
+        let db = self.db()?;
+        let src = self.src.as_ref().ok_or("no workspace")?;
+        let ed = self.editors.get(&key(&path)).ok_or("not open")?;
+        Ok((texture_ops::export_png_thumb(db, &ed.pkg, &ed.name, src, index, &o, max)?, path, index))
+    }
+
     /// `mcts.create` with a picture already in the packages: taken out again when the rows fail.
     fn create_with(&mut self, p: &J, picture: Picture) -> Res<J> {
         let mut q = p.clone();

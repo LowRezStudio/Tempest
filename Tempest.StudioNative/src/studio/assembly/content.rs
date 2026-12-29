@@ -425,7 +425,7 @@ impl Assembly {
                 .child(
                     v_flex()
                         .gap_2()
-                        .child(div().text_xs().text_color(theme.muted_foreground).child("Writes a launcher mod folder: manifest.toml, the rows this session added or changed in assembly.dat and the language files as deltas (the launcher applies them over the game's files, so other content mods keep working), paserver.json for a new champion, and for new devices UnrealScript class stubs with Lua handlers. Build it with the Mod view or `tempest mod pack`."))
+                        .child(div().text_xs().text_color(theme.muted_foreground).child("Writes a launcher mod folder: manifest.toml, the rows this session added or changed in assembly.dat and the language files as deltas (the launcher applies them over the game's files, so other content mods keep working), paserver.json for a new champion, and for new devices UnrealScript class stubs with Lua handlers. Build it with `tempest mod pack`."))
                         .child(row("Id", &id))
                         .child(row("Name", &name))
                         .child(row("Version", &version))

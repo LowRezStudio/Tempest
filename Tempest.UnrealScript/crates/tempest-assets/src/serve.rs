@@ -40,6 +40,8 @@ use crate::mcts;
 use crate::pathindex::{self, path_hash, Owners, SearchIndex};
 
 mod content;
+mod project_calls;
+mod project_diff;
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
@@ -142,6 +144,8 @@ pub struct Server {
     /// what it was made from: a project autosaves after every edit, and only
     /// the packages that changed since are compared again.
     twrk_deltas: HashMap<String, (TwrkStamp, Result<Vec<u8>, String>)>,
+    /// The open mod project's folder (`project.*`).
+    project: project_calls::Project,
     /// Makes a GPU ray tracer for path-traced light bakes (set by a host
     /// with a GPU, [`Server::set_tracer_factory`]; else the CPU traces).
     tracer_factory: Option<Box<crate::lightbake::trace::TracerFactory>>,
@@ -329,7 +333,7 @@ impl Server {
             cook_cache: HashMap::new(),
             holds_cache: HashMap::new(),
             packed_cache: HashMap::new(),
-            compression: crate::delta::Compression::Small, out: std::io::stdout(), on_event: None, wwise: None, pck_edits: HashMap::new(), twrk_deltas: HashMap::new(), tracer_factory: None, mcts_rev: 0, twrk_marshals: HashMap::new(), ak_names: None, sound_owners: None, mcts: None, bins: BinSink::default(),
+            compression: crate::delta::Compression::Small, out: std::io::stdout(), on_event: None, wwise: None, pck_edits: HashMap::new(), twrk_deltas: HashMap::new(), project: Default::default(), tracer_factory: None, mcts_rev: 0, twrk_marshals: HashMap::new(), ak_names: None, sound_owners: None, mcts: None, bins: BinSink::default(),
             swf_cache: None, swf_embeds: HashMap::new(), swf_libs: HashMap::new(), swf_subset_cache: HashMap::new() }
     }
 
@@ -800,6 +804,15 @@ impl Server {
             }
             "twrk.read" => Ok(crate::twrk::summary(&crate::twrk::Reader::open(Path::new(s(p, "path")?))?.manifest)),
             "twrk.apply" => self.twrk_apply(p),
+            "project.read" => self.project_read(p),
+            "project.open" => self.project_open(p),
+            "project.save" => self.project_save(p),
+            "project.status" => self.project_status(),
+            "project.close" => self.project_close(),
+            "project.check" => self.project_check(),
+            "project.convert" => self.project_convert(p),
+            "project.merge" => self.project_merge(p),
+            "project.diff" => self.project_diff(p),
             "delta.info" => {
                 let d = crate::delta::Delta::read(s(p, "file")?)?;
                 Ok(json!({ "kind": d.kind(), "target": d.target(), "header": d.header }))
@@ -832,6 +845,9 @@ impl Server {
             "mcts.currencies" => Ok(self.mcts()?.currencies_json()?),
             "mcts.setSale" => Ok(self.mcts_mut()?.set_sale(p)?),
             "mcts.picture" => self.mcts_picture(p),
+            "mcts.thumbs" => self.mcts_thumbs(p),
+            "mcts.catalog" => Ok(self.mcts_mut()?.catalog()?),
+            "mcts.thing" => Ok(self.mcts_mut()?.thing(p)?),
             "mcts.serverRows" => Ok(self.mcts()?.server_rows(p)?),
             "mcts.vendor" => Ok(self.mcts()?.vendor()?),
             "mcts.vendorAdd" => Ok(self.mcts_mut()?.vendor_add(p)?),

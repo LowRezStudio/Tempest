@@ -1691,7 +1691,7 @@ impl MovieEditor {
                     ),
             );
         } else if dirty {
-            bar = bar.child(sep()).child(Button::new("mv-mod").xsmall().label("Build mod").tooltip("Open Mod: your package changes ship as a delta (only the changed objects)").on_click(cx.listener(|this, _, window, cx| {
+            bar = bar.child(sep()).child(Button::new("mv-mod").xsmall().label("See your changes").tooltip("Open Changes: what you changed ships as a delta (only the changed objects)").on_click(cx.listener(|this, _, window, cx| {
                 let studio = this.studio.clone();
                 window.defer(cx, move |window, cx| {
                     let _ = studio.update(cx, |s, cx| s.set_view(super::View::Mod, window, cx));

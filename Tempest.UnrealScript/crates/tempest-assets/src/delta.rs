@@ -119,6 +119,8 @@ pub enum Compression {
     #[default]
     Small,
     Fast,
+    /// Not compressed (a mod project's edit files, `split`).
+    None,
 }
 
 impl Compression {
@@ -152,6 +154,7 @@ pub fn pack_with(bytes: &[u8], c: Compression) -> Vec<u8> {
     match c {
         Compression::Small => pack(bytes),
         Compression::Fast => pack_fast(bytes),
+        Compression::None => bytes.to_vec(),
     }
 }
 
@@ -1221,7 +1224,7 @@ pub fn create(db: &ClassDb, base: Base, edited: &Package, target: &str) -> Resul
 /// The summary of a shared object file: what parsing needs (versions, flags),
 /// nothing that names the package it came from, so the same object gives the
 /// same bytes wherever it was cooked.
-fn shared_summary(from: &tempest_upk::Summary) -> tempest_upk::Summary {
+pub(crate) fn shared_summary(from: &tempest_upk::Summary) -> tempest_upk::Summary {
     let mut s = from.clone();
     s.folder_name = "None".into();
     s.guid = Default::default();
@@ -1389,7 +1392,10 @@ pub fn create_with(db: &ClassDb, base: Base, edited: &Package, target: &str, opt
         // could not type) keeps raw bytes, and references inside raw bytes
         // cannot be remapped: the delta would carry this package's indices.
         if let Parsed::Object(o) = &p {
-            if o.class.is_none() && !o.properties.is_empty() {
+            // A level's class is native and in no package; its properties and
+            // what follows them are read all the same.
+            let read = matches!(o.native, crate::object::Native::Level(_)) && !o.has_raw_values();
+            if o.class.is_none() && !o.properties.is_empty() && !read {
                 let class = edited.class_name_of(PackageIndex::export(i));
                 if !unknown_classes.contains(&class) {
                     unknown_classes.insert(class.clone());
@@ -1713,7 +1719,7 @@ pub fn apply(db: &ClassDb, ed: &mut Editor, delta: &Delta, phase: Phase) -> Resu
 /// from it into the target) needs every name inside it remapped; a property
 /// left raw would keep the other table's indices and name the wrong things
 /// (`VectorParameterValues` naming `add_jump`), so it is refused.
-fn ensure_decoded(p: &Parsed, pkg: &Package, what: &str) -> Result<()> {
+pub(crate) fn ensure_decoded(p: &Parsed, pkg: &Package, what: &str) -> Result<()> {
     let Parsed::Object(o) = p else { return Ok(()) };
     let raw = crate::visit::raw_properties(o);
     if raw.is_empty() {

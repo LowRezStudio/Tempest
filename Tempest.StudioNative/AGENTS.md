@@ -48,7 +48,7 @@ Use the relevant driver scenario for behavior changes.
 | Shell, settings, theme, panes and windows | [UI/design guidelines](docs/ui.md) |
 | Packages, previews, creation wizard, scripts and particles | [Assets](docs/assets.md) |
 | Assembly, content creation, skins and scaffolding | [Assembly](docs/assembly.md) |
-| Mod cooker, signing/publishing, projects and workspaces | [Mods/workspaces](docs/mods-and-workspaces.md) |
+| Mod cooker, signing/publishing, projects, git and workspaces | [Mods/workspaces](docs/mods-and-workspaces.md) |
 | SWF editor, Ruffle, stage, timeline and ActionScript | [Movies](docs/movies.md) |
 | Maps, Kismet, Matinee, collision, lighting and nav mesh | [Maps](docs/maps.md) |
 | MCP, driver, probes and screenshots | [Testing](docs/testing.md) |

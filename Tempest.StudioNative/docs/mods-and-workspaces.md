@@ -66,13 +66,36 @@ argument opens one).
 
 ## Mod projects
 
-**Mod projects** (`project.rs`): New/Open/Close project, a folder with `<id>.twrk` (linked;
-`state.project` holds name, id, author, version and the edited file names), `mod-files/`, `builds/`,
-`README.txt`; the file saves itself 1.5 s after the last edit (`backend::EDITS` counts successful
-mutating calls), ⌘S saves the project and Write into the game folder is its own command, the header
-shows the project chip (save state, menu) and Build mod; closing saves or discards, then unloads the
-edits (`package.discard`, `mcts.discard`); the cooker lists only the project's files (plus unsaved
-ones), takes its details, ships `mod-files/` as an extra and builds into `builds/`.
+**Mod projects** (`project.rs`): New/Open/Close project, a folder with `project.json` and `edits/` (one file per edited
+object, row or sound: [backend](../../Tempest.UnrealScript/docs/backend.md)), `mod-files/`, `assets/`, `builds/`,
+`README.txt`; it saves itself 1.5 s after the last edit (`backend::EDITS` counts successful mutating calls, not
+`project.*`), ⌘S saves the project and Write into the game folder is its own command, the header shows the project chip
+(save state, menu) and Build & install; closing saves or discards, then unloads the edits (`package.discard`, `mcts.discard`);
+the cooker lists only the project's files (plus unsaved ones), takes its details, ships `mod-files/` as an extra and builds
+into `builds/`. Older projects are one linked `<id>.twrk` (`state.project` holds the details); they still open and save, and
+a banner, the chip's menu and Share offer to convert them (`Cmd::ConvertProject`, `project.convert`; the old file stays as
+`.twrk.bak`; Studios before 1.0.0-alpha.25 cannot open a folder).
+
+**Outside changes and questions** (`project_folder.rs`): each save also loads what changed in the folder, and
+`project.status` is asked when the window becomes active. What both sides changed and could not be combined is in
+`shared.conflicts`: a banner and the Share page's **Choose what to keep** tab (`render_questions`: both values side by
+side, `shared.answers`; a thing taken whole lists every field with `sides`, and both pictures); the mod does not close, and the Studio does not quit or restart, until
+they are answered. Files that could not be used are in `shared.problems` and never written. The mod page's files
+outside the project count only when chosen on this computer (`prefs.outside_files`): details come from others.
+
+**Git** (`src/git.rs` runs the installed git and knows nothing of the UI; `project_git.rs`): Share (an empty repository's
+address), Open a mod from git, Sync (save → commit → fetch → merge → questions → load → push), commit only. Rules:
+only the project's folder is committed; no force push, `reset --hard`, `clean` or `stash`; git runs only in repositories
+the Studio made or cloned or the person allowed (`prefs.git_trusted`); no password is asked for, kept or shown; name and
+email are set per repository. While `shared.busy` is set, git has the files and nothing is saved. A merge waiting for answers
+stays in the repository, so it survives a restart. `claim_ids` gives each person a block of new ids in `project.json`.
+
+**Versions** (`versions.rs`, drawn by `share.rs`): the Share page of a mod in a repository. *Your changes* compares the
+folder with `HEAD`, *History* lists commits (and what is on the server but not here), a version shows what it changed or
+what going back would change; `project.diff` puts files in words. Undo a change, take one thing as it was then, go back
+to a version (the files of then as a **new** commit, everything since stays) and undo only one version (a three-way
+`project.merge` against its parent, asking when later edits touch the same). What is replaced is kept in
+`.studio/replaced/`; id ranges (`keep_ranges`) survive going back. `shared.versions.stamp` says when to read again.
 
 Mod view build options: **Compression** (smallest file = LZMA, faster build = zstd; `mod.cook
 {compression}`, kept with the mod's details), **Add folder…** (shipped under its name), **Install

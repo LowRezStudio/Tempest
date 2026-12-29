@@ -14,6 +14,34 @@ in-memory package can differ from its saved form), `twrk.read` returns the manif
 applies it to the open workspace (deltas through `delta::apply`, whole packages through
 `Editor::replace_package`, marshals replaced or delta-applied, portable-only external packages
 unpacked under `<cache>/tempest-studio/twrk/`, carried bases put back with `basestore::restore`).
+
+Project folders (`project.rs`: names, hashes, merges; `split.rs`: a `Delta` as one-object deltas and back;
+`serve/project_calls.rs`: the calls). The files are `project.json` and `edits/{objects,tables,sounds,whole}/…`, one per
+edited object, row or sound; `target_of(path)` says what a file is about, never its name's spelling. Each file is
+compared three ways: *seen* (as last read or written, in memory), the disk, and *mine* (made from the open edits, cached
+per package and table).
+- `project.read {dir}` → `{details, local}`; `project.open {dir}` puts the edits into the open workspace;
+  `project.status` → `{changed}`; `project.close`; `project.check` builds everything again from the files and compares.
+- `project.save {dir, details, local, take?}` writes what changed here and loads what changed there. The answer has
+  `packages`, `clean`, `docs` (what was loaded), `written`, `removed`, `conflicts` (`{kind, name, detail, file, path, mine,
+  theirs, clashes: [{at, base, mine, theirs}]}`), `problems` (`{path, why, damaged}`, said by every save until solved),
+  `warnings`, and `details` when somebody else changed them. `take` answers conflicts: `{path: "mine"|"theirs"}` or
+  `{path: {"/row/FIELD": side}}`; the version not taken goes to `.studio/replaced/`.
+- `project.merge {files: [{path, base, mine, theirs, out}], take}` does the same for git's three versions.
+- `project.diff {files: [{path, was, now}], brief?, pictures?}` (`serve/project_diff.rs`, `readable.rs`): what differs between two
+  versions of project files, in words: `{path, kind, name, detail, file, change, fields: [{at, was, now}], lines: [[kind,
+  text]], more, pictures, note, open}`. No `was` or `now` of an edit means the game's own row or object. `brief` only names them.
+- A conflict taken whole also has `sides: [{at, base, mine, theirs, both}]` and, for a texture, `pictures`.
+- `project.convert {dir, details, local, from}` makes a folder of an open `.twrk` project, checks it, and only then
+  renames `from` to `.bak`.
+
+*alias*: the same edit in other bytes (another Studio or game version) is no change. *held*: a file whose edit could not be
+applied is never written or deleted. Files of 256 KB and more are zstd-packed; hashes are of the content.
+Prove the splitting on real packages with `upk delta split`.
+
+Lists for the Studio's pages: `mcts.catalog` (cards, talents, abilities and cosmetics by name), `mcts.thing {kind, id}` (the texts
+and numbers of one, each with the path to write it), `mcts.thumbs {items?, bots?, objects?, maxSize?}` (their pictures).
+
 `mod.changes` lists every source of edited content per game file: dirty editors, dirty marshals,
 files with a recorded base (`basestore::all`) and exported copies (`copies.rs`; `package.save` /
 `mcts.save` with `out` write a copy with `Editor::save_copy`, keep the edits unsaved and register

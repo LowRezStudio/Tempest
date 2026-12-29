@@ -1,6 +1,6 @@
 //! The Map view (⌘5): a persistent map and the sublevels it streams, drawn
-//! in 3D (`viewport.rs` over `crate::map_render`), with the map picker and
-//! outliner on the left (`side.rs`), the selected actor's inspector on the
+//! in 3D (`viewport.rs` over `crate::map_render`), picked from the maps by name
+//! and picture (`gallery.rs`), with its outliner on the left (`side.rs`), the selected actor's inspector on the
 //! right (`panel.rs`), and the level's Kismet graph (`kismet.rs`) or a
 //! Matinee timeline (`matinee.rs`) in place of / under the 3D view.
 //! Moving an actor writes its Location/Rotation/DrawScale3D (or a
@@ -15,8 +15,10 @@
 mod bake;
 mod collision;
 mod curve;
+mod gallery;
 mod kismet;
 pub(crate) mod matinee;
+mod names;
 mod navmesh;
 mod palette;
 mod panel;
@@ -26,6 +28,7 @@ pub(crate) mod tool;
 mod viewport;
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use glam::Mat4;
 use gpui::{div, prelude::*, px, Anchor, AnyElement, Context, Entity, FocusHandle, Subscription, WeakEntity, Window};
@@ -241,6 +244,9 @@ pub struct MapEditor {
     pub(crate) list: Option<Vec<MapEntry>>,
     list_loading: bool,
     persistent_only: bool,
+    /// The maps' loading pictures, by their name in `LoadingScreen_SF`.
+    pictures: HashMap<&'static str, Arc<gpui::Image>>,
+    pictures_asked: bool,
     map_filter: Entity<InputState>,
     pub(crate) path: Option<String>,
     pub(crate) levels: Vec<Level>,
@@ -348,6 +354,8 @@ impl MapEditor {
             list: None,
             list_loading: false,
             persistent_only: true,
+            pictures: HashMap::new(),
+            pictures_asked: false,
             map_filter,
             path: None,
             levels: Vec::new(),
@@ -462,27 +470,32 @@ impl MapEditor {
 
     // ----- places ---------------------------------------------------------------------
 
-    pub fn place(&self) -> Option<Place> {
-        let path = self.path.clone()?;
-        Some(Place::Map {
+    pub fn place(&self) -> Place {
+        let Some(path) = self.path.clone() else { return Place::map_list() };
+        Place::Map {
             path,
             level: self.selected.as_ref().map(|s| s.0.clone()),
             export: self.selected.as_ref().map(|s| s.1),
             view: self.mode.key().to_string(),
             sequence: if self.mode == Mode::Kismet { self.kismet.sequence } else { None },
             matinee: if self.mode == Mode::Matinee { self.matinee.at.clone() } else { None },
-        })
+        }
     }
 
     pub(crate) fn record(&self, cx: &mut Context<Self>) {
-        if let Some(p) = self.place() {
-            self.with_studio(cx, move |s, _| s.record(p));
-        }
+        let p = self.place();
+        self.with_studio(cx, move |s, _| s.record(p));
     }
 
     /// Back/Forward and tabs: show this place.
     pub fn visit(&mut self, place: Place, cx: &mut Context<Self>) {
         let Place::Map { path, level, export, view, sequence, matinee } = place else { return };
+        if path.is_empty() {
+            if self.path.is_some() {
+                self.close_map(cx);
+            }
+            return;
+        }
         let sel = level.zip(export);
         let then = match view.as_str() {
             "kismet" => Some(Mode::Kismet),
@@ -626,6 +639,12 @@ impl MapEditor {
         self.palette.open = false;
         self.rebuild(cx);
         cx.notify();
+    }
+
+    /// Back to the list of maps, as a place of its own.
+    pub(super) fn leave_map(&mut self, cx: &mut Context<Self>) {
+        self.close_map(cx);
+        self.record(cx);
     }
 
     /// Re-read one level after an edit or undo (the others stay as drawn).
@@ -922,6 +941,9 @@ impl MapEditor {
 
     /// The actors filter, for ⌘F.
     pub(crate) fn filter_input(&self) -> Entity<InputState> {
+        if self.path.is_none() {
+            return self.map_filter.clone();
+        }
         self.filter.clone()
     }
 
@@ -1338,6 +1360,9 @@ impl Render for MapEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         self.pump_meshes(cx);
+        if self.path.is_none() {
+            return self.render_gallery(window, cx).into_any_element();
+        }
         let side = self.render_side(window, cx);
         let center: AnyElement = if self.loading {
             div().flex_1().min_w_0().child(crate::studio::ui::loading("Reading the map and its sublevels…", &theme)).into_any_element()
@@ -1357,34 +1382,10 @@ impl Render for MapEditor {
                                     this.open(p.clone(), None, false, None, cx);
                                 })))
                             })
-                            .child(Button::new("map-err-choose").small().ghost().label("Choose another map").on_click(cx.listener(|this, _, _, cx| this.close_map(cx)))),
+                            .child(Button::new("map-err-choose").small().ghost().label("Choose another map").on_click(cx.listener(|this, _, _, cx| this.leave_map(cx)))),
                     ),
                 )
                 .into_any_element()
-        } else if self.path.is_none() {
-            let side_shown = self.shared.get().side();
-            let copy = if side_shown {
-                "Pick a map on the left to see it in 3D, move what is in it, and edit its scripts (Kismet) and cutscenes (Matinee)."
-            } else {
-                "Choose a map to see it in 3D, move what is in it, and edit its scripts (Kismet) and cutscenes (Matinee)."
-            };
-            let empty = crate::studio::ui::empty(IconName::Map, "No map open", copy, &theme).when(!side_shown, |d| {
-                let tip = format!("Show maps & outliner ({})", super::commands::key_hint("⌘B"));
-                d.child(
-                    h_flex().pt_2().child(
-                        Button::new("map-empty-browse")
-                            .small()
-                            .icon(Icon::new(IconName::PanelLeft))
-                            .label("Browse maps…")
-                            .tooltip(tip)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                super::layout::update(&this.shared, |p| p.toggle_side());
-                                cx.notify();
-                            })),
-                    ),
-                )
-            });
-            div().flex_1().min_w_0().child(empty).into_any_element()
         } else {
             let toolbar = self.render_toolbar(window, cx);
             let body: AnyElement = if self.mode == Mode::Kismet {
@@ -1486,5 +1487,6 @@ impl Render for MapEditor {
             }))
             .child(layout)
             .children(dialogs)
+            .into_any_element()
     }
 }

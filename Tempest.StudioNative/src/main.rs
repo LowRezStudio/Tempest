@@ -6,6 +6,7 @@ mod audio;
 mod backend;
 mod driver;
 mod game_material;
+mod git;
 mod gpu_trace;
 mod map_render;
 mod mcp;

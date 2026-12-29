@@ -1,7 +1,6 @@
-//! The Studio window: a header (Back/Forward, the game folder, the search
-//! field, Undo, unsaved files, Save), an activity bar choosing the view
-//! (Packages, Assembly, Mod), window tabs, the view, a status line and
-//! notifications. Every action is a command (`commands.rs`): the keys, the
+//! The Studio window: a header (Back/Forward, the search field, Create,
+//! Undo), the side menu (`nav.rs`: the mod, the views, Build & install),
+//! window tabs, the view, a status line and notifications. Every action is a command (`commands.rs`): the keys, the
 //! palette, the menus and the shortcut list read the same table.
 
 use std::collections::HashSet;
@@ -11,7 +10,6 @@ use std::sync::Arc;
 use gpui::{actions, div, prelude::*, px, App, Context, Entity, FocusHandle, Image, PathPromptOptions, SharedString, Subscription, UniformListScrollHandle, Window};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::notification::Notification;
 use gpui_component::{h_flex, v_flex, ActiveTheme, Disableable, Icon, Selectable, Sizable, WindowExt};
 use gpui_kit_assets::IconName;
@@ -31,6 +29,8 @@ mod home;
 mod champions;
 mod menus;
 mod inspector;
+mod interface;
+mod items;
 pub(crate) mod layout;
 mod material;
 mod mesh;
@@ -39,15 +39,22 @@ pub(crate) mod map;
 mod props_view;
 mod packages;
 mod modmeta;
+mod nav;
 mod palette;
 mod particle;
 mod prefs;
 mod project;
+mod project_folder;
+mod project_git;
 mod settings;
+mod share;
 mod sound;
 mod sound_names;
 mod tabs;
 mod texture;
+mod thing;
+mod thumbs;
+mod versions;
 pub(crate) mod ui;
 mod updates;
 mod welcome;
@@ -63,19 +70,25 @@ pub use commands::Cmd;
 
 const ROW: f32 = ui::ROW;
 
-actions!(studio, [CompileSource, OpenFile, SaveAs, FindReplace, NewTab, CloseTab, NextTab, PrevTab, Undo, Redo, Save, Back, Forward, Up, Down, Left, Right, First, Last, Commands, CommandList, GoToPackage, GoToObject, SearchAll, FindInView, Shortcuts, QuickGuide, ShowHome, ShowChampions, ShowPackages, ShowAssembly, ShowMod, BuildAndInstall, ShowAudio, ShowMap, Rename, Duplicate, Delete, SaveWorkspace, OpenWorkspaceFile, Settings, CopyPath, Create, ZoomIn, ZoomOut, ZoomReset, CopyRows, PasteRows, NewWindow, ToggleSide, ToggleSecond, PageUp, PageDown, ExtendUp, ExtendDown, NextCell, PrevCell, Activate, Cancel, SelectAll, NewRow]);
+actions!(studio, [CompileSource, OpenFile, SaveAs, FindReplace, NewTab, CloseTab, NextTab, PrevTab, Undo, Redo, Save, Back, Forward, Up, Down, Left, Right, First, Last, Commands, CommandList, GoToPackage, GoToObject, SearchAll, FindInView, Shortcuts, QuickGuide, ShowHome, ShowChampions, ShowPackages, ShowAssembly, ShowMod, BuildAndInstall, ShowAudio, ShowMap, ShowItems, ShowMenus, ShowShare, ToggleNav, Rename, Duplicate, Delete, SaveWorkspace, OpenWorkspaceFile, Settings, CopyPath, Create, ZoomIn, ZoomOut, ZoomReset, CopyRows, PasteRows, NewWindow, ToggleSide, ToggleSecond, PageUp, PageDown, ExtendUp, ExtendDown, NextCell, PrevCell, Activate, Cancel, SelectAll, NewRow]);
 
-/// The views of the activity bar.
+/// The views of the side menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     /// The start page: what to change, the mod, how it works.
     Home,
     /// The champions, and for one everything a mod changes about them.
     Champions,
+    /// Every card, talent, ability and cosmetic, and a page for each.
+    Items,
+    /// The game's interface, by screen.
+    Menus,
     Packages,
     Assembly,
     Audio,
     Mod,
+    /// Working on the mod with others.
+    Share,
     Map,
 }
 
@@ -85,6 +98,9 @@ impl View {
         match self {
             View::Home => "home",
             View::Champions => "champions",
+            View::Items => "items",
+            View::Menus => "menus",
+            View::Share => "share",
             View::Packages => "packages",
             View::Assembly => "assembly",
             View::Audio => "audio",
@@ -94,7 +110,7 @@ impl View {
     }
 
     pub fn from_name(name: &str) -> Option<View> {
-        [View::Home, View::Champions, View::Packages, View::Assembly, View::Audio, View::Mod, View::Map].into_iter().find(|v| v.name() == name)
+        [View::Home, View::Champions, View::Items, View::Menus, View::Packages, View::Assembly, View::Audio, View::Mod, View::Share, View::Map].into_iter().find(|v| v.name() == name)
     }
 }
 
@@ -102,20 +118,31 @@ impl View {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Place {
     Home,
-    Champions(Option<i64>),
+    /// The portraits, or a champion's page at a tab.
+    Champions(Option<i64>, champions::ChampTab),
+    Items,
+    /// A card, ability or item's page; `from`: the champion whose page led there.
+    Item { id: u64, device: bool, from: Option<i64> },
+    Menus,
+    Share(versions::ShareTab),
     /// `view`: the movie editor's view (`swf::Node::key`) when the export is a movie.
     Package { package: String, export: Option<usize>, view: Option<String> },
     /// `path`: the rows leading to a nested row set (`table` is then the field holding it).
     Assembly { file: String, path: Vec<(String, usize)>, table: Option<String>, row: Option<usize> },
     Audio(Option<String>),
-    Mod,
-    /// The map view: a map, the selected actor, the view (scene, kismet, matinee) and what it shows.
+    Mod(cooker::ModTab),
+    /// The map view: a map (an empty path: the list of maps), the selected actor, the view (scene, kismet, matinee) and what it shows.
     Map { path: String, level: Option<String>, export: Option<usize>, view: String, sequence: Option<usize>, matinee: Option<(String, usize)> },
 }
 
 impl Place {
     pub fn package(package: impl Into<String>, export: Option<usize>) -> Place {
         Place::Package { package: package.into(), export, view: None }
+    }
+
+    /// The maps to pick from.
+    pub fn map_list() -> Place {
+        Place::Map { path: String::new(), level: None, export: None, view: "scene".into(), sequence: None, matinee: None }
     }
 }
 
@@ -241,6 +268,16 @@ pub struct Studio {
     games: Vec<games::Game>,
     /// The Champions view's state, made when it first shows.
     champions: Option<champions::Champions>,
+    /// The cards, abilities and items, and the page open.
+    items: Option<items::Items>,
+    /// The interface's screens.
+    interface: Option<interface::Interface>,
+    /// The pictures of the lists.
+    thumbs: thumbs::Thumbs,
+    /// Build & install waits for the list of changes.
+    build_wanted: bool,
+    build_running: bool,
+    build_failed: bool,
     /// The Wwise medium playing.
     ww_playing: Option<u64>,
     /// The Audio view: every .pck of the folder.
@@ -263,6 +300,10 @@ pub struct Studio {
     movies: std::collections::HashMap<(String, usize), Entity<swf::MovieEditor>>,
     /// The package and object lists are hidden (a movie's stage takes the width).
     pub(crate) focus_mode: bool,
+    /// The open project's questions, damaged files and git state.
+    shared: project_folder::Shared,
+    share_tab: versions::ShareTab,
+    share_scroll: gpui::ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -401,6 +442,12 @@ impl Studio {
             open_error: None,
             games: games::find(),
             champions: None,
+            items: None,
+            interface: None,
+            thumbs: Default::default(),
+            build_wanted: false,
+            build_running: false,
+            build_failed: false,
             pending_anim_pick: None,
             open_after: None,
             audio: None,
@@ -410,9 +457,21 @@ impl Studio {
             project_changed: None,
             project_autosaved: None,
             applied_docs: false,
+            shared: Default::default(),
+            share_tab: Default::default(),
+            share_scroll: Default::default(),
             _subscriptions: subscriptions,
         };
         Self::watch_project(cx);
+        // What had the keyboard can leave the screen (a card clicked to open its page): the
+        // shortcuts are the window's then, not nobody's.
+        cx.on_focus_lost(window, |this, window, cx| {
+            if !window.has_active_dialog(cx) {
+                this.focus.focus(window, cx);
+            }
+        })
+        .detach();
+        cx.observe_window_activation(window, |this, window, cx| this.window_activated(window.is_window_active(), cx)).detach();
         // One server, for the first window (the port is the agents' address).
         let first = WINDOWS.lock().map(|w| w.is_empty()).unwrap_or(true);
         match if first { crate::mcp::start_windowed(studio.backend.clone()) } else { Err(String::new()) } {
@@ -448,7 +507,9 @@ impl Studio {
     /// Open what a path names: a workspace file, a package (its folder, then it) or a folder.
     pub(crate) fn open_path(&mut self, path: String, cx: &mut Context<Self>) {
         let lower = path.to_ascii_lowercase();
-        if lower.ends_with(".twrk") {
+        if std::path::Path::new(&lower).file_name().is_some_and(|n| n == project::FOLDER_FILE) || std::path::Path::new(&path).join(project::FOLDER_FILE).is_file() {
+            self.open_project(path, cx);
+        } else if lower.ends_with(".twrk") {
             self.open_workspace_file(path, cx);
         } else if lower.ends_with(".upk") {
             let Some(dir) = std::path::Path::new(&path).parent().map(|d| d.to_string_lossy().to_string()) else { return };
@@ -527,6 +588,8 @@ impl Studio {
                     this.assembly = None;
                     this.map = None;
                     this.cooker = None;
+                    this.audio = None;
+                    this.forget_pages();
                     this.movies.clear();
                     this.particles = None;
                     this.focus_mode = false;
@@ -590,8 +653,11 @@ impl Studio {
             View::Assembly => self.assembly.as_ref().map(|a| a.read(cx).filter_input()),
             View::Map => self.map.as_ref().map(|m| m.read(cx).filter_input()),
             View::Audio => self.audio.as_ref().map(|a| a.filter_input()),
-            View::Champions => self.champions.as_ref().map(|c| c.filter_input()),
-            View::Home | View::Mod => None,
+            View::Champions if self.champion_sounds_shown() => self.audio.as_ref().map(|a| a.filter_input()),
+            View::Champions => self.champions.as_ref().filter(|c| c.selected_id().is_none()).map(|c| c.filter_input()),
+            View::Items => self.items.as_ref().and_then(|i| i.filter_input()),
+            View::Menus => self.interface.as_ref().map(|i| i.filter_input()),
+            View::Home | View::Mod | View::Share => None,
         };
         match input {
             Some(i) => i.update(cx, |s, cx| s.focus(window, cx)),
@@ -624,7 +690,10 @@ impl Studio {
         self.sync_side();
         self.status = match view {
             View::Home => format!("Pick a task or press {} to search anything", commands::key_hint("⌘K")).into(),
-            View::Champions => "Pick a champion to view skins, textures and abilities".into(),
+            View::Champions => "Pick a champion to change skins, abilities, cards or sounds".into(),
+            View::Items => "Pick a card, talent, ability or cosmetic to change it".into(),
+            View::Menus => "Pick a screen to change what is on it".into(),
+            View::Share => "Work on the mod with others".into(),
             View::Packages => match &self.open {
                 Some(t) => {
                     let n = t.exports.len();
@@ -635,17 +704,36 @@ impl Studio {
             View::Assembly => "Pick a game data table to edit stats, abilities, cards, skins or texts".into(),
             View::Audio => match self.audio.as_ref().and_then(|a| a.title()) {
                 Some(t) => t.into(),
-                None => "Select a sound bank (.pck), champion or item to listen or swap audio".into(),
+                None => "Pick a champion or an item to hear and change its sounds".into(),
             },
-            View::Map => "Pick a map to inspect levels, 3D actors, Kismet scripts and Matinees".into(),
+            View::Map => "Pick a map to open it in 3D".into(),
             View::Mod => "Review your changes, fill in mod details, and build or install your mod".into(),
         };
         match view {
             View::Home => self.record(Place::Home),
             View::Champions => {
-                self.champions_view(window, cx);
-                let bot = self.champions.as_ref().and_then(|c| c.selected_id()).map(|id| id as i64);
-                self.record(Place::Champions(bot));
+                let (bot, tab) = self.champions.as_ref().map(|c| (c.selected_id().map(|id| id as i64), c.tab)).unwrap_or_default();
+                self.show_champion(bot, tab, window, cx);
+                self.record(Place::Champions(bot, tab));
+            }
+            View::Items => {
+                self.items_view(window, cx);
+                // A page opened from a champion is the Champions view's.
+                if self.items.as_ref().is_some_and(|i| i.of_champion_page()) {
+                    self.show_item(None, window, cx);
+                }
+                let place = self.items.as_ref().map(|i| i.place()).unwrap_or(Place::Items);
+                self.record(place);
+            }
+            View::Menus => {
+                self.interface_view(window, cx);
+                self.record(Place::Menus);
+            }
+            View::Share => {
+                if self.share_tab == versions::ShareTab::Questions && !self.shared.needs_attention() {
+                    self.share_tab = Default::default();
+                }
+                self.record(Place::Share(self.share_tab.clone()));
             }
             View::Packages => {
                 if let Some(p) = self.selected_package.clone() {
@@ -658,8 +746,8 @@ impl Studio {
                 self.record(place);
             }
             View::Mod => {
-                self.cooker_view(window, cx);
-                self.record(Place::Mod);
+                let tab = self.cooker_view(window, cx).read(cx).tab();
+                self.record(Place::Mod(tab));
             }
             View::Audio => {
                 self.audio_browser(window, cx);
@@ -668,9 +756,8 @@ impl Studio {
             }
             View::Map => {
                 let m = self.map_view(window, cx);
-                if let Some(place) = m.read(cx).place() {
-                    self.record(place);
-                }
+                let place = m.read(cx).place();
+                self.record(place);
             }
         }
         cx.notify();
@@ -751,8 +838,29 @@ impl Studio {
         if particles > 0 {
             c.update(cx, |c, cx| c.set_unapplied_particles(particles, cx));
         }
+        // The side menu shows what it is busy with; a build begun elsewhere ends on its page when it fails.
+        cx.observe(&c, |this, c, cx| {
+            let busy = c.read(cx).busy_with().is_some();
+            if this.build_running && !busy && c.read(cx).failed() {
+                this.build_failed = true;
+            }
+            this.build_running = busy;
+            cx.notify();
+        })
+        .detach();
         self.cooker = Some(c.clone());
         c
+    }
+
+    /// Drop what the pages read of a game folder: another one is open.
+    fn forget_pages(&mut self) {
+        self.champions = None;
+        self.items = None;
+        self.interface = None;
+        self.thumbs = Default::default();
+        self.build_wanted = false;
+        self.build_running = false;
+        self.build_failed = false;
     }
 
     // ----- history ---------------------------------------------------------------
@@ -765,7 +873,10 @@ impl Studio {
         // An export picked right after its package replaces the package-only place;
         // a row of the same assembly table replaces the table-only place.
         let refines = match (self.history.get(self.history_at), &place) {
-            (Some(Place::Champions(None)), Place::Champions(Some(_))) => true,
+            // Another tab of the page is not a step back.
+            (Some(Place::Champions(Some(a), _)), Place::Champions(Some(b), _)) => a == b,
+            (Some(Place::Mod(a)), Place::Mod(b)) => *a != cooker::ModTab::Changes && *b != cooker::ModTab::Changes,
+            (Some(Place::Share(a)), Place::Share(b)) => !matches!(a, versions::ShareTab::Version(_)) && !matches!(b, versions::ShareTab::Version(_)),
             (Some(Place::Audio(None)), Place::Audio(Some(_))) => true,
             (Some(Place::Package { package: a, export: None, .. }), Place::Package { package: b, .. }) => a == b,
             (Some(Place::Package { package: a, export: Some(i), view: None }), Place::Package { package: b, export: Some(j), view: Some(_) }) => a == b && i == j,
@@ -795,18 +906,33 @@ impl Studio {
                 self.view = View::Home;
                 self.status = format!("Pick a task or press {} to search anything", commands::key_hint("⌘K")).into();
             }
-            Place::Champions(bot) => {
+            Place::Champions(bot, tab) => {
                 self.view = View::Champions;
-                self.champions_view(window, cx);
-                match bot.and_then(|id| u64::try_from(id).ok()) {
-                    Some(id) => self.select_champion(id, cx),
-                    None => {
-                        if let Some(c) = &mut self.champions {
-                            c.clear_selection();
-                        }
-                        self.status = "Pick a champion to view skins, textures and abilities".into();
-                    }
+                self.show_champion(bot, tab, window, cx);
+            }
+            Place::Items => {
+                self.view = View::Items;
+                self.show_item(None, window, cx);
+                self.status = "Pick a card, talent, ability or cosmetic to change it".into();
+            }
+            Place::Item { id, device, from } => {
+                self.view = View::Items;
+                self.show_item(Some((id, device, from)), window, cx);
+                self.status = self.items.as_ref().and_then(|i| i.name_of(id)).unwrap_or_default().into();
+            }
+            Place::Menus => {
+                self.view = View::Menus;
+                self.interface_view(window, cx);
+                self.status = "Pick a screen to change what is on it".into();
+            }
+            Place::Share(tab) => {
+                self.view = View::Share;
+                if tab != self.share_tab {
+                    self.shared.versions.back = false;
+                    self.share_scroll.set_offset(Default::default());
                 }
+                self.share_tab = tab;
+                self.status = "Work on the mod with others".into();
             }
             Place::Package { package, export, view } => {
                 self.view = View::Packages;
@@ -845,13 +971,13 @@ impl Studio {
                         if let Some(a) = &mut self.audio {
                             a.clear_open();
                         }
-                        self.status = "Select a sound bank (.pck) to listen or swap audio".into();
+                        self.status = "Pick a champion or an item to hear and change its sounds".into();
                     }
                 }
             }
-            Place::Mod => {
+            Place::Mod(tab) => {
                 self.view = View::Mod;
-                self.cooker_view(window, cx);
+                self.cooker_view(window, cx).update(cx, |c, cx| c.show_tab(tab, cx));
                 self.status = "Review your changes, fill in mod details, and build or install your mod".into();
             }
             place @ Place::Map { .. } => {
@@ -992,7 +1118,7 @@ impl Studio {
                 return;
             }
         }
-        if self.view == View::Audio && self.can_step_wwise(redo) {
+        if (self.view == View::Audio || self.champion_sounds_shown()) && self.can_step_wwise(redo) {
             self.step_wwise(redo, cx);
             return;
         }
@@ -1048,7 +1174,7 @@ impl Studio {
         if let Some(a) = self.assembly.clone().filter(|a| if redo { self.last_undo_was_assembly } else { a.read(cx).unsaved_count() > 0 }) {
             self.last_undo_was_assembly = true;
             self.last_undo_was_wwise = false;
-            a.update(cx, |a, cx| if redo { a.redo(window, cx) } else { a.undo(window, cx) });
+            a.update(cx, |a, cx| a.step_last(redo, cx));
             return;
         }
         if let Some(m) = self.map.clone().filter(|m| if redo { m.read(cx).can_redo() } else { m.read(cx).can_undo() }) {
@@ -1177,7 +1303,7 @@ impl Studio {
                         .gap_2()
                         .text_sm()
                         .child("This patches the game's own files in place, to test changes without building a mod.")
-                        .child(div().text_color(theme.muted_foreground).child("The Studio cannot put the original files back afterwards: your launcher's \"Verify game files\" does. A mod never needs this; Build mod carries your changes without touching the game."))
+                        .child(div().text_color(theme.muted_foreground).child("The Studio cannot put the original files back afterwards: your launcher's \"Verify game files\" does. A mod never needs this; Build & install carries your changes without touching the game."))
                         .child(ui::hint("Settings ▸ Ask before overwriting game files turns this question off.", &theme)),
                 )
                 .footer(dialogs::footer("Patch", true, true, move |window, cx| {
@@ -1214,15 +1340,15 @@ impl Studio {
         let panes = self.panes.get();
         let compact = panes.compact;
         let tight = compact || self.prefs.zoom > 1.15;
-        let side_toggle = if self.dir.is_some() && matches!(self.view, View::Champions | View::Packages | View::Assembly | View::Audio | View::Map) && !panes.side() {
-            let side_noun = match self.view {
-                View::Champions => "champion",
-                View::Packages => "package",
-                View::Assembly => "game data",
-                View::Audio => "sound bank",
-                View::Map => "map",
-                View::Home | View::Mod => "",
-            };
+        // The views with a list beside them, folded in a narrow window.
+        let side_noun = match self.view {
+            View::Packages => "package",
+            View::Assembly => "table",
+            View::Audio => "sound",
+            View::Map if self.map.as_ref().is_some_and(|m| m.read(cx).path.is_some()) => "level",
+            _ => "",
+        };
+        let side_toggle = if self.dir.is_some() && !side_noun.is_empty() && !panes.side() {
             let tip = format!("Show or hide the {} list ({})", side_noun, commands::key_hint("⌘B"));
             Some(
                 div()
@@ -1242,44 +1368,6 @@ impl Studio {
         } else {
             None
         };
-        let folder_full = if self.dir.is_some() { self.game_label() } else { "No game folder".into() };
-        let folder = if compact && folder_full.chars().count() > 16 {
-            format!("{}…", folder_full.chars().take(15).collect::<String>())
-        } else {
-            folder_full.clone()
-        };
-        let folder_tip = match &self.dir {
-            Some(d) => format!("{folder_full} ({d}) — switch or open another game folder"),
-            None => "Open a game folder, or pick a recent one".to_string(),
-        };
-        let me = cx.entity().downgrade();
-        let recent = self.recent.clone();
-        let workspace = div().when(tight, |d| d.max_w(px(136.0)).overflow_hidden()).child(
-            Button::new("workspace")
-                .small()
-                .ghost()
-                .icon(Icon::new(IconName::FolderOpen))
-                .label(folder)
-                .tooltip(folder_tip)
-                .dropdown_menu(move |menu, _, _| {
-                    let mut menu = menu.item(PopupMenuItem::new("Open game folder…").on_click({
-                        let me = me.clone();
-                        move |_, window, cx| {
-                            let _ = me.update(cx, |this, cx| this.switch_workspace_or_ask(None, window, cx));
-                        }
-                    }));
-                    if !recent.is_empty() {
-                        menu = menu.separator().label("Recent");
-                        for d in recent.iter().take(8) {
-                            let (me, d) = (me.clone(), d.clone());
-                            menu = menu.item(PopupMenuItem::new(folder_label(&d)).on_click(move |_, window, cx| {
-                                let _ = me.update(cx, |this, cx| this.switch_workspace_or_ask(Some(d.clone()), window, cx));
-                            }));
-                        }
-                    }
-                    menu
-                }),
-        );
         let search = h_flex()
             .id("search-field")
             .track_focus(&self.search_focus)
@@ -1311,13 +1399,6 @@ impl Studio {
             .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(if tight { "Search or commands" } else { "Search anything or run a command" }))
             .child(ui::kbd(commands::key_hint("⌘K"), &theme))
             .child(crate::driver::probe("search-field"));
-        let project_chip = self.render_project_chip(cx).map(|chip| {
-            div()
-                .min_w_0()
-                .when(tight, |d| d.max_w(px(180.0)))
-                .overflow_hidden()
-                .child(chip)
-        });
         let changes = self.unsaved_total(cx);
         let create_tip = if self.dir.is_none() {
             "Open a game folder first — Create something new".to_string()
@@ -1349,7 +1430,7 @@ impl Studio {
             .gap_1()
             .when(wrap, |d| d.flex_1().h_full())
             .when(!wrap, |d| d.bg(theme.title_bar).border_b_1().border_color(theme.title_bar_border))
-            // Three equal columns on wide screens; shrink-safe flex_1 columns when compact or zoomed so Build mod never overflows.
+            // Three equal columns on wide screens; shrink-safe flex_1 columns when compact or zoomed so nothing overflows.
             .child(
                 h_flex()
                     .flex_1()
@@ -1357,13 +1438,27 @@ impl Studio {
                     .min_w_0()
                     .overflow_hidden()
                     .gap_1()
+                    .when(self.dir.is_some(), |d| {
+                        let small = self.nav_small();
+                        d.child(
+                            div()
+                                .relative()
+                                .flex_none()
+                                .child(
+                                    Button::new("toggle-nav")
+                                        .small()
+                                        .ghost()
+                                        .icon(Icon::new(if small { IconName::ChevronsRight } else { IconName::ChevronsLeft }))
+                                        .tooltip(format!("{} the menu ({})", if small { "Unfold" } else { "Fold" }, commands::key_hint("⌘⇧M")))
+                                        .on_click(cx.listener(|this, _, _, cx| this.toggle_nav(cx))),
+                                )
+                                .child(crate::driver::probe("toggle-nav")),
+                        )
+                    })
                     .child(Button::new("back").small().ghost().icon(Icon::new(IconName::ArrowLeft)).tooltip(back_tip).disabled(self.history_at == 0).on_click(cx.listener(|this, _, window, cx| this.back(&Back, window, cx))))
                     .child(Button::new("forward").small().ghost().icon(Icon::new(IconName::ArrowRight)).tooltip(fwd_tip).disabled(self.history_at + 1 >= self.history.len()).on_click(cx.listener(|this, _, window, cx| this.forward(&Forward, window, cx))))
-                    .children(side_toggle)
-                    .child(workspace)
-                    .children(project_chip),
+                    .children(side_toggle),
             )
-            .child(div().flex_none().relative().child(create).child(crate::driver::probe("create")))
             .child(search)
             .child(
                 h_flex()
@@ -1397,7 +1492,7 @@ impl Studio {
                             && (self.can_step_wwise(true)
                                 || self.map.as_ref().is_some_and(|m| m.read(cx).can_redo())
                                 || self.package_redo.as_ref().is_some_and(|(_, at)| *at == edits)
-                                || self.assembly.as_ref().is_some_and(|a| a.read(cx).can_redo())
+                                || self.assembly.as_ref().is_some_and(|a| if self.view == View::Assembly { a.read(cx).can_redo() } else { a.read(cx).can_redo_last() })
                                 || self.shown_movie().is_some_and(|m| m.read(cx).can_redo()));
                         let redo_key = commands::key_hint("⌘⇧Z");
                         let redo_tip = if can_redo { format!("Redo ({redo_key})") } else { format!("Nothing to redo ({redo_key})") };
@@ -1410,42 +1505,9 @@ impl Studio {
                             .on_click(cx.listener(|this, _, window, cx| this.redo(&Redo, window, cx)))
                     })
                     .child(div().flex_1())
-                    .when(changes > 0, |d| {
-                        d.child(
-                            div()
-                                .relative()
-                                .flex_none()
-                                .child(
-                                    Button::new("unsaved")
-                                        .small()
-                                        .ghost()
-                                        .label(format!("Changes ({changes})"))
-                                        .tooltip("What you changed: open a file, or throw its changes away")
-                                        .on_click(cx.listener(|this, _, window, cx| this.show_changes(window, cx))),
-                                )
-                                .child(crate::driver::probe("unsaved")),
-                        )
-                    })
-                    .when(self.dir.is_some() && self.view != View::Mod, |d| {
-                        let has_mod_work = changes > 0 || self.project.is_some();
-                        let mod_key = commands::key_hint("⌘6");
-                        let mod_tip = if has_mod_work {
-                            format!("Turn your changes into a mod you can install and share ({mod_key})")
-                        } else {
-                            format!("Open your mod workspace ({mod_key}) — change anything first and Build mod lights up")
-                        };
-                        d.child(
-                            div().flex_none().child(
-                                Button::new("build")
-                                    .small()
-                                    .when(has_mod_work, |b| b.primary())
-                                    .icon(Icon::new(IconName::Hammer))
-                                    .label("Build mod")
-                                    .tooltip(mod_tip)
-                                    .on_click(cx.listener(|this, _, window, cx| this.set_view(View::Mod, window, cx))),
-                            ),
-                        )
-                    }),
+                    // Without a game there is no side menu to hold it.
+                    .when(self.dir.is_none(), |d| d.child(Button::new("settings").small().ghost().icon(Icon::new(IconName::Settings)).tooltip(format!("Settings ({})", commands::key_hint("⌘,"))).on_click(cx.listener(|this, _, window, cx| this.show_settings(window, cx)))))
+                    .when(self.dir.is_some(), |d| d.child(div().flex_none().relative().child(create).child(crate::driver::probe("create")))),
             );
         if wrap && cfg!(target_os = "windows") {
             h_flex()
@@ -1468,131 +1530,6 @@ impl Studio {
         } else {
             row.into_any_element()
         }
-    }
-
-    fn render_activity(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let open = self.dir.is_some();
-        let item = |id: &'static str, icon: IconName, short: &'static str, tip: String, enabled: bool, cx: &mut Context<Self>, f: fn(&mut Studio, &mut Window, &mut Context<Studio>)| {
-            let tip = if enabled { tip } else { format!("Open a game folder first — {tip}") };
-            v_flex()
-                .id(id)
-                .relative()
-                .w(px(52.0))
-                .py_1()
-                .px_0p5()
-                .gap_0p5()
-                .items_center()
-                .justify_center()
-                .rounded_md()
-                .border_1()
-                .border_color(gpui::transparent_black())
-                .text_color(theme.muted_foreground)
-                .when(!enabled, |d| d.opacity(0.45))
-                .when(enabled, |d| {
-                    d.focusable()
-                        .tab_index(0)
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme.secondary).text_color(theme.foreground))
-                        .focus_visible(|s| s.border_color(theme.ring))
-                        .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, window, cx| {
-                            if (e.keystroke.key == "enter" || e.keystroke.key == "space") && !e.keystroke.modifiers.modified() {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                f(this, window, cx);
-                            }
-                        }))
-                        .on_click(cx.listener(move |this, _, window, cx| f(this, window, cx)))
-                })
-                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
-                .child(Icon::new(icon).small())
-                .child(
-                    div()
-                        .max_w_full()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
-                        .text_size(px(10.0))
-                        .line_height(px(12.0))
-                        .child(short),
-                )
-                .child(crate::driver::probe(id))
-        };
-        // The views need a game folder; without one only the welcome screen shows.
-        let view = |id: &'static str, icon: IconName, short: &'static str, name: &str, cmd: Cmd, v: View, cx: &mut Context<Self>| {
-            let keys = cmd.info().keys;
-            let tip = if keys.is_empty() { name.to_string() } else { format!("{name} ({})", commands::key_hint(keys)) };
-            let tip = if open { tip } else { format!("Open a game folder first — {tip}") };
-            let active = open && self.view == v;
-            let fg = if active { theme.foreground } else { theme.muted_foreground };
-            v_flex()
-                .id(id)
-                .relative()
-                .w(px(52.0))
-                .py_1()
-                .px_0p5()
-                .gap_0p5()
-                .items_center()
-                .justify_center()
-                .rounded_md()
-                .border_1()
-                .border_color(gpui::transparent_black())
-                .text_color(fg)
-                .when(active, |d| d.bg(theme.secondary))
-                .when(open && !active, |d| d.hover(|s| s.bg(theme.secondary).text_color(theme.foreground)))
-                .when(!open, |d| d.opacity(0.45))
-                .when(open, |d| {
-                    d.focusable()
-                        .tab_index(0)
-                        .cursor_pointer()
-                        .focus_visible(|s| s.border_color(theme.ring))
-                        .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, window, cx| {
-                            if (e.keystroke.key == "enter" || e.keystroke.key == "space") && !e.keystroke.modifiers.modified() {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                this.set_view(v, window, cx);
-                            }
-                        }))
-                        .on_click(cx.listener(move |this, _, window, cx| this.set_view(v, window, cx)))
-                })
-                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
-                .child(Icon::new(icon).small())
-                .child(
-                    div()
-                        .max_w_full()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
-                        .text_size(px(10.0))
-                        .line_height(px(12.0))
-                        .when(active, |d| d.font_weight(gpui::FontWeight::MEDIUM))
-                        .child(short),
-                )
-                .child(crate::driver::probe(id))
-        };
-        let rule = || div().w(px(36.0)).h(px(1.0)).my_0p5().bg(theme.border);
-        v_flex()
-            .w(px(60.0))
-            .flex_none()
-            .h_full()
-            .py_1()
-            .gap_0p5()
-            .items_center()
-            .border_r_1()
-            .border_color(theme.title_bar_border)
-            .bg(theme.title_bar)
-            .child(view("view-home", IconName::House, "Start", "Start: what do you want to change?", Cmd::ShowHome, View::Home, cx))
-            .child(view("view-champions", IconName::Users, "Champs", "Champions: skins, abilities, cards and game files of each", Cmd::ShowChampions, View::Champions, cx))
-            .child(rule())
-            .child(view("view-packages", IconName::Package, "Files", "Game files: textures, meshes, materials, UI, scripts", Cmd::ShowPackages, View::Packages, cx))
-            .child(view("view-assembly", IconName::Database, "Data", "Game data: items, abilities, cards, skins, loot and texts", Cmd::ShowAssembly, View::Assembly, cx))
-            .child(view("view-audio", IconName::Volume2, "Sounds", "Sounds: voice lines, music and effects", Cmd::ShowAudio, View::Audio, cx))
-            .child(view("view-map", IconName::Map, "Maps", "Maps: in 3D, with their scripts and cutscenes", Cmd::ShowMap, View::Map, cx))
-            .child(rule())
-            .child(view("view-mod", IconName::Hammer, "Mod", "Build mod: what your changes become", Cmd::ShowMod, View::Mod, cx))
-            .child(div().flex_1())
-            .child(item("view-shortcuts", IconName::Keyboard, "Keys", "Keyboard shortcuts (F1)".into(), true, cx, |s, w, cx| s.show_shortcuts(w, cx)))
-            .child(item("view-settings", IconName::Settings, "Settings", format!("Settings ({})", commands::key_hint("⌘,")), true, cx, |s, w, cx| s.show_settings(w, cx)))
     }
 
     fn render_status(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1628,6 +1565,7 @@ impl Render for Studio {
         let theme = cx.theme().clone();
         self.sync_compact(window);
         self.sync_dirty_tracking();
+        self.sync_thumbs();
         for (tone, text) in std::mem::take(&mut self.toasts) {
             let n = match tone {
                 Tone::Info => Notification::info(text),
@@ -1646,6 +1584,7 @@ impl Render for Studio {
         if let Some(place) = self.pending_go.take() {
             self.go(place, window, cx);
         }
+        self.show_pending_project(window, cx);
         if self.pending_anim_pick.is_some() {
             self.ask_anim_pick(window, cx);
         }
@@ -1659,6 +1598,7 @@ impl Render for Studio {
         if self.dir.is_some() && self.view == View::Map && self.map.is_none() {
             self.map_view(window, cx);
         }
+        self.build_when_ready(window, cx);
         // The Unsaved switch follows edits made anywhere.
         if self.unsaved_only && self.shown_packages.len() != self.packages.iter().filter(|p| self.dirty.contains(&p.path)).count() {
             self.refilter_packages(cx);
@@ -1669,6 +1609,9 @@ impl Render for Studio {
             match self.view {
                 View::Home => self.render_home(cx).into_any_element(),
                 View::Champions => self.render_champions(window, cx),
+                View::Items => self.render_items(window, cx),
+                View::Menus => self.render_interface(window, cx),
+                View::Share => self.render_share(cx),
                 View::Packages => self.render_packages_view(window, cx).into_any_element(),
                 View::Assembly => match self.assembly.clone() {
                     Some(a) => a.into_any_element(),
@@ -1689,10 +1632,11 @@ impl Render for Studio {
         let palette = self.render_palette(cx);
         let tab_bar = self.render_tabs(cx);
         let header = self.render_header(window, cx);
-        let activity = self.render_activity(cx);
+        let nav = self.render_nav(window, cx);
         let status = self.render_status(cx);
         let recovery = self.render_recovery(cx);
         let update = self.render_update_banner(cx);
+        let questions = self.render_project_banner(cx);
         let root = v_flex()
             .id("studio")
             .key_context("Studio")
@@ -1704,7 +1648,8 @@ impl Render for Studio {
             .child(header)
             .children(update)
             .children(recovery)
-            .child(h_flex().items_start().flex_1().min_h_0().child(activity).child(v_flex().flex_1().min_w_0().h_full().children(tab_bar).child(div().flex_1().min_h_0().child(body))))
+            .children(questions)
+            .child(h_flex().items_start().flex_1().min_h_0().children(nav).child(v_flex().flex_1().min_w_0().h_full().children(tab_bar).child(div().flex_1().min_h_0().child(body))))
             .child(status)
             .children(palette)
             .children(self.wizard.clone());

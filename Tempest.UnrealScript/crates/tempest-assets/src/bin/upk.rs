@@ -102,6 +102,7 @@ fn usage() -> ExitCode {
            upk delta info <d.tdelta>                      target, operations, references\n  \
            upk delta digest <pkg> -o <digest.json>        canonical hashes of every object (a base for `create`)\n  \
            upk delta verify <base.upk> <edited.upk> [--share]   create + apply, compare with the edited package\n  \
+           upk delta split <base.upk> <edited.upk> [-o <dir>]   one delta per changed object (a mod project's files); joins, applies and compares them\n  \
            upk delta batch <plan.json>                    several applies in one process, progress as JSON lines (the launcher's)\n  \
            upk delta create|apply|digest|verify with .dat or Wwise .pck files: rows of a marshal, or a package's\n  \
                                                       entries, bank objects and media (`kind: \"pck\"`)\n  \
@@ -1577,6 +1578,59 @@ fn cmd_delta(args: &[String]) -> Res {
             let report = apply_deltas(db, &dir, target, None, &deltas, "", &mut |_| {})?;
             println!("{}", serde_json::json!({ "conflicts": report.conflicts, "merged": report.merged, "warnings": report.warnings }));
             Ok(())
+        }
+        // One delta per changed object (what a mod project keeps), joined and
+        // applied again: the result must be the edited package, and splitting
+        // it once more must give the same files.
+        "split" => {
+            use tempest_assets::split;
+            let base_path = positional.first().ok_or("missing base")?;
+            let edited_path = positional.get(1).ok_or("missing edited package")?;
+            let dir = db_dir(&[edited_path, base_path]);
+            let db: &'static ClassDb = Box::leak(Box::new(load_db(&dir)?));
+            let base = PackageFile::open(base_path)?.load()?;
+            let edited = PackageFile::open(edited_path)?.load()?;
+            let make = |edited: &Package| -> Result<Vec<(String, Vec<u8>)>, Box<dyn std::error::Error>> {
+                let (d, warnings) = delta::create_with(db, Base::Package(&base), edited, &game_path(edited_path), delta::CreateOptions { fast: true, ..Default::default() })?;
+                for w in &warnings {
+                    eprintln!("warning: {w}");
+                }
+                Ok(split::split(db, &d)?.iter().map(|p| (p.ops()[0].path.clone(), split::part_bytes(p))).collect())
+            };
+            let t = std::time::Instant::now();
+            let mut parts = make(&edited)?;
+            eprintln!("{} edits, {} bytes in {:.2}s", parts.len(), parts.iter().map(|p| p.1.len()).sum::<usize>(), t.elapsed().as_secs_f32());
+            if let Some(out) = get("-o") {
+                std::fs::create_dir_all(&out)?;
+                for (k, (_, bytes)) in parts.iter().enumerate() {
+                    std::fs::write(Path::new(&out).join(format!("{k:04}.tdelta")), bytes)?;
+                }
+            }
+            if parts.is_empty() {
+                return Ok(());
+            }
+            // Read back in another order: files of a folder have none.
+            parts.sort_by(|a, b| a.1.cmp(&b.1));
+            let t = std::time::Instant::now();
+            let read: Vec<Delta> = parts.iter().map(|(_, b)| Delta::from_bytes(b)).collect::<Result<_, _>>()?;
+            let joined = split::join(db, &read)?;
+            let tmp = std::env::temp_dir().join(format!("tdelta-split-{}.upk", std::process::id()));
+            let report = apply_deltas(db, &dir, base_path, None, &[joined], tmp.to_str().unwrap_or_default(), &mut |_| {})?;
+            for w in &report.warnings {
+                eprintln!("warning: {w}");
+            }
+            let result = PackageFile::open(&tmp)?.load()?;
+            let _ = std::fs::remove_file(&tmp);
+            eprintln!("joined and applied in {:.2}s: {} added, {} replaced, {} deleted", t.elapsed().as_secs_f32(), report.added, report.replaced, report.deleted);
+            let diffs = delta::compare(db, &edited, &result);
+            for d in diffs.iter().take(20) {
+                eprintln!("  {d}");
+            }
+            let mut again = make(&result)?;
+            again.sort_by(|a, b| a.1.cmp(&b.1));
+            let moved = parts.iter().zip(&again).filter(|(a, b)| a != b).count() + parts.len().abs_diff(again.len());
+            eprintln!("{} objects differ, {moved} edits changed when split again", diffs.len());
+            if diffs.is_empty() && moved == 0 { Ok(()) } else { Err("the package does not survive being split".into()) }
         }
         "verify" => {
             let base_path = positional.first().ok_or("missing base")?;

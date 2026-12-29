@@ -87,9 +87,23 @@ impl Studio {
     /// Keep this window's work for a restart: the project file, else the
     /// recovery file when anything is unsaved. `None`: nothing to keep.
     pub(super) fn keep_for_restart(&mut self, cx: &mut Context<Self>) -> Option<impl std::future::Future<Output = Result<crate::backend::Reply, String>> + use<>> {
+        let keep = self.keep(cx)?;
+        Some(async move {
+            let r = keep.await?;
+            // Your version of these is only in memory.
+            match r.json["conflicts"].as_array().map_or(0, |c| c.len()) {
+                0 => Ok(r),
+                n => Err(format!("{n} of your changes were made by somebody else too: choose which to keep first")),
+            }
+        })
+    }
+
+    /// The same, with what two people changed left in the answer (`project.save`).
+    pub(super) fn keep(&mut self, cx: &mut Context<Self>) -> Option<impl std::future::Future<Output = Result<crate::backend::Reply, String>> + use<>> {
         let dir = self.dir.clone()?;
         let movie_applies = self.pending_movie_applies(cx);
-        let out = if self.project.is_some() {
+        let project = self.project.is_some();
+        let out = if project {
             let mut edited: Vec<String> = self.dirty.iter().cloned().collect();
             edited.extend(movie_applies.iter().map(|(p, ..)| p.clone()));
             edited.extend(self.assembly.as_ref().map(|a| a.read(cx).unsaved_files()).unwrap_or_default());
@@ -105,11 +119,13 @@ impl Studio {
         };
         let backend = self.backend.clone();
         let state = self.twrk_state();
+        let folder = self.project.as_ref().filter(|p| p.is_folder()).map(|p| self.folder_params(p, serde_json::Value::Null));
         Some(async move {
             for (path, index, edits) in movie_applies {
                 backend.call("swf.apply", json!({ "path": path, "index": index, "edits": edits })).await?;
             }
-            backend.call("twrk.save", json!({ "out": out, "mode": "linked", "state": state })).await
+            let Some(folder) = folder else { return backend.call("twrk.save", json!({ "out": out, "mode": "linked", "state": state })).await };
+            backend.call("project.save", folder).await
         })
     }
 

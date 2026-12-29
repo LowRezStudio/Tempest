@@ -28,6 +28,8 @@ pub struct Panes {
     pub overlay: bool,
     /// The side pane's width, the same in every view (0: each group's own).
     pub side_w: f32,
+    /// The side menu's width, for the pages that lay out columns.
+    pub nav_w: f32,
 }
 
 impl Panes {
@@ -177,7 +179,9 @@ impl super::Studio {
     /// The window's width decides the compact layout (read at every frame).
     pub(crate) fn sync_compact(&mut self, window: &Window) {
         let compact = f32::from(window.viewport_size().width) < COMPACT_BELOW;
+        let nav = self.nav_width(window);
         update(&self.panes, |p| {
+            p.nav_w = nav;
             if p.compact != compact {
                 p.compact = compact;
                 p.overlay = false;

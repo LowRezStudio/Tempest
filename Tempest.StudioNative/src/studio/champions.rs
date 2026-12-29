@@ -1,6 +1,6 @@
-//! The Champions view: the game's champions by their names in game, and for
-//! one champion everything a mod changes about them (skins, abilities, cards
-//! and talents, their game files), each a click away from where it is edited.
+//! The Champions view: the game's champions by their portraits, and for one
+//! champion a page with a tab for each thing a mod changes about them (skins,
+//! abilities, cards and talents, numbers, sounds, game files).
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -13,7 +13,7 @@ use gpui_component::{h_flex, v_flex, ActiveTheme, Icon, Sizable};
 use gpui_kit_assets::IconName;
 use serde_json::{json, Value as J};
 
-use super::{layout, ui, Place, Studio, Tone};
+use super::{ui, Place, Studio, Tone};
 
 /// A champion of the champion vendor.
 #[derive(Clone)]
@@ -29,19 +29,43 @@ pub struct Champions {
     loading: bool,
     error: Option<String>,
     filter: Entity<InputState>,
-    list_focus: FocusHandle,
+    /// A focus for each portrait: the arrow keys walk the grid.
+    cards: Vec<FocusHandle>,
     selected: Option<u64>,
-    /// The selected champion's devices and skin collections, once read.
-    devices: Option<Vec<J>>,
+    pub(super) tab: ChampTab,
+    /// The selected champion's numbers and texts.
+    form: Option<Entity<super::thing::ThingForm>>,
+    /// The selected champion's skin collections, once read.
     skins: Option<Vec<J>>,
-    /// Lists shown whole ("skins", "devices"); the others stop at `SHORT`.
-    whole: Vec<&'static str>,
     /// Icons of the selected champion's skins, by collection item; the default skin's is the portrait.
     icons: HashMap<u64, Arc<Image>>,
     default_skin: Option<u64>,
     /// The skin unfolded, and each skin's own files once read (or why they could not be).
     open_skin: Option<u64>,
     skin_files: HashMap<u64, Result<Vec<SkinFile>, String>>,
+}
+
+/// The tabs of a champion's page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChampTab {
+    #[default]
+    Skins,
+    Abilities,
+    Cards,
+    Stats,
+    Sounds,
+    Files,
+}
+
+impl ChampTab {
+    const ALL: [(ChampTab, &'static str, &'static str); 6] = [
+        (ChampTab::Skins, "skins", "Skins"),
+        (ChampTab::Abilities, "abilities", "Abilities"),
+        (ChampTab::Cards, "cards", "Cards & talents"),
+        (ChampTab::Stats, "stats", "Health & speed"),
+        (ChampTab::Sounds, "sounds", "Sounds"),
+        (ChampTab::Files, "files", "Game files"),
+    ];
 }
 
 /// An object a skin has of its own (its skin referencer's, less the champion's base ones).
@@ -56,8 +80,9 @@ pub struct SkinFile {
 /// The classes a skin's look is made of, in the order they are listed (textures and materials first for reskinning).
 const LOOK_CLASSES: [&str; 7] = ["texture2d", "materialinstanceconstant", "material", "materialinstancetimevarying", "skeletalmesh", "staticmesh", "particlesystem"];
 
-/// Rows a list shows before its Show all.
-const SHORT: usize = 8;
+/// A portrait and its card in the grid.
+const PORTRAIT: f32 = 84.0;
+const CARD: f32 = 112.0;
 
 /// Non-champion vendor entries (such as the shared mount) sit in an "Other" section at the bottom.
 fn is_other_entry(ch: &Champion) -> bool {
@@ -77,8 +102,7 @@ impl Champions {
 
     pub(super) fn clear_selection(&mut self) {
         self.selected = None;
-        self.whole.clear();
-        self.devices = None;
+        self.form = None;
         self.skins = None;
         self.icons.clear();
         self.default_skin = None;
@@ -182,11 +206,11 @@ impl Studio {
             loading: true,
             error: None,
             filter,
-            list_focus: cx.focus_handle(),
+            cards: Vec::new(),
             selected: None,
-            devices: None,
+            tab: ChampTab::Skins,
+            form: None,
             skins: None,
-            whole: Vec::new(),
             icons: HashMap::new(),
             default_skin: None,
             open_skin: None,
@@ -213,6 +237,7 @@ impl Studio {
                                 })
                                 .collect();
                             list.sort_by_key(|ch| (is_other_entry(ch), ch.name.to_lowercase()));
+                            c.cards = list.iter().map(|_| cx.focus_handle()).collect();
                             c.list = list;
                             need_icons = c.selected.filter(|_| c.skins.is_some() && c.icons.is_empty());
                         }
@@ -238,19 +263,17 @@ impl Studio {
             return;
         }
         c.selected = Some(id);
-        c.whole.clear();
-        c.devices = None;
+        c.form = None;
         c.skins = None;
         c.icons.clear();
         c.default_skin = None;
         c.open_skin = None;
         c.skin_files.clear();
-        let (devices, skins) = (self.backend.call("mcts.choices", json!({ "kind": "device", "bot": id, "limit": 500 })), self.backend.call("mcts.collections", json!({ "bot": id })));
+        let skins = self.backend.call("mcts.collections", json!({ "bot": id }));
         cx.spawn(async move |this, cx| {
-            let (d, s) = futures::join!(devices, skins);
+            let s = skins.await;
             let _ = this.update(cx, |this, cx| {
                 let Some(c) = this.champions.as_mut().filter(|c| c.selected == Some(id)) else { return };
-                c.devices = Some(d.map(|r| r.json.as_array().cloned().unwrap_or_default()).unwrap_or_default());
                 c.skins = Some(s.map(|r| r.json["collections"].as_array().cloned().unwrap_or_default()).unwrap_or_default());
                 this.load_skin_icons(id, cx);
                 cx.notify();
@@ -260,34 +283,43 @@ impl Studio {
         cx.notify();
     }
 
-    pub(super) fn user_select_champion(&mut self, id: u64, close_drawer: bool, cx: &mut Context<Self>) {
-        if close_drawer {
-            layout::update(&self.panes, |p| p.overlay = false);
-        }
-        self.record(Place::Champions(Some(id as i64)));
+    /// A page of the Champions view: the portraits (`None`) or a champion's tab.
+    pub(super) fn show_champion(&mut self, bot: Option<i64>, tab: ChampTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.champions_view(window, cx);
+        let Some(id) = bot.and_then(|b| u64::try_from(b).ok()) else {
+            if let Some(c) = &mut self.champions {
+                c.clear_selection();
+            }
+            self.status = "Pick a champion to change skins, abilities, cards or sounds".into();
+            cx.notify();
+            return;
+        };
         self.select_champion(id, cx);
+        if let Some(c) = &mut self.champions {
+            c.tab = tab;
+        }
+        match tab {
+            ChampTab::Sounds => {
+                self.audio_browser(window, cx);
+                let key = format!("champion:{id}");
+                if self.open_audio_path() != Some(key.as_str()) {
+                    self.audio_open(key, cx);
+                }
+            }
+            ChampTab::Stats if self.champions.as_ref().is_some_and(|c| c.form.is_none()) => {
+                let form = self.thing_form("bot", id, window, cx);
+                if let Some(c) = &mut self.champions {
+                    c.form = Some(form);
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
     }
 
-    /// Move the champion selection in the sidebar with ↑/↓/Home/End.
-    fn step_champion(&mut self, step: isize, cx: &mut Context<Self>) {
-        let Some(c) = &self.champions else { return };
-        let f = c.filter.read(cx).value().trim().to_lowercase();
-        let shown: Vec<u64> = c
-            .list
-            .iter()
-            .filter(|ch| f.is_empty() || ch.name.to_lowercase().contains(&f) || ch.reference.to_lowercase().contains(&f))
-            .map(|ch| ch.id)
-            .collect();
-        if shown.is_empty() {
-            return;
-        }
-        let at = c.selected.and_then(|id| shown.iter().position(|&x| x == id));
-        let next = match step {
-            isize::MIN => 0,
-            isize::MAX => shown.len() - 1,
-            s => at.map(|a| (a as isize + s).clamp(0, shown.len() as isize - 1) as usize).unwrap_or(0),
-        };
-        self.user_select_champion(shown[next], step == 0, cx);
+    /// A champion's sounds are on screen: Undo and the player act on them.
+    pub(super) fn champion_sounds_shown(&self) -> bool {
+        self.view == super::View::Champions && self.champions.as_ref().is_some_and(|c| c.selected.is_some() && c.tab == ChampTab::Sounds)
     }
 
     /// The selected champion's package named `<PREFIX>_<suffix>`.
@@ -413,7 +445,7 @@ impl Studio {
             Some(Ok(f)) => f,
         };
         if files.is_empty() {
-            let mut body = body.child(ui::hint("It uses the champion's own models and textures (Look, above), with its own colours or parts set in the game data.", &theme));
+            let mut body = body.child(ui::hint("It uses the champion's own models and textures (the Game files tab), with its own colours or parts set in the game data.", &theme));
             if let Some(pkg) = self.champion_package("ASSETS_SF") {
                 body = body.child(
                     h_flex().pt_1().child(
@@ -482,58 +514,27 @@ impl Studio {
 
     pub(super) fn render_champions(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.champions_view(window, cx);
+        self.items_view(window, cx);
+        if self.champions.as_ref().is_some_and(|c| c.selected.is_some()) {
+            return self.render_champion(window, cx);
+        }
         let theme = cx.theme().clone();
         let c = self.champions.as_ref().expect("made above");
         let f = c.filter.read(cx).value().trim().to_lowercase();
-        let list_focus = c.list_focus.clone();
-        let list_focused = list_focus.is_focused(window) || list_focus.contains_focused(window, cx);
-        let playable_total = c.list.iter().filter(|ch| !is_other_entry(ch)).count();
-        let shown: Vec<&Champion> = c.list.iter().filter(|ch| f.is_empty() || ch.name.to_lowercase().contains(&f) || ch.reference.to_lowercase().contains(&f)).collect();
-        let mut list = v_flex();
-        let mut other_header_shown = false;
-        for (k, ch) in shown.into_iter().enumerate() {
-            if is_other_entry(ch) && !other_header_shown {
-                other_header_shown = true;
-                list = list.child(ui::section("Other", &theme).px_2());
-            }
-            let id = ch.id;
-            let active = c.selected == Some(id);
-            let (lf, lf_key) = (list_focus.clone(), list_focus.clone());
-            list = list.child(
-                h_flex()
-                    .id(("champ", k))
-                    .focusable()
-                    .relative()
-                    .min_h(super::ui::row_h(window))
-                    .py_0p5()
-                    .px_2()
-                    .gap_2()
-                    .text_sm()
-                    .cursor_pointer()
-                    .border_1()
-                    .border_color(if active && list_focused { theme.ring } else { gpui::transparent_black() })
-                    .focus_visible(|s| s.border_color(theme.ring))
-                    .when(active, |d| d.bg(theme.list_active))
-                    .when(!active, |d| d.hover(|s| s.bg(theme.list_hover)))
-                    .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
-                        if (e.keystroke.key == "enter" || e.keystroke.key == "space") && !e.keystroke.modifiers.modified() {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            lf_key.focus(window, cx);
-                            this.user_select_champion(id, true, cx);
-                        }
-                    }))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        lf.focus(window, cx);
-                        this.user_select_champion(id, true, cx);
-                    }))
-                    .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(ch.name.clone()))
-                    .child(crate::driver::probe(format!("champ-{}", prefix(&ch.reference).to_lowercase()))),
-            );
-        }
-        let body: AnyElement = if c.loading {
-            ui::loading("Reading the champions…", &theme).into_any_element()
-        } else if let Some(e) = &c.error {
+        let shown: Vec<(FocusHandle, Champion)> = c
+            .list
+            .iter()
+            .zip(&c.cards)
+            .filter(|(ch, _)| f.is_empty() || ch.name.to_lowercase().contains(&f) || ch.reference.to_lowercase().contains(&f))
+            .map(|(ch, focus)| (focus.clone(), ch.clone()))
+            .collect();
+        let count = c.list.iter().filter(|ch| !is_other_entry(ch)).count();
+        let search = div().relative().w(px(240.0)).child(Input::new(&c.filter).small().cleanable(true).prefix(Icon::new(IconName::Search).small().text_color(theme.muted_foreground))).child(crate::driver::probe("champ-search"));
+        let new = Button::new("champ-new").small().icon(Icon::new(IconName::Plus)).label("New champion…").tooltip("A champion of your own, made from another one, step by step").on_click(cx.listener(|this, _, window, cx| this.open_wizard(Some(super::wizard::Kind::Champion), None, window, cx)));
+        let (loading, error) = (c.loading, c.error.clone());
+        let body: AnyElement = if loading {
+            div().h(px(200.0)).child(ui::loading("Reading the champions…", &theme)).into_any_element()
+        } else if let Some(e) = &error {
             ui::error("The champions could not be read", ui::explain_error(e), &theme)
                 .child(
                     Button::new("champ-retry")
@@ -547,155 +548,181 @@ impl Studio {
                         })),
                 )
                 .into_any_element()
+        } else if shown.is_empty() {
+            ui::empty(IconName::Search, "No champion of that name", "Try a part of the name.", &theme).h(px(240.0)).into_any_element()
         } else {
-            div()
-                .id("champ-list")
-                .track_focus(&list_focus)
-                .tab_index(0)
-                .size_full()
-                .border_1()
-                .border_color(gpui::transparent_black())
-                .focus_visible(|s| s.border_color(theme.ring))
-                .overflow_y_scroll()
-                .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| match e.keystroke.key.as_str() {
-                    "up" if !e.keystroke.modifiers.modified() => {
+            let scale = f32::from(window.rem_size()) / 16.0;
+            let cols = ui::columns(self.page_inner(window), CARD * scale, 8.0);
+            let handles: Rc<Vec<FocusHandle>> = Rc::new(shown.iter().map(|s| s.0.clone()).collect());
+            let mut grid = div().grid().grid_cols(cols as u16).gap_2().pb_8();
+            for (k, (focus, ch)) in shown.into_iter().enumerate() {
+                let id = ch.id;
+                let picture = self.thumb(&format!("bot:{id}"), cx);
+                let handles = handles.clone();
+                let card = v_flex()
+                    .id(("champ", k))
+                    .relative()
+                    .items_center()
+                    .gap_1p5()
+                    .p_2()
+                    .rounded_lg()
+                    .child(ui::picture(picture, PORTRAIT * scale, PORTRAIT * scale, IconName::Users, &theme))
+                    .child(div().max_w_full().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap().child(if is_other_entry(&ch) { format!("{} (mount)", ch.name) } else { ch.name.clone() }))
+                    .child(crate::driver::probe(format!("champ-{}", prefix(&ch.reference).to_lowercase())));
+                let card = ui::clickable(card, &theme, cx, move |this: &mut Studio, window, cx| this.visit(Place::Champions(Some(id as i64), ChampTab::Skins), window, cx));
+                // The arrow keys, on what holds the card: the card itself takes Enter and Space.
+                grid = grid.child(div().on_key_down(move |e: &KeyDownEvent, window, cx| {
+                    if e.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    if let Some(to) = ui::grid_step(k, &e.keystroke.key, cols, handles.len()) {
                         window.prevent_default();
                         cx.stop_propagation();
-                        this.step_champion(-1, cx);
+                        handles[to].focus(window, cx);
                     }
-                    "down" if !e.keystroke.modifiers.modified() => {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        this.step_champion(1, cx);
-                    }
-                    "home" if !e.keystroke.modifiers.modified() => {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        this.step_champion(isize::MIN, cx);
-                    }
-                    "end" if !e.keystroke.modifiers.modified() => {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        this.step_champion(isize::MAX, cx);
-                    }
-                    "enter" | "space" if !e.keystroke.modifiers.modified() => {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        this.step_champion(0, cx);
-                    }
-                    _ => {}
-                }))
-                .child(list)
-                .into_any_element()
+                }).child(card.track_focus(&focus)));
+            }
+            grid.into_any_element()
         };
-        let side = v_flex().size_full().child(ui::pane_header("Champions", div().text_xs().child(playable_total.to_string()), &theme)).child(ui::pane_filter(Input::new(&c.filter).small().cleanable(true))).child(div().flex_1().min_h_0().child(body));
-        let main = self.render_champion(window, cx);
-        let sizes = self.pane_sizes("champions", &[ui::SIDE_PANE]);
-        let me = cx.entity().downgrade();
-        layout::group(
-            "champions",
-            self.panes.get(),
-            vec![layout::Part(layout::Role::Side, Some(sizes[0]), side.into_any_element()), layout::Part(layout::Role::Main, None, main)],
-            Self::remember_panes(me.clone(), "champions"),
-            move |_, cx| {
-                let _ = me.update(cx, |s, cx| s.close_overlay(cx));
-            },
-            cx,
-        )
+        div()
+            .id("champions")
+            .size_full()
+            .overflow_y_scroll()
+            .child(ui::page().child(ui::page_title("Champions", if count > 0 { format!("{count} champions. Pick one to change skins, abilities, cards, health, sounds or files.") } else { String::new() }, h_flex().gap_2().child(search).child(new), &theme)).child(body))
+            .into_any_element()
     }
 
-    /// One champion: skins, abilities and cards, game files.
-    fn render_champion(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The width a page's content has.
+    pub(super) fn page_inner(&self, window: &Window) -> f32 {
+        (f32::from(window.viewport_size().width) - self.nav_width(window)).min(1160.0) - 48.0
+    }
+
+    /// One champion: a header, tabs, and what the tab holds.
+    fn render_champion(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let c = self.champions.as_ref().expect("made by render_champions");
         let Some(ch) = c.selected.and_then(|id| c.list.iter().find(|ch| ch.id == id)).cloned() else {
-            if c.loading && c.selected.is_some() {
-                return ui::loading("Reading the champions…", &theme).into_any_element();
-            }
-            let side_shown = self.panes.get().side();
-            let body = if side_shown {
-                "Their skins, abilities, cards, talents and game files show here, each one click away from where you change it.".to_string()
-            } else {
-                format!("Open the champion list ({}) to inspect skins, abilities, cards, talents and game files.", super::commands::key_hint("⌘B"))
+            return ui::loading("Reading the champions…", &theme).into_any_element();
+        };
+        let (id, tab, form, n_skins) = (ch.id, c.tab, c.form.clone(), c.skins.as_ref().map(Vec::len));
+        let abilities = self.champion_things(id, &["ability", "other"]);
+        let cards = self.champion_things(id, &["card", "talent"]);
+        let portrait = self.thumb(&format!("bot:{id}"), cx);
+        let champ_name = ch.name.clone();
+        let mut tabs = h_flex().gap_3().flex_wrap();
+        for (t, name, label) in ChampTab::ALL {
+            let n = match t {
+                ChampTab::Skins => n_skins,
+                ChampTab::Abilities => abilities.as_ref().map(|a| a.iter().filter(|t| t.group == "ability").count()),
+                ChampTab::Cards => cards.as_ref().map(Vec::len),
+                _ => None,
             };
-            return ui::empty(IconName::Users, "Pick a champion", body, &theme)
-                .when(!side_shown, |d| {
-                    d.child(
-                        div()
-                            .relative()
-                            .child(
-                                Button::new("browse-champions")
-                                    .small()
-                                    .icon(Icon::new(IconName::PanelLeft))
-                                    .label("Browse champions…")
-                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_pane(false, cx))),
-                            )
-                            .child(crate::driver::probe("browse-champions")),
-                    )
-                })
-                .into_any_element();
+            tabs = tabs.child(ui::page_tab(format!("champ-tab-{name}"), label, n, t == tab, &theme, cx, move |this: &mut Studio, window, cx| this.visit(Place::Champions(Some(id as i64), t), window, cx)));
+        }
+        let header = div().flex_none().bg(theme.sidebar).border_b_1().border_color(theme.border).child(
+            ui::page()
+                .child(ui::back_link("All champions", &theme, cx, |this: &mut Studio, window, cx| this.visit(Place::Champions(None, ChampTab::Skins), window, cx)))
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_4()
+                        .pt_2()
+                        .pb_2()
+                        .child(ui::picture(portrait, 56.0, 56.0, IconName::Users, &theme))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w(px(200.0))
+                                .child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(ch.name.clone()))
+                                .child(h_flex().gap_1().text_xs().text_color(theme.muted_foreground).child("Files start with").child(div().font_family(ui::mono()).child(format!("{}_", prefix(&ch.reference))))),
+                        )
+                        .child(Button::new("champ-new-skin").small().icon(Icon::new(IconName::Shirt)).label("New skin…").tooltip("A new skin for this champion, step by step").on_click(cx.listener(move |this, _, window, cx| this.open_wizard_for_champion(super::wizard::Kind::Skin, id, champ_name.clone(), window, cx)))),
+                )
+                .child(tabs),
+        );
+        let body: AnyElement = match tab {
+            ChampTab::Sounds => return v_flex().size_full().child(header).child(div().flex_1().min_h_0().child(self.render_champion_sounds(window, cx))).into_any_element(),
+            ChampTab::Skins => self.render_skins(cx),
+            ChampTab::Files => self.render_champion_files(&ch, cx),
+            ChampTab::Stats => v_flex()
+                .gap_3()
+                .children(form)
+                .child(h_flex().child(Button::new("champ-row").small().ghost().icon(Icon::new(IconName::Table)).label("Open in the data table").tooltip("The champion's row, with every other field").on_click(cx.listener(move |this, _, window, cx| this.open_row("DATA_SET_BOTS", "BOT_ID", id, window, cx)))))
+                .into_any_element(),
+            ChampTab::Abilities => self.render_champion_things(abilities, &[("ability", "Weapon and abilities", "Damage, cooldown, range and speed of each."), ("other", "Passives and hidden parts", "What abilities are made of behind the scenes.")], id, cx),
+            ChampTab::Cards => self.render_champion_things(cards, &[("talent", "Talents", "One is picked before a match."), ("card", "Cards", "What loadouts are made of.")], id, cx),
         };
-        let section = |title: &str, count: Option<usize>| {
-            h_flex().pt_6().pb_2().gap_2().child(div().text_base().font_weight(gpui::FontWeight::SEMIBOLD).child(title.to_string())).when_some(count, |d, n| d.child(div().text_sm().text_color(theme.muted_foreground).child(n.to_string())))
-        };
-        type RowAction = Rc<dyn Fn(&mut Studio, &mut Window, &mut Context<Studio>)>;
-        let row = |id: SharedString,
-                   title: String,
-                   detail: String,
-                   mono_detail: bool,
-                   edited: bool,
-                   cx: &mut Context<Self>,
-                   activate: RowAction| {
-            let act_key = activate.clone();
-            h_flex()
-                .id(id.clone())
-                .focusable()
-                .tab_index(0)
+        v_flex()
+            .size_full()
+            .child(header)
+            .child(div().id(SharedString::from(format!("champion-{tab:?}"))).flex_1().min_h_0().overflow_y_scroll().child(ui::page().pt_4().pb_8().child(body)))
+            .into_any_element()
+    }
+
+    /// A champion's abilities or cards, a section for each group.
+    fn render_champion_things(&mut self, things: Option<Vec<super::items::Thing>>, groups: &[(&str, &'static str, &'static str)], bot: u64, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let Some(mut things) = things else { return div().h(px(120.0)).child(ui::loading("Reading them…", &theme)).into_any_element() };
+        // What a player presses first: the weapon, the abilities, the ultimate; cards by the ability they change.
+        let order = |k: &str| ["Basic Attack", "Ability", "Movement Ability", "Ultimate"].iter().position(|o| *o == k).unwrap_or(9);
+        things.sort_by_cached_key(|t| (order(&t.kind), t.kind.clone(), t.name.to_lowercase()));
+        let mut out = v_flex();
+        let mut k = 0;
+        for (group, title, about) in groups {
+            let of: Vec<super::items::Thing> = things.iter().filter(|t| t.group == *group).cloned().collect();
+            if of.is_empty() {
+                continue;
+            }
+            out = out.child(section(title, of.len(), about, &theme));
+            for t in of {
+                out = out.child(self.thing_row(k, &t, Some(bot as i64), false, cx));
+                k += 1;
+            }
+        }
+        if k == 0 {
+            out = out.child(ui::hint("The game's data names none for this champion.", &theme));
+        }
+        out.into_any_element()
+    }
+
+    /// The champion's packages, each by what it holds.
+    fn render_champion_files(&mut self, ch: &Champion, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let p = prefix(&ch.reference);
+        let files: Vec<(String, String, bool)> = self.packages.iter().filter(|e| package_role(&e.name, &p).is_some()).map(|e| (e.name.clone(), e.path.clone(), self.dirty.contains(&e.path))).collect();
+        let mut out = v_flex().child(section("Models, textures and effects", files.len(), "Open one, pick a texture, mesh or material, then Replace it with your own file.", &theme));
+        if files.is_empty() {
+            out = out.child(ui::hint(format!("No package of this folder starts with {p}_."), &theme));
+        }
+        for (k, (name, path, edited)) in files.into_iter().enumerate() {
+            let row = h_flex()
+                .id(("file", k))
                 .relative()
-                .child(crate::driver::probe(id))
                 .gap_3()
                 .px_3()
                 .py_2()
                 .rounded_md()
-                .border_1()
-                .border_color(gpui::transparent_black())
-                .focus_visible(|s| s.border_color(theme.ring))
-                .cursor_pointer()
-                .hover(|s| s.bg(theme.list_hover))
-                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
-                    if (e.keystroke.key == "enter" || e.keystroke.key == "space") && !e.keystroke.modifiers.modified() {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        act_key(this, window, cx);
-                    }
-                }))
-                .on_click(cx.listener(move |this, _, window, cx| activate(this, window, cx)))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_sm().child(title))
-                        .when(!detail.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .when(mono_detail, |s| s.font_family(ui::mono()))
-                                    .child(detail),
-                            )
-                        }),
-                )
-                .when(edited, |d| d.child(ui::badge(None, "edited", theme.warning, &theme)))
-                .child(Icon::new(IconName::ArrowUpRight).small().text_color(theme.muted_foreground))
-        };
+                .child(Icon::new(IconName::Package).small().text_color(theme.muted_foreground))
+                .child(v_flex().flex_1().min_w_0().child(div().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(package_role(&name, &p).unwrap_or(""))).child(div().text_xs().font_family(ui::mono()).text_color(theme.muted_foreground).child(name.clone())))
+                .when(edited, |d| d.child(ui::badge(None, "changed", theme.warning, &theme)))
+                .child(Icon::new(IconName::ChevronRight).small().text_color(theme.muted_foreground))
+                .child(crate::driver::probe(format!("file-{k}")));
+            out = out.child(ui::clickable(row, &theme, cx, move |this: &mut Studio, _, cx| this.user_open_package(path.clone(), cx)));
+        }
+        out.into_any_element()
+    }
+
+    /// The champion's skins; one unfolds into its own files.
+    fn render_skins(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let c = self.champions.as_ref().expect("the view is shown");
         // Skins.
         let mut skins = v_flex().gap_0p5();
         match &c.skins {
             None => skins = skins.child(div().h(px(60.0)).child(ui::loading("Reading the skins…", &theme))),
             Some(list) if list.is_empty() => skins = skins.child(ui::hint("No skin collection lists this champion.", &theme)),
             Some(list) => {
-                let all = c.whole.contains(&"skins");
-                for (k, s) in list.iter().enumerate().take(if all { usize::MAX } else { SHORT }) {
+                for (k, s) in list.iter().enumerate() {
                     let item = s["item"].as_u64().unwrap_or(0);
                     let parts: Vec<&str> = s["parts"].as_array().into_iter().flatten().filter_map(|p| p["kind"].as_str()).collect();
                     let mut detail = parts.join(", ");
@@ -748,120 +775,19 @@ impl Studio {
                         skins = skins.child(self.render_skin_files(item, cx));
                     }
                 }
-                if !all && list.len() > SHORT {
-                    skins = skins.child(show_all("skins", list.len(), cx));
-                }
             }
         }
-        // Abilities, cards and talents.
-        let mut devices = v_flex().gap_0p5();
-        match &c.devices {
-            None => devices = devices.child(div().h(px(60.0)).child(ui::loading("Reading the abilities…", &theme))),
-            Some(list) if list.is_empty() => devices = devices.child(ui::hint("No ability, card or talent names this champion.", &theme)),
-            Some(list) => {
-                let all = c.whole.contains(&"devices");
-                for (k, d) in list.iter().enumerate().take(if all { usize::MAX } else { SHORT }) {
-                    let id = d["id"].as_u64().unwrap_or(0);
-                    let name = d["name"].as_str().filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| format!("Ability {id}"));
-                    devices = devices.child(row(
-                        SharedString::from(format!("dev-{k}")),
-                        name,
-                        d["detail"].as_str().unwrap_or("").to_string(),
-                        false,
-                        false,
-                        cx,
-                        Rc::new(move |this, window, cx| this.open_row("DATA_SET_DEVICES", "DEVICE_ID", id, window, cx)),
-                    ));
-                }
-                if !all && list.len() > SHORT {
-                    devices = devices.child(show_all("devices", list.len(), cx));
-                }
-            }
-        }
-        // Game files.
-        let p = prefix(&ch.reference);
-        let mut files = v_flex().gap_0p5();
-        let mut n_files = 0;
-        for (k, pkg) in self.packages.iter().filter(|e| package_role(&e.name, &p).is_some()).enumerate() {
-            n_files += 1;
-            let path = pkg.path.clone();
-            let edited = self.dirty.contains(&pkg.path);
-            files = files.child(row(
-                SharedString::from(format!("file-{k}")),
-                package_role(&pkg.name, &p).unwrap_or("").to_string(),
-                pkg.name.clone(),
-                true,
-                edited,
-                cx,
-                Rc::new(move |this, _, cx| this.user_open_package(path.clone(), cx)),
-            ));
-        }
-        if n_files == 0 {
-            files = files.child(ui::hint(format!("No package of this folder starts with {p}_."), &theme));
-        }
-        let (n_skins, n_devices) = (c.skins.as_ref().map(Vec::len), c.devices.as_ref().map(Vec::len));
-        let id = ch.id;
-        let champ_name = ch.name.clone();
-        // The portrait: the icon of the skin collection holding the default skin.
-        let default_collection = c.default_skin.and_then(|d| c.skins.as_ref()?.iter().find(|s| s["item"].as_u64() == Some(d) || s["parts"].as_array().is_some_and(|p| p.iter().any(|p| p["item"].as_u64() == Some(d)))).and_then(|s| s["item"].as_u64()));
-        let portrait = c.default_skin.and_then(|d| c.icons.get(&d)).or_else(|| default_collection.and_then(|d| c.icons.get(&d))).map(|icon| img(icon.clone()).size(px(56.0)).rounded_lg().object_fit(ObjectFit::Cover));
-        let subtitle: AnyElement = if is_other_entry(&ch) {
-            div().text_xs().text_color(theme.muted_foreground).child("Shared mount · models, skins and game files").into_any_element()
-        } else if ch.reference != ch.name.replace(' ', "") {
-            h_flex()
-                .gap_1()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child("Champion · internal prefix")
-                .child(div().font_family(ui::mono()).child(ch.reference.clone()))
-                .into_any_element()
-        } else {
-            div().text_xs().text_color(theme.muted_foreground).child("Playable champion · models, skins, abilities and cards").into_any_element()
-        };
-        let header = h_flex()
-            .gap_4()
-            .children(portrait)
-            .child(v_flex().flex_1().min_w_0().child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(ch.name.clone())).child(subtitle))
-            .child(Button::new("champ-row").small().ghost().icon(Icon::new(IconName::Database)).label("Open in game data").tooltip("The champion's row: health, speed, role and every other field").on_click(cx.listener(move |this, _, window, cx| this.open_row("DATA_SET_BOTS", "BOT_ID", id, window, cx))))
-            .when(!is_other_entry(&ch), |d| {
-                d.child(Button::new("champ-sounds").small().ghost().icon(Icon::new(IconName::AudioLines)).label("Sounds").tooltip("Every voice line, ability, weapon and skin sound of this champion").on_click(cx.listener(move |this, _, window, cx| {
-                    this.set_view(super::View::Audio, window, cx);
-                    this.user_audio_open(format!("champion:{id}"), true, cx);
-                })))
-            })
-            .child(Button::new("champ-new-skin").small().icon(Icon::new(IconName::Shirt)).label("New skin…").tooltip("Create a new skin for this champion, step by step").on_click(cx.listener(move |this, _, window, cx| this.open_wizard_for_champion(super::wizard::Kind::Skin, id, champ_name.clone(), window, cx))));
-        div()
-            .id("champion")
-            .size_full()
-            .overflow_y_scroll()
-            .child(
-                v_flex()
-                    .max_w(px(860.0))
-                    .px_8()
-                    .py_6()
-                    .child(header)
-                    .child(section("Look: models, textures and effects", Some(n_files)))
-                    .child(ui::hint("Open one, pick a texture, mesh or material, then Replace it with your own file.", &theme).pb_2())
-                    .child(files)
-                    .child(section("Skins", n_skins))
-                    .child(ui::hint("Click a skin to list its textures, materials and 3D models, or click its table button on the right to edit its game data row.", &theme).pb_2())
-                    .child(skins)
-                    .child(section("Abilities, cards and talents", n_devices))
-                    .child(ui::hint("Damage, cooldowns and other numbers are fields of each one's row in the game data.", &theme).pb_2())
-                    .child(devices),
-            )
-            .into_any_element()
+        v_flex().child(section("Skins", c.skins.as_ref().map(Vec::len).unwrap_or(0), "Click one to list its textures, materials and models; the button on its right opens its row in the data table.", &theme)).child(skins).into_any_element()
     }
 }
 
-/// The button showing the rest of a list.
-fn show_all(list: &'static str, n: usize, cx: &mut Context<Studio>) -> impl IntoElement {
-    div().pl_1().pt_1().child(Button::new(SharedString::from(format!("all-{list}"))).xsmall().ghost().label(format!("Show all {n}")).on_click(cx.listener(move |this, _, _, cx| {
-        if let Some(c) = &mut this.champions {
-            c.whole.push(list);
-        }
-        cx.notify();
-    })))
+/// A heading inside a page: what follows, how many, a line about them.
+fn section(title: &str, count: usize, about: &str, theme: &gpui_component::Theme) -> gpui::Div {
+    v_flex()
+        .pt_3()
+        .pb_2()
+        .child(h_flex().gap_2().child(div().text_base().font_weight(gpui::FontWeight::SEMIBOLD).child(title.to_string())).when(count > 0, |d| d.child(div().text_sm().text_color(theme.muted_foreground).child(count.to_string()))))
+        .child(ui::hint(about.to_string(), theme))
 }
 
 #[cfg(test)]

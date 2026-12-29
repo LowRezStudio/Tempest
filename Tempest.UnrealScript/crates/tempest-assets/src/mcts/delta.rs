@@ -54,7 +54,7 @@ fn key_of(row: &Row, key: Option<u16>, index: usize) -> String {
 }
 
 /// Scalar header fields (everything of the root row that is not a row set).
-fn header_fields(tokens: &Tokens, m: &Marshal) -> serde_json::Map<String, J> {
+pub(crate) fn header_fields(tokens: &Tokens, m: &Marshal) -> serde_json::Map<String, J> {
     let mut out = serde_json::Map::new();
     for (t, v) in &m.root.entries {
         if !matches!(v, Value::Rows(_)) {
@@ -62,6 +62,17 @@ fn header_fields(tokens: &Tokens, m: &Marshal) -> serde_json::Map<String, J> {
         }
     }
     out
+}
+
+/// The rows of `table` with these keys, as a delta's `row` has them.
+pub fn rows_json(tokens: &Tokens, m: &Marshal, table: &str, keys: &[&str]) -> HashMap<String, J> {
+    let rows = m.root.entries.iter().find_map(|(t, v)| match v {
+        Value::Rows(r) if tokens.name(*t) == table => Some(r),
+        _ => None,
+    });
+    let Some(rows) = rows else { return HashMap::new() };
+    let key = key_column(tokens, rows);
+    rows.iter().enumerate().map(|(i, r)| (key_of(r, key, i), r)).filter(|(k, _)| keys.contains(&k.as_str())).map(|(k, r)| (k, row_json(tokens, r))).collect()
 }
 
 /// Per table: key column and `key → hash` of every row; plus the header.

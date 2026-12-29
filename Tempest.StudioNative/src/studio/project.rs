@@ -1,7 +1,8 @@
-//! Mod projects: a folder holding `<id>.twrk` (a linked workspace file with
-//! every edit of the project), `mod-files/` (shipped as laid out: scripts/,
-//! dlls/64/, files/…) and `builds/`. While a project is open every edit is
-//! kept in its file, which saves itself shortly after a change; ⌘S saves
+//! Mod projects: a folder holding `project.json` and `edits/` (one file per
+//! edited object, table row or sound: `project_folder.rs`), `mod-files/`
+//! (shipped as laid out: scripts/, dlls/64/, files/…) and `builds/`. Older
+//! projects are one file, `<id>.twrk`. While a project is open every edit is
+//! kept in it, which saves itself shortly after a change; ⌘S saves
 //! the project and writing into the game folder is a separate command.
 //! Closing the project unloads its edits, so nothing of it can be saved
 //! into the game folder by mistake; opening it again puts them back.
@@ -10,11 +11,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use gpui::{div, prelude::*, px, App, Context, Entity, KeyDownEvent, PathPromptOptions, SharedString, Window};
+use gpui::{div, prelude::*, px, App, Context, Entity, PathPromptOptions, Window};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{h_flex, v_flex, ActiveTheme, Disableable, Icon, Sizable, WindowExt};
-use gpui_kit_assets::IconName;
+use gpui_component::{h_flex, v_flex, ActiveTheme, Sizable, WindowExt};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -32,7 +32,8 @@ pub(super) const GAP: Duration = Duration::from_secs(20);
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Project {
-    /// The `.twrk` file (not stored in it: it is where it was read from).
+    /// `project.json`, or the `.twrk` of an older project (not stored in it:
+    /// it is where it was read from).
     #[serde(skip)]
     pub file: String,
     pub name: String,
@@ -43,7 +44,12 @@ pub struct Project {
     pub files: Vec<String>,
     /// The Mod view's details (listing, readme, added files…), as the cooker saves them.
     pub cooker: serde_json::Value,
+    /// Who takes the ids of new content from where: `{start: {end, who}}`.
+    pub ranges: serde_json::Value,
 }
+
+/// The file that makes a folder a project.
+pub const FOLDER_FILE: &str = "project.json";
 
 /// Two paths name the same file (separators and case aside, like the Electron Studio's `samePath`).
 pub fn same_path(a: &str, b: &str) -> bool {
@@ -64,6 +70,11 @@ impl Project {
 
     pub fn dir(&self) -> PathBuf {
         Path::new(&self.file).parent().map(Path::to_path_buf).unwrap_or_default()
+    }
+
+    /// A folder of files, rather than one `.twrk`.
+    pub fn is_folder(&self) -> bool {
+        Path::new(&self.file).file_name().is_some_and(|n| n == FOLDER_FILE)
     }
 
     pub fn mod_files(&self) -> PathBuf {
@@ -110,14 +121,24 @@ pub fn id_of(name: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
-fn documents() -> PathBuf {
-    std::env::var_os("HOME").map(|h| Path::new(&h).join("Documents")).filter(|p| p.is_dir()).unwrap_or_else(std::env::temp_dir)
+/// What to call the project at `file` in a list, without opening it.
+pub fn label_of(file: &str) -> String {
+    let p = Path::new(file);
+    let name = |n: Option<&std::ffi::OsStr>| n.map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    if p.file_name().is_some_and(|n| n == FOLDER_FILE) { name(p.parent().and_then(Path::file_name)) } else { name(p.file_stem()) }
+}
+
+pub(super) fn documents() -> PathBuf {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|h| Path::new(&h).join("Documents")).filter(|p| p.is_dir()).unwrap_or_else(std::env::temp_dir)
 }
 
 const README: &str = "This is a Tempest Studio mod project.\n\n\
-- <id>.twrk keeps every edit of the project (open it with the Studio).\n\
+- project.json and edits/ keep every edit: one file per changed object, table row or sound. Open project.json with the Studio.\n\
 - mod-files/ is shipped as laid out: scripts/ (Lua), dlls/64/ and dlls/32/ (code), files/<game path> (files that replace the game's).\n\
-- builds/ holds the .tempest packages the Mod view builds.\n";
+- assets/ holds pictures and files the mod page uses.\n\
+- builds/ holds the .tempest packages Build & install makes.\n\n\
+To work on it with others, share the folder with git (Share with others in the Studio does it for you). Two people can change different objects or rows at the same time.\n\
+Keep the repository private: edited files contain the game's own content.\n";
 
 impl Studio {
     /// The project's autosave: once edits stop for a moment, write its file.
@@ -125,8 +146,11 @@ impl Studio {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(400)).await;
             let alive = this.update(cx, |this, cx| {
-                if this.project.is_none() || this.project_saving == Saving::Writing {
+                if this.project.is_none() || this.project_saving == Saving::Writing || this.shared.busy.is_some() {
                     return;
+                }
+                if this.git_due() {
+                    this.read_git(true, cx);
                 }
                 let stamp = EDITS.load(Ordering::SeqCst);
                 if stamp != this.project_seen {
@@ -148,8 +172,13 @@ impl Studio {
         .detach();
     }
 
-    /// Write the project file now (a linked workspace file with the project's details).
+    /// Write the project now, and load what somebody else changed in its folder.
     pub(super) fn save_project(&mut self, cx: &mut Context<Self>) {
+        self.save_project_with(serde_json::Value::Null, cx);
+    }
+
+    /// `take`: answers to the questions of the last save (`project.save`).
+    pub(super) fn save_project_with(&mut self, take: serde_json::Value, cx: &mut Context<Self>) {
         let mut edited: Vec<String> = self.dirty.iter().cloned().collect();
         edited.extend(self.assembly.as_ref().map(|a| a.read(cx).unsaved_files()).unwrap_or_default());
         let Some(project) = &mut self.project else { return };
@@ -158,17 +187,29 @@ impl Studio {
         if self.dir.is_none() {
             return;
         }
+        // Git has the files: saved once it is done.
+        if self.shared.busy.is_some() {
+            self.project_saving = Saving::Pending;
+            return;
+        }
         self.project_saving = Saving::Writing;
         let stamp = EDITS.load(Ordering::SeqCst);
-        let call = self.backend.call("twrk.save", json!({ "out": p.file, "mode": "linked", "state": self.twrk_state() }));
+        let call = if p.is_folder() {
+            self.backend.call("project.save", self.folder_params(&p, take))
+        } else {
+            self.backend.call("twrk.save", json!({ "out": p.file, "mode": "linked", "state": self.twrk_state() }))
+        };
         cx.notify();
         cx.spawn(async move |this, cx| {
             let r = call.await;
             let _ = this.update(cx, |this, cx| {
                 match r {
-                    Ok(_) => {
+                    Ok(r) => {
                         // Edits made while it was written are saved next time.
                         this.project_saving = if EDITS.load(Ordering::SeqCst) == stamp { Saving::Saved } else { Saving::Pending };
+                        if this.project.as_ref().is_some_and(|q| q.is_folder() && q.file == p.file) {
+                            this.folder_saved(&r, cx);
+                        }
                     }
                     Err(e) => {
                         let why = super::ui::explain_error(&e);
@@ -195,14 +236,19 @@ impl Studio {
 
     /// A project was read from `file` (`state.project` of a workspace file).
     pub(super) fn adopt_project(&mut self, file: &str, state: &serde_json::Value) {
-        let Some(mut p) = state.get("project").and_then(|p| serde_json::from_value::<Project>(p.clone()).ok()) else { return };
-        p.file = file.to_string();
+        let Some(p) = state.get("project").and_then(|p| serde_json::from_value::<Project>(p.clone()).ok()) else { return };
+        self.adopt(Project { file: file.to_string(), ..p });
+    }
+
+    pub(super) fn adopt(&mut self, p: Project) {
+        let file = p.file.clone();
+        self.shared = super::project_folder::Shared { dir: p.dir(), active: self.shared.active, ..Default::default() };
         self.project = Some(p);
         self.project_saving = Saving::Saved;
         self.project_seen = EDITS.load(Ordering::SeqCst);
         self.cooker = None;
-        self.prefs.projects.retain(|f| f != file);
-        self.prefs.projects.insert(0, file.to_string());
+        self.prefs.projects.retain(|f| *f != file);
+        self.prefs.projects.insert(0, file);
         self.prefs.projects.truncate(12);
         self.prefs.save();
     }
@@ -296,7 +342,7 @@ impl Studio {
                             })
                             .detach();
                         })))
-                        .child(super::ui::hint(format!("Creates {folder} (with {mod_id}.twrk, mod-files/ and builds/), for the game in {}.", super::folder_label(&game)), &theme)),
+                        .child(super::ui::hint(format!("Creates {folder} (with project.json, edits/ and mod-files/), for the game in {}.", super::folder_label(&game)), &theme)),
                 )
                 .footer(dialogs::footer("Create the mod", false, ok, move |window, cx| {
                     let text = |e: &Entity<InputState>, cx: &App| e.read(cx).value().trim().to_string();
@@ -314,7 +360,7 @@ impl Studio {
                     cooker["id"] = json!(&id);
                     cooker["author"] = json!(&author);
                     cooker["version"] = json!(&version);
-                    let p = Project { file: String::new(), name: final_name, id, author, version, files: Vec::new(), cooker };
+                    let p = Project { file: String::new(), name: final_name, id, author, version, files: Vec::new(), cooker, ranges: json!({}) };
                     let location = text(&l2, cx);
                     window.close_dialog(cx);
                     let _ = me.update(cx, |this, cx| this.create_project(p, PathBuf::from(location), window, cx));
@@ -324,12 +370,12 @@ impl Studio {
 
     pub(super) fn create_project(&mut self, mut p: Project, location: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let dir = location.join(&p.id);
-        let file = dir.join(format!("{}.twrk", p.id));
-        if file.exists() {
-            self.toast(Tone::Warning, format!("{} already exists: open it instead (Open project…)", file.display()), cx);
+        let file = dir.join(FOLDER_FILE);
+        if let Some(f) = [file.clone(), dir.join(format!("{}.twrk", p.id))].into_iter().find(|f| f.exists()) {
+            self.toast(Tone::Warning, format!("{} already exists: open it instead (Open a mod…)", f.display()), cx);
             return;
         }
-        let made = std::fs::create_dir_all(dir.join("mod-files").join("scripts")).and_then(|_| std::fs::create_dir_all(dir.join("builds"))).and_then(|_| std::fs::write(dir.join("README.txt"), README.replace("<id>", &p.id)));
+        let made = std::fs::create_dir_all(dir.join("mod-files").join("scripts")).and_then(|_| std::fs::create_dir_all(dir.join("builds"))).and_then(|_| std::fs::write(dir.join("README.txt"), README));
         if let Err(e) = made {
             self.toast(Tone::Error, format!("Could not create {}: {}", dir.display(), super::ui::explain_error(&e.to_string())), cx);
             return;
@@ -347,7 +393,7 @@ impl Studio {
     }
 
     pub(super) fn pick_project(&mut self, cx: &mut Context<Self>) {
-        let files = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open a mod project (.twrk)".into()) });
+        let files = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open a mod: its project.json (or .twrk)".into()) });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(mut p))) = files.await else { return };
             if let Some(f) = p.pop() {
@@ -359,16 +405,25 @@ impl Studio {
 
     /// Open a project (closing the current one first, its edits saved).
     pub(crate) fn open_project(&mut self, file: String, cx: &mut Context<Self>) {
+        // Its folder will do.
+        let file = Some(Path::new(&file).join(FOLDER_FILE)).filter(|f| f.is_file()).map(|f| f.to_string_lossy().to_string()).unwrap_or(file);
         if !Path::new(&file).is_file() {
             self.prefs.projects.retain(|f| *f != file);
             self.prefs.save();
             self.toast(Tone::Warning, format!("{file} is not there any more: removed from the recent projects"), cx);
             return;
         }
+        let open = move |this: &mut Studio, cx: &mut Context<Studio>| {
+            if Path::new(&file).file_name().is_some_and(|n| n == FOLDER_FILE) {
+                this.open_folder(file, cx);
+            } else {
+                this.open_workspace_file(file, cx);
+            }
+        };
         if self.project.is_some() {
-            self.close_project_now(true, Some(Box::new(move |this: &mut Studio, cx: &mut Context<Studio>| this.open_workspace_file(file.clone(), cx))), cx);
+            self.close_project_now(true, Some(Box::new(open)), cx);
         } else {
-            self.open_workspace_file(file, cx);
+            open(self, cx);
         }
     }
 
@@ -425,6 +480,10 @@ impl Studio {
 
     /// Save (or not), unload every edit, forget the project, then `then`.
     pub(super) fn close_project_now(&mut self, save: bool, then: AfterClose, cx: &mut Context<Self>) {
+        if self.shared.busy.is_some() {
+            self.toast(Tone::Info, "Wait for the sync to finish, or cancel it, before closing the mod", cx);
+            return;
+        }
         let movie_applies = if save { self.pending_movie_applies(cx) } else { Vec::new() };
         let particle_applies = if save { self.pending_particle_applies() } else { Vec::new() };
         let mut edited: Vec<String> = self.dirty.iter().cloned().collect();
@@ -449,6 +508,7 @@ impl Studio {
         }
         let docs = self.assembly.is_some() || self.applied_docs;
         let backend = self.backend.clone();
+        let folder = p.is_folder().then(|| self.folder_params(&p, serde_json::Value::Null));
         self.set_status(format!("Closing {}…", p.name), cx);
         cx.spawn(async move |this, cx| {
             if save {
@@ -464,9 +524,30 @@ impl Studio {
                         return;
                     }
                 }
-                if let Err(e) = backend.call("twrk.save", json!({ "out": p.file, "mode": "linked", "state": state })).await {
-                    let _ = this.update(cx, |this, cx| this.toast(Tone::Error, format!("Could not save the project, so it stays open: {}", super::ui::explain_error(&e)), cx));
-                    return;
+                let saved = match &folder {
+                    Some(f) => backend.call("project.save", f.clone()).await,
+                    None => backend.call("twrk.save", json!({ "out": p.file, "mode": "linked", "state": state })).await,
+                };
+                match saved {
+                    Err(e) => {
+                        let _ = this.update(cx, |this, cx| this.toast(Tone::Error, format!("Could not save the project, so it stays open: {}", super::ui::explain_error(&e)), cx));
+                        return;
+                    }
+                    // Your version of these is only in memory.
+                    Ok(r) if folder.is_some() => {
+                        for k in ["packages", "clean"] {
+                            packages.extend(r.json[k].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string)));
+                        }
+                        if r.json["conflicts"].as_array().is_some_and(|c| !c.is_empty()) {
+                            let _ = this.update(cx, |this, cx| {
+                                this.folder_saved(&r, cx);
+                                this.shared.ask = true;
+                                this.toast(Tone::Warning, "The mod stays open: you and somebody else changed the same things. Choose which to keep first.", cx);
+                            });
+                            return;
+                        }
+                    }
+                    Ok(_) => {}
                 }
             }
             for path in &packages {
@@ -479,8 +560,12 @@ impl Studio {
                     }
                 }
             }
+            if folder.is_some() {
+                let _ = backend.call("project.close", json!({})).await;
+            }
             let _ = this.update(cx, |this, cx| {
                 this.project = None;
+                this.shared = super::project_folder::Shared { active: this.shared.active, ..Default::default() };
                 this.project_saving = Saving::Saved;
                 this.applied_docs = false;
                 this.dirty.clear();
@@ -761,419 +846,5 @@ impl Studio {
             + self.assembly.as_ref().map(|a| a.read(cx).unsaved_count()).unwrap_or(usize::from(self.applied_docs))
             + self.unapplied_movie_count(cx)
             + self.unapplied_particle_count()
-    }
-
-    /// Open the `Changes (n)` modal: delegates to `show_unsaved` unless there are unapplied UI movie or particle edits.
-    pub(super) fn show_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.unapplied_movie_count(cx) == 0 && self.unapplied_particle_count() == 0 {
-            self.show_unsaved(window, cx);
-            return;
-        }
-        let me = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, window, cx| {
-            let max_w = window.viewport_size().width * 0.94;
-            let theme = cx.theme().clone();
-            let Some(studio) = me.upgrade() else { return dialog };
-            let (mut files, assembly, movies, particle) = {
-                let s = studio.read(cx);
-                let files: Vec<String> = s.dirty.iter().cloned().collect();
-                let assembly = s.assembly.as_ref().map(|a| a.read(cx).unsaved_files()).unwrap_or_default();
-                let movies = s.unapplied_movies(cx);
-                let particle = s.unapplied_particle_item();
-                (files, assembly, movies, particle)
-            };
-            files.sort();
-            let mut list = v_flex().gap_1p5();
-            if let Some(pt) = &particle {
-                let (me_open, me_key, me_apply, me_discard) = (me.clone(), me.clone(), me.clone(), me.clone());
-                let (pkg_open, pkg_key) = (pt.path.clone(), pt.path.clone());
-                let export = pt.export;
-                let badge_text = format!("{} unapplied curve edit{}", pt.curves, if pt.curves == 1 { "" } else { "s" });
-                list = list.child(
-                    h_flex()
-                        .gap_2()
-                        .text_sm()
-                        .items_center()
-                        .child(
-                            h_flex()
-                                .id("open-pt")
-                                .focusable()
-                                .tab_index(0)
-                                .flex_1()
-                                .min_w_0()
-                                .gap_2()
-                                .px_1p5()
-                                .py_0p5()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(gpui::transparent_black())
-                                .cursor_pointer()
-                                .hover(|s| s.bg(theme.list_hover))
-                                .focus_visible(|s| s.border_color(theme.ring))
-                                .child(Icon::new(IconName::Sparkles).xsmall().text_color(theme.warning))
-                                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).overflow_hidden().text_ellipsis().whitespace_nowrap().child(pt.name.clone()))
-                                .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_xs().font_family(super::ui::mono()).text_color(theme.muted_foreground).child(file_name(&pt.path)))
-                                .on_key_down(move |e: &KeyDownEvent, window, cx| {
-                                    if matches!(e.keystroke.key.as_str(), "enter" | "space") && !e.keystroke.modifiers.modified() {
-                                        window.prevent_default();
-                                        cx.stop_propagation();
-                                        window.close_dialog(cx);
-                                        let place = super::Place::package(pkg_key.clone(), export);
-                                        let _ = me_key.update(cx, |this, cx| {
-                                            this.record(place.clone());
-                                            this.go(place, window, cx);
-                                        });
-                                    }
-                                })
-                                .on_click(move |_, window, cx| {
-                                    window.close_dialog(cx);
-                                    let place = super::Place::package(pkg_open.clone(), export);
-                                    let _ = me_open.update(cx, |this, cx| {
-                                        this.record(place.clone());
-                                        this.go(place, window, cx);
-                                    });
-                                }),
-                        )
-                        .child(super::ui::badge(Some(IconName::TriangleAlert), badge_text, theme.warning, &theme))
-                        .child(
-                            Button::new("apply-pt")
-                                .xsmall()
-                                .label("Apply")
-                                .tooltip("Write these particle curve edits into the module so they go into your mod")
-                                .on_click(move |_, window, cx| {
-                                    let _ = me_apply.update(cx, |this, cx| this.apply_particle_drafts(cx));
-                                    window.refresh();
-                                }),
-                        )
-                        .child(
-                            Button::new("discard-pt")
-                                .xsmall()
-                                .ghost()
-                                .label("Discard")
-                                .tooltip("Drop the unapplied particle curve edits")
-                                .on_click(move |_, window, cx| {
-                                    let empty = me_discard
-                                        .update(cx, |this, cx| {
-                                            this.discard_particle_drafts(cx);
-                                            this.unsaved_total(cx) == 0
-                                        })
-                                        .unwrap_or(true);
-                                    if empty {
-                                        window.close_dialog(cx);
-                                    } else {
-                                        window.refresh();
-                                    }
-                                }),
-                        ),
-                );
-            }
-            for (k, (pkg, idx, name, edits, applying, ent)) in movies.iter().enumerate() {
-                let (me_open, pkg_open, pkg_key) = (me.clone(), pkg.clone(), pkg.clone());
-                let me_key = me.clone();
-                let index = *idx;
-                let (ent_apply, ent_discard, me_discard) = (ent.clone(), ent.clone(), me.clone());
-                let badge_text = format!("{edits} unapplied stage edit{}", if *edits == 1 { "" } else { "s" });
-                list = list.child(
-                    h_flex()
-                        .gap_2()
-                        .text_sm()
-                        .items_center()
-                        .child(
-                            h_flex()
-                                .id(("open-mv", k))
-                                .focusable()
-                                .tab_index(0)
-                                .flex_1()
-                                .min_w_0()
-                                .gap_2()
-                                .px_1p5()
-                                .py_0p5()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(gpui::transparent_black())
-                                .cursor_pointer()
-                                .hover(|s| s.bg(theme.list_hover))
-                                .focus_visible(|s| s.border_color(theme.ring))
-                                .child(Icon::new(IconName::Layers).xsmall().text_color(theme.warning))
-                                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).overflow_hidden().text_ellipsis().whitespace_nowrap().child(name.clone()))
-                                .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_xs().font_family(super::ui::mono()).text_color(theme.muted_foreground).child(file_name(pkg)))
-                                .on_key_down(move |e: &KeyDownEvent, window, cx| {
-                                    if matches!(e.keystroke.key.as_str(), "enter" | "space") && !e.keystroke.modifiers.modified() {
-                                        window.prevent_default();
-                                        cx.stop_propagation();
-                                        window.close_dialog(cx);
-                                        let place = super::Place::package(pkg_key.clone(), Some(index));
-                                        let _ = me_key.update(cx, |this, cx| {
-                                            this.record(place.clone());
-                                            this.go(place, window, cx);
-                                        });
-                                    }
-                                })
-                                .on_click(move |_, window, cx| {
-                                    window.close_dialog(cx);
-                                    let place = super::Place::package(pkg_open.clone(), Some(index));
-                                    let _ = me_open.update(cx, |this, cx| {
-                                        this.record(place.clone());
-                                        this.go(place, window, cx);
-                                    });
-                                }),
-                        )
-                        .child(super::ui::badge(Some(IconName::TriangleAlert), badge_text, theme.warning, &theme))
-                        .child(
-                            Button::new(("apply-mv", k))
-                                .xsmall()
-                                .label(if *applying { "Applying…" } else { "Apply" })
-                                .disabled(*applying)
-                                .tooltip("Apply these stage edits into the package so they go into your mod")
-                                .on_click(move |_, window, cx| {
-                                    ent_apply.update(cx, |m, cx| m.apply(cx));
-                                    window.refresh();
-                                }),
-                        )
-                        .child(
-                            Button::new(("discard-mv", k))
-                                .xsmall()
-                                .ghost()
-                                .label("Discard")
-                                .disabled(*applying)
-                                .tooltip("Drop the unapplied stage edits of this movie")
-                                .on_click(move |_, window, cx| {
-                                    ent_discard.update(cx, |m, cx| m.discard_unapplied(cx));
-                                    if me_discard.upgrade().is_none_or(|s| s.read(cx).unsaved_total(cx) == 0) {
-                                        window.close_dialog(cx);
-                                    } else {
-                                        window.refresh();
-                                    }
-                                }),
-                        ),
-                );
-            }
-            for f in &files {
-                let (me1, me2, me3, f1, f2, f3) = (me.clone(), me.clone(), me.clone(), f.clone(), f.clone(), f.clone());
-                list = list.child(
-                    h_flex()
-                        .gap_2()
-                        .text_sm()
-                        .child(div().flex_1().min_w_0().child(file_name(f)))
-                        .child(Button::new(SharedString::from(format!("open-{f}"))).xsmall().ghost().label("Open").on_click(move |_, window, cx| {
-                            window.close_dialog(cx);
-                            let _ = me1.update(cx, |this, cx| this.user_open_package(f1.clone(), cx));
-                        }))
-                        .child(Button::new(SharedString::from(format!("save-{f}"))).xsmall().ghost().label("Patch the game…").tooltip("Advanced, for quick tests: overwrite the game's own file with your changes").on_click(move |_, window, cx| {
-                            window.close_dialog(cx);
-                            let _ = me2.update(cx, |this, cx| this.save_packages(vec![f2.clone()], window, cx));
-                        }))
-                        .child(Button::new(SharedString::from(format!("discard-{f}"))).xsmall().ghost().label("Discard…").tooltip("Throw away the changes to this file").on_click(move |_, window, cx| {
-                            window.close_dialog(cx);
-                            let _ = me3.update(cx, |this, cx| this.discard(f3.clone(), window, cx));
-                        })),
-                );
-            }
-            for f in &assembly {
-                let me = me.clone();
-                list = list.child(
-                    h_flex()
-                        .gap_2()
-                        .text_sm()
-                        .child(div().flex_1().min_w_0().child(file_name(f)))
-                        .child(div().text_xs().text_color(theme.muted_foreground).child("game data"))
-                        .child(Button::new(SharedString::from(format!("open-{f}"))).xsmall().ghost().label("Open").on_click(move |_, window, cx| {
-                            window.close_dialog(cx);
-                            let _ = me.update(cx, |this, cx| this.set_view(super::View::Assembly, window, cx));
-                        })),
-                );
-            }
-            let (me1, me2) = (me.clone(), me.clone());
-            let file_count = files.len() + assembly.len();
-            let movie_count = movies.len();
-            let has_particles = particle.is_some();
-            let summary = match (file_count, movie_count, has_particles) {
-                (0, 0, true) => "Unapplied particle curve edits: click Apply to put them into your mod.".to_string(),
-                (0, m, false) => format!("{m} UI movie{} unapplied stage edits: click Apply to put {} into your mod.", if m == 1 { " has" } else { "s have" }, if m == 1 { "it" } else { "them" }),
-                (0, m, true) => format!("{m} UI movie{} and particle curve edits are unapplied: click Apply to put them into your mod.", if m == 1 { "" } else { "s" }),
-                (f, 0, false) => format!("{f} changed file{}: they go into your mod when you build it. The game's own files are untouched.", if f == 1 { "" } else { "s" }),
-                (f, 0, true) => format!("{f} changed file{} and unapplied particle curve edits. Click Apply so they are included when you build.", if f == 1 { "" } else { "s" }),
-                (f, m, false) => format!(
-                    "{f} changed file{} and {m} UI movie{} with unapplied stage edits. Click Apply on {} so {} included when you build.",
-                    if f == 1 { "" } else { "s" },
-                    if m == 1 { "" } else { "s" },
-                    if m == 1 { "the movie" } else { "movies" },
-                    if m == 1 { "it is" } else { "they are" }
-                ),
-                (f, m, true) => format!(
-                    "{f} changed file{}, {m} UI movie{} and particle curve edits with unapplied changes. Click Apply so they are included when you build.",
-                    if f == 1 { "" } else { "s" },
-                    if m == 1 { "" } else { "s" },
-                ),
-            };
-            let all = h_flex()
-                .gap_2()
-                .pb_2()
-                .mb_1()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(div().flex_1().min_w_0().whitespace_normal().text_sm().text_color(theme.muted_foreground).child(summary))
-                .child(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .child(Button::new("discard-all").xsmall().danger().label("Discard all changes…").on_click(move |_, window, cx| {
-                            window.close_dialog(cx);
-                            let _ = me2.update(cx, |this, cx| this.run(super::commands::Cmd::DiscardAll, window, cx));
-                        }))
-                        .child(crate::driver::probe("discard-all")),
-                );
-            let save_empty_tip = if movie_count > 0 {
-                "Apply your UI movie stage edits first"
-            } else if has_particles {
-                "Apply your particle curve edits first"
-            } else {
-                "Only game data changed: patch it from the Game data view's ⋯ menu"
-            };
-            let advanced = h_flex()
-                .pt_2()
-                .mt_1()
-                .gap_2()
-                .border_t_1()
-                .border_color(theme.border)
-                .child(super::ui::hint("Testing without building? You can overwrite the game's own files instead (advanced; only Verify game files puts them back).", &theme).flex_1().min_w_0())
-                .child(Button::new("save-all").xsmall().ghost().label("Patch the game…").disabled(files.is_empty()).when(files.is_empty(), |b| b.tooltip(save_empty_tip)).on_click(move |_, window, cx| {
-                    window.close_dialog(cx);
-                    let _ = me1.update(cx, |this, cx| this.run(super::commands::Cmd::SaveAll, window, cx));
-                }));
-            dialog.title("Changes").w(px(620.0)).max_w(max_w).child(all).child(div().id("unsaved-list").max_h(px(420.0)).overflow_y_scroll().child(list)).child(advanced)
-        });
-    }
-
-    /// The header's mod chip: the named mod (a project: name, save state, its
-    /// menu), the unnamed draft the changes are kept in until then, or an
-    /// invitation to start one.
-    pub(super) fn render_project_chip(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        use gpui_component::menu::{DropdownMenu, PopupMenuItem};
-        let dir = self.dir.clone()?;
-        let theme = cx.theme().clone();
-        let me = cx.entity().downgrade();
-        let item = move |label: &str, f: fn(&mut Studio, &mut Window, &mut Context<Studio>)| {
-            let me = me.clone();
-            PopupMenuItem::new(label.to_string()).on_click(move |_, window, cx| {
-                let _ = me.update(cx, |this, cx| f(this, window, cx));
-            })
-        };
-        let Some(p) = self.project.clone() else {
-            let changes = self.unsaved_total(cx);
-            let draft_name = match &self.cooker {
-                Some(c) => c.read(cx).meta.text("name", cx),
-                None => super::cooker::read_draft_meta(&dir)["name"].as_str().unwrap_or_default().trim().to_string(),
-            };
-            let earlier = self.recovery_offer.is_some() && changes > 0;
-            let earlier_what = self.recovery_offer.as_ref().map(|o| o.2.clone()).unwrap_or_default();
-            let dot = div().size(px(7.0)).rounded_full().bg(if changes > 0 { theme.warning } else { theme.muted_foreground });
-            let (label, tip) = match (!draft_name.is_empty(), changes > 0) {
-                (true, true) => (
-                    format!("{draft_name} (draft) · {changes} change{}", if changes == 1 { "" } else { "s" }),
-                    "Your changes are kept as a draft, even if the Studio closes. Give the mod its own folder (⌘S), then build it.",
-                ),
-                (true, false) => (
-                    format!("{draft_name} (draft)"),
-                    "Draft mod details are kept for this game folder. Change anything to add files, or give the mod its own folder (⌘S).",
-                ),
-                (false, true) => (
-                    format!("Unnamed mod · {changes} change{}", if changes == 1 { "" } else { "s" }),
-                    "Your changes are kept as a draft, even if the Studio closes. Name the mod to give it its own folder, then build it.",
-                ),
-                (false, false) => (
-                    "No mod yet".to_string(),
-                    "Change anything and it becomes a draft mod; or start a named mod now.",
-                ),
-            };
-            return Some(
-                h_flex()
-                    .gap_1()
-                    .child(dot)
-                    .child(
-                        Button::new("project")
-                            .small()
-                            .ghost()
-                            .icon(Icon::new(IconName::Briefcase))
-                            .label(label)
-                            .tooltip(tip)
-                            .dropdown_menu(move |menu, _, _| {
-                                let menu = menu.item(item("Name this mod…", |s, w, cx| s.new_project_dialog(w, cx))).item(item("Open a mod…", |s, _, cx| s.pick_project(cx)));
-                                // An earlier session's changes, when new ones were made before answering.
-                                let menu = if earlier {
-                                    menu.separator().item(item(&format!("Add the earlier session's changes ({earlier_what})"), |s, _, cx| {
-                                        if let Some((file, ..)) = s.recovery_offer.take() {
-                                            s.open_workspace_file(file, cx);
-                                        }
-                                    }))
-                                } else {
-                                    menu
-                                };
-                                menu
-                                    .separator()
-                                    .item(item("Discard the draft…", |s, w, cx| s.run(super::Cmd::DiscardAll, w, cx)))
-                            }),
-                    )
-                    .into_any_element(),
-            );
-        };
-        let unapplied_movies = self.unapplied_movie_count(cx);
-        let unapplied_particles = self.unapplied_particle_count();
-        let unapplied = unapplied_movies + unapplied_particles;
-        let state = self.project_saving.clone();
-        let color = if unapplied > 0 {
-            theme.warning
-        } else {
-            match state {
-                Saving::Saved => theme.success,
-                Saving::Failed(_) => theme.danger,
-                _ => theme.warning,
-            }
-        };
-        let state_label = if unapplied > 0 && state == Saving::Saved {
-            format!("{unapplied} unapplied")
-        } else {
-            state.label().to_string()
-        };
-        let tip = match &state {
-            Saving::Failed(e) => format!("The mod could not be saved: {e}"),
-            _ if unapplied_movies > 0 && unapplied_particles > 0 => format!("{} ({}): unapplied UI movie and particle curve edits — click Apply before building", p.name, state.label()),
-            _ if unapplied_movies > 0 => format!("{} ({}): {unapplied_movies} UI movie{} unapplied stage edits — click Apply in the movie editor or Mod view", p.name, state.label(), if unapplied_movies == 1 { " has" } else { "s have" }),
-            _ if unapplied_particles > 0 => format!("{} ({}): unapplied particle curve edits — click Apply in the particle editor or Mod view", p.name, state.label()),
-            _ => format!("{} ({}): every change is kept in {}", p.name, state.label(), file_name(&p.file)),
-        };
-        Some(
-            h_flex()
-                .gap_1()
-                .child(div().size(px(7.0)).rounded_full().bg(color))
-                .child(
-                    Button::new("project")
-                        .small()
-                        .ghost()
-                        .icon(Icon::new(IconName::Briefcase))
-                        .label(format!("{} · {state_label}", p.name))
-                        .tooltip(tip)
-                        .dropdown_menu(move |menu, _, _| {
-                            menu.item(item("Save now", |s, _, cx| s.save_project(cx)))
-                                .item(item("Build the mod…", |s, w, cx| s.set_view(super::View::Mod, w, cx)))
-                                .item(item("Show the mod's folder", |s, _, cx| {
-                                    if let Some(p) = &s.project {
-                                        cx.reveal_path(Path::new(&p.file));
-                                    }
-                                }))
-                                .item(item("Open mod-files/ (scripts and extra files)", |s, _, cx| {
-                                    if let Some(p) = &s.project {
-                                        cx.open_with_system(&p.mod_files());
-                                    }
-                                }))
-                                .separator()
-                                .item(item("Discard all changes…", |s, w, cx| s.run(super::Cmd::DiscardAll, w, cx)))
-                                .item(item("Patch the game files directly (advanced)…", |s, w, cx| s.run(super::Cmd::WriteToGame, w, cx)))
-                                .separator()
-                                .item(item("Close the mod…", |s, w, cx| s.close_project(w, cx)))
-                        }),
-                )
-                .into_any_element(),
-        )
     }
 }

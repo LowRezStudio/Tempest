@@ -136,6 +136,8 @@ impl Pick {
 pub enum Item {
     Command(Cmd),
     /// A champion from the champion vendor.
+    /// A card, talent, ability or cosmetic.
+    Thing { id: u64, device: bool, name: String, about: String, group: String },
     Champion { id: u64, name: String, reference: String },
     /// Index into `Studio::packages`, with an optional plain-English description.
     Package { index: usize, title: Option<String>, ui_movie: bool },
@@ -308,10 +310,6 @@ impl Studio {
         self.open_palette_with("", None, Some(Scope::Files), window, cx);
     }
 
-    pub(super) fn open_palette_ui(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_palette_with("", None, Some(Scope::Ui), window, cx);
-    }
-
     /// The palette's `+` list for the tagged struct at property path `at`.
     pub(super) fn open_palette_at(&mut self, prefix: &str, at: String, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette_with(prefix, None, None, window, cx);
@@ -327,6 +325,9 @@ impl Studio {
     }
 
     fn open_palette_with(&mut self, prefix: &str, pick: Option<Pick>, scope: Option<Scope>, window: &mut Window, cx: &mut Context<Self>) {
+        if pick.is_none() && self.dir.is_some() {
+            self.items_view(window, cx);
+        }
         if pick.is_none() && self.dir.is_some() && self.champions.is_none() {
             self.champions_view(window, cx);
         }
@@ -467,6 +468,7 @@ impl Studio {
         let has_dir = self.dir.is_some();
         let enabled: Vec<Cmd> = Cmd::ALL.iter().copied().filter(|c| c.enabled(self)).collect();
         let (recent, pinned) = (self.recent_packages(), self.pinned());
+        let things: Vec<super::items::Thing> = self.items.as_ref().map(|i| i.all().to_vec()).unwrap_or_default();
         let champs: Vec<super::champions::Champion> = self.champions.as_ref().map(|c| c.all().to_vec()).unwrap_or_default();
         let champ_by_prefix: HashMap<String, String> = champs.iter().map(|c| (super::champions::prefix(&c.reference), c.name.clone())).collect();
         let live_tables = self.assembly.as_ref().map(|a| a.read(cx).tables()).unwrap_or_default();
@@ -734,6 +736,16 @@ impl Studio {
             }
         }
 
+        // Cards, abilities and cosmetics by name: the whole name, then its start, then a part of it.
+        if scope == Scope::All && f.len() >= 2 {
+            let mut hits: Vec<&super::items::Thing> = things.iter().filter(|t| !t.leftover && t.group != "other" && has(&t.name, &f)).collect();
+            hits.sort_by_key(|t| (!t.name.eq_ignore_ascii_case(&f), !t.name.to_lowercase().starts_with(&f), t.name.len()));
+            for t in hits.into_iter().take(12) {
+                let about = [t.champion.as_str(), t.kind.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+                items.push(Item::Thing { id: t.id, device: t.device, name: t.name.clone(), about, group: t.group.clone() });
+            }
+        }
+
         // 3. Curated UI & HUD movie packages when query asks for UI / HUD / menus / lobby.
         let mut core_ui: Vec<usize> = (0..packages.len())
             .filter(|&i| {
@@ -819,10 +831,11 @@ impl Studio {
         match item {
             Item::Command(c) => self.run(c, window, cx),
             Item::Champion { id, .. } => {
-                let place = Place::Champions(Some(id as i64));
+                let place = Place::Champions(Some(id as i64), super::champions::ChampTab::Skins);
                 self.record(place.clone());
                 self.go(place, window, cx);
             }
+            Item::Thing { id, device, .. } => self.visit(Place::Item { id, device, from: None }, window, cx),
             Item::Package { index, .. } => {
                 let path = self.packages[index].path.clone();
                 self.user_open_package(path, cx);
@@ -891,6 +904,7 @@ impl Studio {
                         let keys = if info.keys.is_empty() { String::new() } else { format!("  {}", key_hint(info.keys)) };
                         (IconName::SquareTerminal, format!("{}: {}", info.group, info.title), None, format!("{}{keys}", info.detail))
                     }
+                    Item::Thing { id, name, about, group, .. } => (super::items::thing_icon(group), name.clone(), Some(id.to_string()), about.clone()),
                     Item::Champion { name, reference, .. } => {
                         let code = (reference != name).then(|| reference.clone());
                         (IconName::Users, name.clone(), code, "Champion · skins, abilities & files".into())

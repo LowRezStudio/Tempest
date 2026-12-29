@@ -35,6 +35,7 @@ pub mod sale;
 pub mod skins;
 pub mod sounds;
 pub mod delta;
+pub mod thing;
 pub mod doc;
 pub mod workspace;
 

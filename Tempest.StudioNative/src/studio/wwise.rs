@@ -282,7 +282,7 @@ impl Studio {
     }
 
     pub(super) fn step_wwise(&mut self, redo: bool, cx: &mut Context<Self>) -> bool {
-        let prefer = if self.view == super::View::Audio { self.open_audio_paths() } else { Vec::new() };
+        let prefer = if self.view == super::View::Audio || self.champion_sounds_shown() { self.open_audio_paths() } else { Vec::new() };
         let pop_from = |stack: &mut Vec<WwiseStep>| -> Option<WwiseStep> {
             if let Some(pos) = stack.iter().rposition(|s| prefer.iter().any(|cur| super::project::same_path(&s.pck, cur))) {
                 return Some(stack.remove(pos));

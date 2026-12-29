@@ -202,8 +202,8 @@ pub fn list() -> Vec<Tool> {
         ),
         tool(
             "studio_set_mode",
-            "Show a view: packages, assembly, audio, mod or map. The window switches; a headless server only records the mode (reported by studio_state).",
-            obj(json!({ "mode": { "type": "string", "enum": ["packages", "assembly", "audio", "mod", "map"] } }), &["mode"]),
+            "Show a view: home, champions, items (cards, talents, abilities, cosmetics), menus (the interface by screen), packages, assembly, audio, map, mod (what changed) or share. The window switches; a headless server only records the mode (reported by studio_state).",
+            obj(json!({ "mode": { "type": "string", "enum": ["home", "champions", "items", "menus", "packages", "assembly", "audio", "mod", "share", "map"] } }), &["mode"]),
         ),
         tool(
             "studio_commands",
@@ -232,7 +232,7 @@ pub fn list() -> Vec<Tool> {
         ),
         tool(
             "studio_project",
-            "The mod project of the Studio window: status (name, file, state), save (writes its .twrk), close (saving first). A headless server has no project: build the changed files with studio_mod instead.",
+            "The mod project of the Studio window: status (name, file, state; `shared`: what somebody else changed too and waits for an answer, files that could not be read, the git branch and what is not shared yet), save (writes its folder and loads what others changed in it), close (saving first). A headless server has no project: build the changed files with studio_mod instead.",
             obj(json!({ "action": { "type": "string", "enum": ["status", "save", "close"] } }), &["action"]),
         ),
         tool(

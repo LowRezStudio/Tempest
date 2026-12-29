@@ -143,13 +143,13 @@ Tokens live in `themes/catppuccin.json` (gpui-component theme fields); code read
 Catppuccin Mocha/Latte, tuned where the editor needed a clearer frame and full WCAG 2.1 AA contrast across every surface, badge and selection state.
 
 ### Primary
-- **Lavender** (`primary`, `ring`, `list.active.border`, `selection`, `list.active`; `#b4befe` in Mocha, `#3e50d8` in Latte): the one main action of a surface (Build mod in the header, Build & install in the Mod bar, Open on the welcome screen's first game) and the selection. Text on it is `primary.foreground` (`#11111b` in Mocha, `#eff1f5` in Latte; ≥ 5.5:1).
+- **Lavender** (`primary`, `ring`, `list.active.border`, `selection`, `list.active`; `#b4befe` in Mocha, `#3e50d8` in Latte): the one main action of a surface (Build & install in the side menu, Open on the welcome screen's first game) and the selection. Text on it is `primary.foreground` (`#11111b` in Mocha, `#eff1f5` in Latte; ≥ 5.5:1).
 
 ### Tertiary (category tones)
 - **Mauve, Yellow, Green, Blue, Sky, Red** (`theme.magenta`, `yellow`, `green`, `blue`, `cyan`, `red`; darkened in Latte to `#7125d4`, `#824d00`, `#1d6412`, `#154bc2`, `#055d82`, `#af0b2f` for ≥ 4.5:1 contrast on all surfaces, 14% task plates and `ui::mod_icon`): only as the six task icon plates on the start page (icon in the tone, plate at 14% of it). Red doubles as `danger`, yellow as `warning`, green as `success`; those three also mark state (problems, the mod chip's save dot).
 
 ### Neutral (surface ladder, darkest to lightest in Mocha)
-- **Crust** (`title_bar.background`, `status_bar.background`): the frame: header, activity bar, status line. Modified from stock (both set to crust).
+- **Crust** (`title_bar.background`, `status_bar.background`): the frame: header, side menu, status line. Modified from stock (both set to crust).
 - **Mantle** (`sidebar.background`, `popover`, `list.head`): side panes (wrapped by `layout::group` for `Role::Side`), the Mod view header and its panels, the "Your mod" card.
 - **Base** (`background`): the work area and view toolbars.
 - **Surface0** (`secondary`, `border`, `muted.background`): raised things (inputs, the search field, key caps) and every 1px rule.
@@ -159,7 +159,7 @@ Catppuccin Mocha/Latte, tuned where the editor needed a clearer frame and full W
 - **Overlay2** (`muted.foreground`; `#a5acc7` in Mocha, `#52556d` in Latte): hints, meta, section labels, toolbar icons, status line. Tuned from stock so muted text achieves ≥ 4.5:1 on every surface, including `surface0` and `list.active`.
 
 ### Named Rules
-**The One Lavender Rule.** A surface has at most one `.primary()` button. When a prerequisite step exists (an unnamed mod), that step takes the primary and the main action drops to default (`cook-build` loses `.primary()` while "Name this mod…" holds it).
+**The One Lavender Rule.** A surface has at most one `.primary()` button. Build & install in the side menu holds it on every page, so pages use default and ghost buttons; dialogs have their own.
 
 **The Tone Plate Rule.** Category tones appear only on the start page's task plates, behind a mod's initials when it has no icon (`ui::mod_icon`, picked from its id as the website does), and as state color (danger/warning/success). They never fill buttons, headers or rows.
 
@@ -187,7 +187,7 @@ Catppuccin Mocha/Latte, tuned where the editor needed a clearer frame and full W
 
 ## Layout
 
-Fixed shell at a 1440x900 default window (960x640pt OS minimum): header (40px min) over activity bar (60px) + view + status line (24px min). Views compose resizable panes with `layout::group` (`Role::Side` / `Main` / `Second`); pane widths persist via `pane_sizes`. The side pane has one width in every view (`ui::SIDE_PANE`, 260px, then whatever the user drags, kept as `side` and applied at the next view switch), so its edge never moves between views. In compact windows (narrower than 1120pt) the side pane becomes an overlay drawer over a scrim (`theme.overlay`).
+Fixed shell at a 1440x900 default window (960x640pt OS minimum): header (40px min) over side menu (14.5rem) + view + status line (24px min). Views compose resizable panes with `layout::group` (`Role::Side` / `Main` / `Second`); pane widths persist via `pane_sizes`. The side pane has one width in every view (`ui::SIDE_PANE`, 260px, then whatever the user drags, kept as `side` and applied at the next view switch), so its edge never moves between views. In compact windows (narrower than 1120pt) the side pane becomes an overlay drawer over a scrim (`theme.overlay`).
 
 Spacing is GPUI's 4px unit: 8px (`px_2`) pane and toolbar insets, 12px row padding, 16px card padding, 32/40px page margins on the start page. Pane headers are 32px min (`ui::PANE_HEADER`), view toolbars 36px min (`ui::TOOLBAR`) with a bottom rule. Every side pane is header, filter (`ui::pane_filter`: 8px sides, 8px under), then 24px min rows (`ui::ROW`, scaled with text zoom via `ui::row_h`) inset 8px. The start page centers a 340-560px task column and a 300px side column, wrapping, 40px apart.
 
@@ -209,7 +209,7 @@ Gently rounded: 6px (`radius`, `rounded_md`) for buttons, inputs, list rows and 
 Helpers live in `src/studio/ui.rs`; use them before writing a new row of styles.
 
 ### Buttons (gpui-component `Button`)
-- **Primary** (`.primary()`): lavender fill, crust text, Lucide icon + label ("Build mod", "Build & install"). One per surface.
+- **Primary** (`.primary()`): lavender fill, crust text, Lucide icon + label ("Build & install"). One per surface.
 - **Default** (no variant): surface0 fill, for secondary commands that stand on their own ("Create").
 - **Ghost** (`.ghost()`): everything else: header tools, the mod chip, Mod bar actions, list actions. `.selected(bool)` marks the active activity-bar view and the active Mod tab.
 - **Danger** (`.danger()`): destructive confirmations only ("Discard and close").
@@ -234,20 +234,19 @@ Helpers live in `src/studio/ui.rs`; use them before writing a new row of styles.
 - **Kbd** `ui::kbd(keys)`: key cap for shortcuts; always format keys via `commands::key_hint`.
 
 ### Navigation
-- **Header** (crust, 40px min), three columns so nothing moves at normal widths and left/right columns shrink safely in compact or zoomed windows: left (back/forward, game folder, mod chip) and right (undo/redo, then "Changes (n)" when n > 0 and Build mod, primary, hidden in the Mod view) share the leftover width; Create and the search field (opens the palette, ⌘K) stay centred. What comes and goes sits at the far right. It is the window's title bar (Settings can switch to the system's): on Windows and Linux `gpui_component::TitleBar` wraps it, so its empty parts drag the window and the minimize, maximize and close buttons sit at its right end.
-- **Activity bar** (crust, 60px): labeled vertical view tiles (icon + 10px short label: Start, Champs | Files, Data, Sounds, Maps | Mod); then Keys and Settings at the bottom. Active tile uses `secondary` (`surface0`) fill with `foreground` text, focus-visible `ring`, tooltip "Name: what it holds (keys)".
+- **Header** (crust, 40px min): back/forward left; the search field (⌘K), undo and redo centred; Create right. It is the window's title bar (Settings can switch to the system's); on Windows and Linux `gpui_component::TitleBar` wraps it, so its empty parts drag the window.
+- **Side menu** (`nav.rs`, crust, 14.5rem; a rail of icons when narrow, zoomed or folded): the mod on top, groups with sentence-case names, one row per page with a count or mark at its right end, Build & install and the game folder at the bottom. The current row has the `secondary` fill, focus-visible `ring`, tooltip with its keys.
 - **Status line** (crust, 24px min): 12px muted status or quiet contextual view guidance left, counts right.
 - **Native menu bar** (`menus.rs`): generated from `Cmd::ALL` by group; the Assembly group is titled "Game data". New actions get a `Cmd`, never a menu-only item.
 
-### Mod chip (`project.rs`)
-A 7px dot + ghost `Briefcase` button with a dropdown. Dot: warning while changes are pending or saving, success when saved, danger on failure, `muted_foreground` at full opacity with no mod. Label "Unnamed mod · n changes" / "No mod yet" / "Name · state".
+### The mod (top of the side menu)
+Name over a 7px dot and its state in words. Dot: warning while changes are pending or saving, success when saved, danger on failure, `muted_foreground` with no mod. The whole block opens the menu of mods.
 
-### Mod view (`cooker.rs`)
-Laid out like the website's mod page, on a 1160px page centred in the work area (`page_width`), header and body sharing its left edge.
-- **Header** (mantle, rule under): the mod's icon at 56px (`ui::mod_icon`), its name (20px bold) over a facts line ("by Author · Assets · v1.0.0 · 3 files in the mod · installed in this game"), then Name this mod… (primary, unnamed mods only), Remove from game (only once installed here), Play in Tempest Launcher, an `Ellipsis` menu (Build only, Install here anyway, Install elsewhere, Save a copy, Remove from game, Publish) and Build & install (primary; its tooltip names what blocks it). Underline tabs below: Files (count) / Details / Publish, 2px lavender under the current one.
-- **Body:** the tab's panels on the left (grow from 480px), a 300px right column that is the same on every tab: "In the mod list" (the mod card as the Launcher and website show it: icon, name, author · version, summary, kind, signed, tags), Publish… on the Publish tab, "Before building" (each problem with a button to the tab that fixes it, or Name this mod…), and "Last build" (the file, Show the file, the log folded unless it failed). Under 844px of room the right column wraps below.
-- **Files:** "Game files you changed" (one row per file: include checkbox, the file in words and its path in mono, where the change is, how it ships and its counts, What changed / Hide changes to unfold the list, ⋯ for whole file / discard / remove) and "Other files". With no changes: `ui::empty` with Champions, Game data and Sounds.
-- **Details:** The mod (name, version, author, link), Icon, Readme, Advanced (id, mods it needs, compression). **Publish:** Listing (summary with its counter, tags, source link), Game patches (the website's picker: three mode cards, then a timeline of every patch as 24px ticks grouped by major version, lavender where the mod works, a tooltip per tick, chips for picked patches, "Works on n of m patches"), What changed in this version, a pointer to the website for banner, screenshots, more authors and visibility (the CLI cannot send them), Signing and account. The Publish dialog only confirms what will be uploaded.
+### Pages (`ui::page`, `page_title`, `page_tab`)
+A page is centred, at most 1160px wide: a 24px title, one muted line that says what it is for, its actions at the right, then underline tabs (2px lavender) when it has parts.
+- **Changes** (`cooker.rs`): the changed files in words with their path in mono, What changed to unfold, Other files; at the right Before building (each problem with a button to its fix) and Last build (why it failed first, then the log).
+- **Details & publish:** what the website and the Launcher show; the Publish dialog only confirms what is uploaded.
+- **Share** (`share.rs`): rows that unfold to a comparison. Before and After share a row, on 13% of danger and success; the words Added, Changed and Removed say it too, never the colour alone. A choice between two versions is two boxes with a round mark, the chosen one with the `primary` border.
 
 ## Do's and Don'ts
 
@@ -255,7 +254,7 @@ Laid out like the website's mod page, on a 1160px page centred in the work area 
 - **Do** read colors from `cx.theme()` fields (`title_bar`, `sidebar`, `background`, `secondary`, `primary`, `muted_foreground`, `list_active`, `list_hover`, `border`) and add any new token to both themes in `themes/catppuccin.json`.
 - **Do** use the `ui.rs` helpers for pane headers, toolbars, sections, hints, empty, loading and error states.
 - **Do** use only Lucide icons registered in `src/assets.rs` (`icon_assets!`); register a new one there first.
-- **Do** write UI copy in the player's words: "changes", "game files", "game data", "sounds", "Build mod", "your mod"; technical names second, in mono.
+- **Do** write UI copy in the player's words: "changes", "game files", "game data", "sounds", "Build & install", "your mod"; technical names second, in mono.
 - **Do** give every disabled control a tooltip with the reason, and every error a way out.
 
 ### Don't:

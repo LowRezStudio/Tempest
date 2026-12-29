@@ -70,6 +70,35 @@ impl Studio {
         .detach();
     }
 
+    /// The backend opened the game folder `game` (`opened`: its answer) for a project.
+    pub(super) fn entered_folder(&mut self, game: &str, opened: &J, cx: &mut Context<Self>) {
+        self.packages = crate::model::packages(&opened["packages"]);
+        self.dir = Some(game.to_string());
+        self.open = None;
+        self.clear_selection();
+        self.selected_package = None;
+        self.dirty.clear();
+        self.movies.clear();
+        self.focus_mode = false;
+        self.assembly = None;
+        self.cooker = None;
+        self.audio = None;
+        self.forget_pages();
+        self.refilter_packages(cx);
+    }
+
+    /// New content takes its ids from `range` from now on, here and in the backend.
+    pub(super) fn use_id_range(&mut self, range: (i64, i64), cx: &mut Context<Self>) {
+        self.set_id_range(Some(range));
+        let (open, range) = (self.backend.call("mcts.open", json!({})), self.backend.call("mcts.idRange", json!({ "start": range.0, "end": range.1 })));
+        cx.background_executor()
+            .spawn(async move {
+                let _ = open.await;
+                let _ = range.await;
+            })
+            .detach();
+    }
+
     pub(super) fn pick_workspace_file(&mut self, cx: &mut Context<Self>) {
         let files = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open a workspace file (.twrk)".into()) });
         cx.spawn(async move |this, cx| {
@@ -104,17 +133,7 @@ impl Studio {
                 let opened = open.await;
                 let ok = this.update(cx, |this, cx| match opened {
                     Ok(o) => {
-                        this.packages = crate::model::packages(&o.json["packages"]);
-                        this.dir = Some(game.clone());
-                        this.open = None;
-                        this.clear_selection();
-                        this.selected_package = None;
-                        this.dirty.clear();
-                        this.movies.clear();
-                        this.focus_mode = false;
-                        this.assembly = None;
-                        this.cooker = None;
-                        this.refilter_packages(cx);
+                        this.entered_folder(&game, &o.json, cx);
                         true
                     }
                     Err(e) => {
@@ -151,13 +170,7 @@ impl Studio {
                     this.sync_cooker(cx);
                     // The id range the work was made with.
                     if let (Some(start), Some(end)) = (state["idRange"]["start"].as_i64(), state["idRange"]["end"].as_i64()) {
-                        this.set_id_range(Some((start, end)));
-                        let (open, range) = (this.backend.call("mcts.open", json!({})), this.backend.call("mcts.idRange", json!({ "start": start, "end": end })));
-                        cx.background_executor().spawn(async move {
-                            let _ = open.await;
-                            let _ = range.await;
-                        })
-                        .detach();
+                        this.use_id_range((start, end), cx);
                     }
                     let pkgs_word = if n == 1 { "package" } else { "packages" };
                     let docs_word = if docs == 1 { "file" } else { "files" };

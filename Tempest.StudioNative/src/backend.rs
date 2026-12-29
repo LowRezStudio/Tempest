@@ -37,7 +37,7 @@ pub static EDITS: AtomicUsize = AtomicUsize::new(0);
 fn is_edit(method: &str) -> bool {
     let verb = method.rsplit('.').next().unwrap_or(method);
     const VERBS: &[&str] = &["set", "add", "remove", "delete", "rename", "duplicate", "copy", "replace", "import", "create", "undo", "discard", "apply", "new", "own", "insert", "edit", "link", "save", "findReplace", "vendorAdd", "collectionAdd"];
-    VERBS.iter().any(|v| verb.starts_with(v)) && method != "twrk.save" || matches!(method, "batch.run" | "script.compile" | "sound.replacePcm" | "wwise.replacePcm")
+    VERBS.iter().any(|v| verb.starts_with(v)) && method != "twrk.save" && !method.starts_with("project.") || matches!(method, "batch.run" | "script.compile" | "sound.replacePcm" | "wwise.replacePcm")
 }
 
 /// Counts as work while alive.

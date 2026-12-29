@@ -44,12 +44,14 @@ prints `ok`; steps are input events (`key cmd-k`, `type …`, `click x y [right|
 @probe` on elements marked with `driver::probe(name)` (probes and input events share the window's
 coordinates: the content runs under the transparent title bar), `@probe:x,y` for a point that far
 from a probe's top-left corner (clicks, moves and both ends of `drag`), `drag`, `scroll x y dy
-[dx]`, `size w h`, `wait ms`) or app steps (`package <name>`, `select <index|name>`, `run <command
-id>`, `view home|champions|packages|assembly|audio|map|mod`, `tab props|refs|source`, `palette <prefix>`, `query
+[dx]`, `size w h`, `wait ms`, `probe <name>` prints where one is, `forget` drops the probes seen so far, so the next `probe` finds only what is on screen) or app steps (`package <name>`, `select <index|name>`, `run <command
+id>`, `view home|champions|items|menus|packages|assembly|audio|map|mod|share`, `tab props|refs|source`, `palette <prefix>`, `query
 <text>`, `pick <row>`, `set <prop>=<value>`, `meshwire`, `meshlod <n>`, `meshpreview <slot> <package> <export>|stop`, `material own-all|own
 <slot>|scalar <name> <v>|pick-texture <param>|game on|off`, `sound select a b|edit|trim|fade-in s|gain
-dB|play|apply`, `anim play|seek s`, `assembly …` (the steps are listed in [Assembly](assembly.md)); probes `game-<n>` (welcome), `task-*` (start page), `champ-<name>`, `skin-<n>`, `dev-<n>` and `file-<n>` (Champions), `cook-build`, `cook-server`, `cooker refresh|build|check-server|side <side>|auto|ai <how>|off|dump|preview <n>|name <text>|tab files|details|publish`,
-`twrk-save <path>`, `twrk-open <path>`, `project new <folder> <name>|open <file>|close|save`,
+dB|play|apply`, `anim play|seek s`, `assembly …` (the steps are listed in [Assembly](assembly.md)); probes `game-<n>` (welcome), `task-*` (start page), `champ-<name>`, `skin-<n>`, `dev-<n>` and `file-<n>` (Champions), `build`, `cook-server`; Share: `share-tab-changes|history|questions`, `diff-<n>`, `diff-undo-<n>`, `diff-take-<n>`, `diff-open-<n>`, `undo-all`, `commit-<n>`, `incoming-<n>`, `go-back`, `undo-version`, `version-did|back`, `mine-<n>`, `theirs-<n>`, `questions-use`, `stop-merge`; `items open <name>`, `cooker refresh|build|check-server|side <side>|auto|ai <how>|off|dump|preview <n>|name <text>|tab files|details|publish`,
+`twrk-save <path>`, `twrk-open <path>`, `project new <folder> <name>|open <file>|close|save|convert|share <address>|clone
+<address>|<folder>|identity <name>|icon <file>|sync [message]|commit [message]|answer mine|theirs|stop|focus|state` (`state` prints
+a JSON line before `ok`; `busy` is null once git is done; use a local bare repository as the server and an own `HOME`),
 `assembly skins|export-mod`, `wizard open <kind>|next|back|file <path>|query <text>|pick <n>|name
 <text>|close`, `audio <pck name>|champion <name>|item <name>|mode files|champions|items|event <name>|edit <k>`
 (`sound …` steps then drive the Wwise editor), `anim notify-move <k> <s>|notify-copy <k>|notify-remove

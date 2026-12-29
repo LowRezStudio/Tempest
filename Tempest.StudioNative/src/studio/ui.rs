@@ -3,11 +3,13 @@
 //! empty, loading and error states.
 //!
 //! Surfaces, darkest to lightest in the dark theme: the frame (header,
-//! activity bar, status line: `title_bar`), side panes (`sidebar`), the work
+//! side menu, status line: `title_bar`), side panes (`sidebar`), the work
 //! area (`background`), raised things (`secondary`: inputs, cards). The accent
 //! (`primary`) is for one main action per surface and the selection only.
 
-use gpui::{div, prelude::*, px, AnyElement, Div, SharedString};
+use std::rc::Rc;
+
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, KeyDownEvent, SharedString, Stateful, Window};
 use gpui_component::spinner::Spinner;
 use gpui_component::{h_flex, v_flex, Icon, Sizable, Theme};
 use gpui_kit_assets::IconName;
@@ -91,6 +93,130 @@ pub fn empty(icon: IconName, title: impl Into<SharedString>, body: impl Into<Sha
         .child(Icon::new(icon).large().text_color(theme.muted_foreground.opacity(0.7)))
         .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(theme.foreground).child(title.into()))
         .child(div().max_w(px(340.0)).text_xs().text_center().text_color(theme.muted_foreground).whitespace_normal().child(body.into()))
+}
+
+/// The column a page's content sits in: centred, never wider than reads well.
+pub fn page() -> Div {
+    v_flex().w_full().max_w(px(1160.0)).mx_auto().px_6()
+}
+
+/// A page's top: its title, a line about it and what can be done with it.
+pub fn page_title(title: impl Into<SharedString>, about: impl Into<SharedString>, actions: impl IntoElement, theme: &Theme) -> Div {
+    let about: SharedString = about.into();
+    h_flex()
+        .flex_none()
+        .flex_wrap()
+        .items_start()
+        .gap_4()
+        .pt_5()
+        .pb_3()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w(px(220.0))
+                .gap_0p5()
+                .child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(title.into()))
+                .when(!about.is_empty(), |d| d.child(div().text_sm().text_color(theme.muted_foreground).whitespace_normal().child(about))),
+        )
+        .child(h_flex().flex_none().flex_wrap().gap_2().pt_1().child(actions))
+}
+
+/// Makes a row or card a button: click, Enter and Space, a focus ring, a hover.
+pub fn clickable<V: 'static>(el: Stateful<Div>, theme: &Theme, cx: &mut Context<V>, f: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static) -> Stateful<Div> {
+    let f = Rc::new(f);
+    let key = f.clone();
+    let (ring, hover) = (theme.ring, theme.list_hover);
+    el.focusable()
+        .tab_index(0)
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .focus_visible(move |s| s.border_color(ring))
+        .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+            if matches!(e.keystroke.key.as_str(), "enter" | "space") && !e.keystroke.modifiers.modified() {
+                window.prevent_default();
+                cx.stop_propagation();
+                key(this, window, cx);
+            }
+        }))
+        .on_click(cx.listener(move |this, _, window, cx| f(this, window, cx)))
+}
+
+/// The way back to the list a page was opened from.
+pub fn back_link<V: 'static>(label: impl Into<SharedString>, theme: &Theme, cx: &mut Context<V>, f: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static) -> Div {
+    let link = h_flex().id("page-back").relative().gap_1().pl_0p5().pr_2().py_0p5().rounded_md().text_sm().text_color(theme.muted_foreground).child(Icon::new(IconName::ChevronLeft).small()).child(label.into()).child(crate::driver::probe("page-back"));
+    h_flex().flex_none().pt_4().child(clickable(link, theme, cx, f))
+}
+
+/// A tab of a page: its name, how many things it holds, underlined when shown.
+pub fn page_tab<V: 'static>(id: impl Into<SharedString>, label: impl Into<SharedString>, count: Option<usize>, on: bool, theme: &Theme, cx: &mut Context<V>, f: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static) -> Stateful<Div> {
+    let id: SharedString = id.into();
+    let f = Rc::new(f);
+    let key = f.clone();
+    let (ring, fg) = (theme.ring, theme.foreground);
+    h_flex()
+        .id(id.clone())
+        .relative()
+        .min_h(px(36.0))
+        .py_1()
+        .px_1p5()
+        .gap_1p5()
+        .text_sm()
+        .border_b_2()
+        .border_color(if on { theme.primary } else { gpui::transparent_black() })
+        .text_color(if on { theme.foreground } else { theme.muted_foreground })
+        .when(on, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
+        .cursor_pointer()
+        .focusable()
+        .tab_index(0)
+        .hover(move |s| s.text_color(fg))
+        .focus_visible(move |s| s.rounded_t_sm().border_1().border_color(ring).text_color(fg))
+        .child(label.into())
+        .when_some(count.filter(|n| *n > 0), |d, n| d.child(div().px_1p5().rounded_full().bg(theme.secondary).text_xs().text_color(theme.muted_foreground).child(n.to_string())))
+        .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+            if matches!(e.keystroke.key.as_str(), "enter" | "space") && !e.keystroke.modifiers.modified() {
+                window.prevent_default();
+                cx.stop_propagation();
+                key(this, window, cx);
+            }
+        }))
+        .on_click(cx.listener(move |this, _, window, cx| f(this, window, cx)))
+        .child(crate::driver::probe(id))
+}
+
+/// How many cards of at least `min` fit side by side in `width`, `gap` apart.
+pub fn columns(width: f32, min: f32, gap: f32) -> usize {
+    (((width + gap) / (min + gap)).floor() as usize).max(1)
+}
+
+/// The card an arrow key leads to in a grid of `n` cards, `cols` a row (`None`: not a key of the grid).
+pub fn grid_step(at: usize, key: &str, cols: usize, n: usize) -> Option<usize> {
+    let last = n.checked_sub(1)?;
+    Some(match key {
+        "left" => at.saturating_sub(1),
+        "right" => (at + 1).min(last),
+        "up" => at.checked_sub(cols).unwrap_or(at),
+        "down" if at + cols <= last => at + cols,
+        "down" => at,
+        "home" => 0,
+        "end" => last,
+        _ => return None,
+    })
+}
+
+/// A picture in a frame of its own size, or the frame with an icon while there is none.
+pub fn picture(image: Option<std::sync::Arc<gpui::Image>>, w: f32, h: f32, icon: IconName, theme: &Theme) -> AnyElement {
+    match image {
+        Some(i) => gpui::img(i).flex_none().w(px(w)).h(px(h)).rounded_md().object_fit(gpui::ObjectFit::Cover).into_any_element(),
+        None => div().flex_none().w(px(w)).h(px(h)).rounded_md().bg(theme.secondary).flex().items_center().justify_center().child(Icon::new(icon).small().text_color(theme.muted_foreground)).into_any_element(),
+    }
+}
+
+/// `saved` as a line of its own: `Saved`.
+pub fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
 /// Work in progress in a pane.

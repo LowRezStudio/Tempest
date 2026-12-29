@@ -178,6 +178,11 @@ async fn run(step: &str, window: AnyWindowHandle, studio: &Entity<Studio>, cx: &
             println!("probe {name} {} {} {} {}", f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
             Ok(())
         }
+        // Forget every probe and draw again: a `probe` after it finds only what is on screen.
+        "forget" => {
+            PROBES.with(|p| p.borrow_mut().clear());
+            on_window(cx, &mut |window, _| window.refresh())
+        }
         "move" => {
             let p = at(&words)?;
             on_window(cx, &mut |window, cx| {

@@ -94,7 +94,7 @@ impl Studio {
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_project(file.clone(), cx)))
                     .child(Icon::new(IconName::Briefcase).small())
-                    .child(div().text_sm().child(std::path::Path::new(f).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()))
+                    .child(div().text_sm().child(super::project::label_of(f)))
                     .child(div().flex_1().min_w_0().text_xs().text_color(theme.muted_foreground).overflow_hidden().text_ellipsis().whitespace_nowrap().child(if exists { f.clone() } else { format!("{f} (not found)") }))
                     .child({
                         let f2 = f.clone();
@@ -168,6 +168,7 @@ impl Studio {
                 .child(
                     v_flex()
                         .flex_1()
+                        .min_w_0()
                         .gap_0p5()
                         .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child("That folder could not be opened"))
                         .child(div().text_xs().text_color(theme.muted_foreground).whitespace_normal().child(e))
@@ -192,6 +193,7 @@ impl Studio {
                                 if found { b.ghost() } else { b.primary() }
                             }).child(crate::driver::probe("welcome-open")))
                             .child(Button::new("welcome-project").ghost().icon(Icon::new(IconName::Briefcase)).label("Open a mod…").on_click(cx.listener(|this, _, _, cx| this.pick_project(cx))))
+                            .child(Button::new("welcome-clone").ghost().icon(Icon::new(IconName::Users)).label("Open a mod from git…").tooltip("Work on a mod somebody shared").on_click(cx.listener(|this, _, window, cx| this.run(Cmd::CloneProject, window, cx))))
                             .child(Button::new("welcome-file").ghost().icon(Icon::new(IconName::Package)).label("Open a package file…").tooltip("A .upk from anywhere: its folder opens with it").on_click(cx.listener(|this, _, window, cx| this.run(Cmd::OpenFile, window, cx)))),
                     )
                     .when(!found && self.open_error.is_none(), |d| d.child(super::ui::hint("The Paladins folder is the one with a ChaosGame folder inside. Tempest Launcher's games show up here by themselves.", &theme)))

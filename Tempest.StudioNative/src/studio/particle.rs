@@ -48,14 +48,6 @@ struct Drag {
 /// Where each curve was drawn, by (module, property): mouse events find their points with it.
 type Graphs = Rc<RefCell<HashMap<(usize, String), Bounds<Pixels>>>>;
 
-#[derive(Clone)]
-pub(super) struct UnappliedParticle {
-    pub path: String,
-    pub export: Option<usize>,
-    pub name: String,
-    pub curves: usize,
-}
-
 pub struct ParticleState {
     pub(super) path: String,
     /// The system as `particle.system` returned it (module JSON replaced as edits apply).
@@ -368,28 +360,6 @@ impl Studio {
 
     pub(super) fn unapplied_particle_curves(&self) -> usize {
         self.particles.as_ref().map(|p| p.drafts.len()).unwrap_or(0)
-    }
-
-    pub(super) fn unapplied_particle_item(&self) -> Option<UnappliedParticle> {
-        let p = self.particles.as_ref().filter(|p| !p.drafts.is_empty())?;
-        let export = p.system["root"]
-            .as_u64()
-            .map(|r| r as usize)
-            .or(p.module)
-            .or(p.emitter)
-            .or_else(|| p.members.iter().copied().min());
-        let name = p.system["name"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .or_else(|| p.system["path"].as_str().and_then(|s| s.rsplit('.').next()).filter(|s| !s.is_empty()).map(str::to_string))
-            .or_else(|| {
-                let i = export?;
-                let t = self.open.as_ref().filter(|t| t.path == p.path)?;
-                t.exports.get(i).map(|e| e.name.clone())
-            })
-            .unwrap_or_else(|| "Particle system".to_string());
-        Some(UnappliedParticle { path: p.path.clone(), export, name, curves: p.drafts.len() })
     }
 
     pub(super) fn pending_particle_applies(&self) -> Vec<(String, usize, Dist)> {

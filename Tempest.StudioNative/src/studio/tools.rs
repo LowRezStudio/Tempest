@@ -72,7 +72,7 @@ impl Studio {
                 .child(
                     v_flex()
                         .gap_3()
-                        .child(div().text_sm().text_color(theme.muted_foreground).child("Writes a copy of the file on disk (your changes are not included) in the chosen storage. The game loads both forms; Build mod ships packages compressed and obscured."))
+                        .child(div().text_sm().text_color(theme.muted_foreground).child("Writes a copy of the file on disk (your changes are not included) in the chosen storage. The game loads both forms; Build & install ships packages compressed and obscured."))
                         .child(Checkbox::new("rw-compress").label("Compress in game-ready LZO chunks").checked(c1.get()).on_click(move |v, window, _| {
                             c2.set(*v);
                             window.refresh();
@@ -507,7 +507,7 @@ impl Render for ModFolder {
         }
         let mut body = v_flex()
             .gap_3()
-            .child(div().text_xs().text_color(muted).child("Creates manifest.toml and the chosen files, ready for `tempest mod pack` (or the Mod view), which packages and signs it. A package or .dat file with a recorded base ships as a delta: only the objects or rows that changed, applied over the game's file by the launcher, so mods editing different parts of one file work together. A file without a recorded base is copied whole. In-memory changes are included automatically."))
+            .child(div().text_xs().text_color(muted).child("Creates manifest.toml and the chosen files, ready for `tempest mod pack`, which packages and signs it. A package or .dat file with a recorded base ships as a delta: only the objects or rows that changed, applied over the game's file by the launcher, so mods editing different parts of one file work together. A file without a recorded base is copied whole. In-memory changes are included automatically."))
             .child(h_flex().gap_2().child(field("Mod id", &self.id)).child(field("Display name", &self.name)))
             .child(h_flex().gap_2().child(field("Version", &self.version)).child(field("Author", &self.author)))
             .child(v_flex().gap_1().child(h_flex().child(div().flex_1().min_w_0().text_xs().text_color(muted).child("Files")).child(Button::new("mf-add").xsmall().ghost().label("Add…").on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))))).child(list))
@@ -531,7 +531,7 @@ impl Render for ModFolder {
                 }
             }
             body = body
-                .child(h_flex().gap_2().p_2().rounded_md().bg(theme.success.opacity(0.15)).text_xs().child(div().flex_1().min_w_0().child(format!("Ready in {dir}. Package and sign it in the Mod view, or with `tempest mod pack \"{dir}\" -o out.tempest`."))).child(Button::new("mf-open").xsmall().label("Open").on_click(move |_, _, cx| cx.open_with_system(std::path::Path::new(&open)))))
+                .child(h_flex().gap_2().p_2().rounded_md().bg(theme.success.opacity(0.15)).text_xs().child(div().flex_1().min_w_0().child(format!("Ready in {dir}. Package and sign it with `tempest mod pack \"{dir}\" -o out.tempest`."))).child(Button::new("mf-open").xsmall().label("Open").on_click(move |_, _, cx| cx.open_with_system(std::path::Path::new(&open)))))
                 .child(out);
         }
         let ready = self.ready(cx);

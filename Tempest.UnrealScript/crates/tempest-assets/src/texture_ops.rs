@@ -151,6 +151,54 @@ pub fn export_png_preview(db: &ClassDb, pkg: &Package, pkg_name: &str, src: &Tex
     dds::write_png_with(*w, *h, &rgba, true)
 }
 
+/// A small PNG for a list: like [`export_png_preview`], and halved until it is
+/// at most `max_size` wide when the texture has no mip that small.
+pub fn export_png_thumb(db: &ClassDb, pkg: &Package, pkg_name: &str, src: &TextureSource, i: usize, obj: &Object, max_size: u32) -> Result<Vec<u8>> {
+    let fname = format_name(db, pkg, obj);
+    let format = PixelFormat::from_name(&fname).ok_or_else(|| Error::Format(format!("unsupported pixel format {fname}")))?;
+    let mips = available_mips(pkg, pkg_name, src, i, obj)?;
+    let pick = mips.iter().position(|(w, h, _)| *w <= max_size && *h <= max_size).unwrap_or(mips.len().saturating_sub(1));
+    let (w, h, d) = mips.get(pick).ok_or_else(|| Error::Format("no mips available".into()))?;
+    let (mut w, mut h, mut rgba) = (*w, *h, dds::decode_rgba(format, *w, *h, d)?);
+    while w.max(h) > max_size && w > 1 && h > 1 {
+        (w, h, rgba) = dds::downsample_rgba(w, h, &rgba);
+    }
+    let (top, rows) = without_bars(w, h, &rgba);
+    let row = w as usize * 4;
+    dds::write_png_with(w, rows, &rgba[top as usize * row..(top + rows) as usize * row], true)
+}
+
+/// The rows of a picture between black bars above and below it, as `(first, count)`: a champion's
+/// is wide in a square texture. A picture that is only dark keeps all its rows.
+fn without_bars(w: u32, h: u32, rgba: &[u8]) -> (u32, u32) {
+    let row = w as usize * 4;
+    let black = |y: u32| rgba[y as usize * row..][..row].chunks_exact(4).all(|p| p[3] > 250 && p[..3].iter().all(|&c| c < 10));
+    if w == 0 || h < 8 {
+        return (0, h);
+    }
+    let above = (0..h / 3).take_while(|&y| black(y)).count() as u32;
+    let below = (0..h / 3).take_while(|&y| black(h - 1 - y)).count() as u32;
+    // Bars are alike on both sides, and end somewhere.
+    if above == 0 || below == 0 || above.abs_diff(below) > h / 16 + 1 || above == h / 3 || below == h / 3 {
+        return (0, h);
+    }
+    (above, h - above - below)
+}
+
+#[cfg(test)]
+mod bars {
+    #[test]
+    fn black_bars_are_left_out() {
+        let pic = |rows: &[u8]| -> Vec<u8> { rows.iter().flat_map(|&c| [c, c, c, 255].repeat(4)).collect() };
+        let barred: Vec<u8> = (0..16).map(|y| if (2..14).contains(&y) { 90 } else { 0 }).collect();
+        assert_eq!(super::without_bars(4, 16, &pic(&barred)), (2, 12));
+        // One dark edge, or all dark: no bars.
+        let night: Vec<u8> = (0..16).map(|y| if y < 4 { 0 } else { 90 }).collect();
+        assert_eq!(super::without_bars(4, 16, &pic(&night)), (0, 16));
+        assert_eq!(super::without_bars(4, 16, &pic(&[0; 16])), (0, 16));
+    }
+}
+
 /// RGBA8 pixels of the largest available mip (no PNG encoding), for embedding
 /// a texture into a movie the player can render.
 pub fn largest_rgba(db: &ClassDb, pkg: &Package, pkg_name: &str, src: &TextureSource, i: usize, obj: &Object) -> Result<(u32, u32, Vec<u8>)> {

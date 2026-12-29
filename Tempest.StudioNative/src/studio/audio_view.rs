@@ -283,7 +283,7 @@ impl Studio {
         }
         self.audio = Some(AudioBrowser {
             packages: Vec::new(),
-            mode: ListMode::Files,
+            mode: ListMode::Champions,
             owners: None,
             owners_loading: false,
             filter,
@@ -444,7 +444,10 @@ impl Studio {
                 let banks: Vec<J> = o["banks"].as_array().into_iter().flatten().map(|b| json!({ "path": b["path"], "only": b["only"] })).collect();
                 json!({ "banks": banks, "labels": names, "owner": { "kind": kind, "id": id }, "title": o["name"] })
             }
-            None => json!({ "path": key, "labels": names }),
+            None => {
+                a.mode = ListMode::Files;
+                json!({ "path": key, "labels": names })
+            }
         };
         a.open_params = Some(params.clone());
         let title = a.title().unwrap_or_default();
@@ -778,8 +781,36 @@ impl Studio {
             .collect()
     }
 
+    /// The Sounds view: what has sounds, its events, the sounds they play.
     pub(super) fn render_audio_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let [left, middle, right] = self.audio_parts(window, cx);
+        let sizes = self.pane_sizes("audio", &[super::ui::SIDE_PANE, 340.0]);
+        let me = cx.entity().downgrade();
+        layout::group(
+            "audio",
+            self.panes.get(),
+            vec![layout::Part(layout::Role::Side, Some(sizes[0]), left), layout::Part(layout::Role::Second, Some(sizes[1]), middle), layout::Part(layout::Role::Main, None, right)],
+            Self::remember_panes(me.clone(), "audio"),
+            move |_, cx| {
+                let _ = me.update(cx, |s, cx| s.close_overlay(cx));
+            },
+            cx,
+        )
+    }
+
+    /// The Sounds tab of a champion's page: the same without the list of champions.
+    pub(super) fn render_champion_sounds(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let [_, middle, right] = self.audio_parts(window, cx);
+        let width = self.pane_sizes("audio", &[super::ui::SIDE_PANE, 340.0])[1];
+        layout::group("champion-sounds", self.panes.get(), vec![layout::Part(layout::Role::Second, Some(width), middle), layout::Part(layout::Role::Main, None, right)], |_, _| {}, |_, _| {}, cx)
+    }
+
+    fn audio_parts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> [AnyElement; 3] {
         self.audio_browser(window, cx);
+        // The list it opens on, however it was opened.
+        if self.audio.as_ref().is_some_and(|a| a.mode != ListMode::Files) {
+            self.load_audio_owners(cx);
+        }
         let theme = cx.theme().clone();
         let row_h = super::ui::row_h(window);
         let names = self.prefs.sound_names;
@@ -805,13 +836,13 @@ impl Studio {
             .px_2()
             .pb_1()
             .gap_1()
-            .child(mode_button("audio-files", "Files", ListMode::Files, "Every sound bank (.pck) of the game folder", cx))
             .child(div().relative().child(mode_button("audio-champions", "Champions", ListMode::Champions, "Each champion's voice lines, quick chat, abilities, weapon and skins", cx)).child(crate::driver::probe("audio-champions")))
-            .child(mode_button("audio-items", "Items", ListMode::Items, "Sprays and other items that play sounds", cx));
+            .child(mode_button("audio-items", "Items", ListMode::Items, "Sprays and other items that play sounds", cx))
+            .child(mode_button("audio-files", "All sound files", ListMode::Files, "Every sound bank (.pck) of the game folder: music, announcers, maps", cx));
         let list_body: AnyElement = if a.loading && mode == ListMode::Files {
             super::ui::loading("Listing sound banks…", &theme).into_any_element()
         } else if mode != ListMode::Files && a.owners.is_none() {
-            super::ui::loading("Reading which sounds each champion and item plays…", &theme).into_any_element()
+            super::ui::loading("Finding their sounds…", &theme).into_any_element()
         } else {
             files.into_any_element()
         };
@@ -964,11 +995,11 @@ impl Studio {
         let side_shown = self.panes.get().side();
         let events_body: AnyElement = if open_path.is_none() {
             let empty_copy = if side_shown {
-                "Pick a sound file, champion or item on the left: its events (what the game triggers) and the sounds they play show here, to listen to, edit, export or replace.".to_string()
+                "Pick a champion or an item on the left: what makes a sound in the game shows here, with each sound to listen to, edit, export or replace.".to_string()
             } else {
-                format!("Open the sound bank list ({}): its events (what the game triggers) and the sounds they play show here, to listen to, edit, export or replace.", super::commands::key_hint("⌘B"))
+                format!("Open the list ({}) and pick a champion or an item: what makes a sound in the game shows here, with each sound to listen to, edit, export or replace.", super::commands::key_hint("⌘B"))
             };
-            super::ui::empty(IconName::AudioLines, "No sound file open", empty_copy, &theme)
+            super::ui::empty(IconName::AudioLines, "Whose sounds?", empty_copy, &theme)
                 .when(!side_shown, |d| {
                     d.child(
                         div()
@@ -977,7 +1008,7 @@ impl Studio {
                                 Button::new("browse-sound-banks")
                                     .small()
                                     .icon(Icon::new(IconName::PanelLeft))
-                                    .label("Browse sound banks…")
+                                    .label("Pick a champion or item…")
                                     .on_click(cx.listener(|this, _, _, cx| this.toggle_pane(false, cx))),
                             )
                             .child(crate::driver::probe("browse-sound-banks")),
@@ -1035,7 +1066,7 @@ impl Studio {
         let shown: Vec<(String, u64, String)> = a.media(names).iter().enumerate().map(|(k, r)| (r.pck.clone(), r.id(), r.stem(k, names))).collect();
         let shown_ids: Vec<u64> = shown.iter().map(|r| r.1).collect();
         let list: AnyElement = if has_info && shown_ids.is_empty() {
-            div().p_2().text_sm().text_color(theme.muted_foreground).child("This event plays no sound file of these banks (a stop, a state change, or media of another bank).").into_any_element()
+            div().p_2().text_sm().text_color(theme.muted_foreground).child(if selected_event.is_none() { "No sound files of this one in this game folder." } else { "This event plays no sound file of these banks (a stop, a state change, or media of another bank)." }).into_any_element()
         } else {
             uniform_list("am-rows", shown_ids.len(), cx.processor(Self::render_audio_media)).track_scroll(&a.media_scroll).p_2().size_full().into_any_element()
         };
@@ -1166,18 +1197,7 @@ impl Studio {
                     }))
                     .child(list),
             );
-        let sizes = self.pane_sizes("audio", &[super::ui::SIDE_PANE, 340.0]);
-        let me = cx.entity().downgrade();
-        layout::group(
-            "audio",
-            self.panes.get(),
-            vec![layout::Part(layout::Role::Side, Some(sizes[0]), left.into_any_element()), layout::Part(layout::Role::Second, Some(sizes[1]), middle.into_any_element()), layout::Part(layout::Role::Main, None, right.into_any_element())],
-            Self::remember_panes(me.clone(), "audio"),
-            move |_, cx| {
-                let _ = me.update(cx, |s, cx| s.close_overlay(cx));
-            },
-            cx,
-        )
+        [left.into_any_element(), middle.into_any_element(), right.into_any_element()]
     }
 }
 

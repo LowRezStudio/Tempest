@@ -686,8 +686,46 @@ impl Cooker {
         if v.is_empty() { "1.0.0".into() } else { v }
     }
 
+    /// The page shown: the changes, or the details and publishing.
+    pub fn tab(&self) -> ModTab {
+        self.tab
+    }
+
+    pub fn show_tab(&mut self, tab: ModTab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        cx.notify();
+    }
+
+    /// Another page of the mod, picked here: Back leads out of it like any place.
+    fn go_tab(&mut self, tab: ModTab, cx: &mut Context<Self>) {
+        self.show_tab(tab, cx);
+        let studio = self.studio.clone();
+        cx.defer(move |cx| {
+            let _ = studio.update(cx, |s, cx| {
+                s.record(super::Place::Mod(tab));
+                cx.notify();
+            });
+        });
+    }
+
+    /// What it is doing: building, installing, checking.
+    pub fn busy_with(&self) -> Option<String> {
+        self.busy.clone()
+    }
+
+    /// The last build or install stopped with an error: its log says why.
+    pub fn failed(&self) -> bool {
+        self.busy.is_none() && self.log.iter().any(|(l, _)| *l == Line::Error)
+    }
+
+    /// The list holds every change made so far.
+    pub fn up_to_date(&self) -> bool {
+        !self.loading && self.seen == crate::backend::EDITS.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.loading = true;
+        self.seen = crate::backend::EDITS.load(std::sync::atomic::Ordering::SeqCst);
         let call = self.backend.call("mod.changes", json!({}));
         cx.spawn(async move |this, cx| {
             let r = call.await;
@@ -1348,11 +1386,12 @@ impl Cooker {
             "apply-movies" => self.apply_unapplied_movies(cx),
             "apply-particles" => self.apply_unapplied_particles(cx),
             "tab" => {
-                self.tab = match rest.trim() {
+                let tab = match rest.trim() {
                     "details" => ModTab::Details,
                     "publish" => ModTab::Publish,
                     _ => ModTab::Changes,
-                }
+                };
+                self.go_tab(tab, cx);
             }
             // Opens the dialog only: publishing is left to a person.
             "publish-dialog" => self.publish_dialog(window, cx),
@@ -1470,7 +1509,7 @@ impl Cooker {
             return crate::studio::ui::empty(gpui_kit_assets::IconName::Pencil, "No changes yet", "Change a champion's look, a number in the game data, a sound or a map: every game file you change shows up here and goes into your mod.", &theme)
                 .h_auto()
                 .py_6()
-                .child(h_flex().gap_2().flex_wrap().justify_center().child(go("cook-go-champions", gpui_kit_assets::IconName::Users, "Champions", super::Cmd::ShowChampions, cx)).child(go("cook-go-data", gpui_kit_assets::IconName::Database, "Game data", super::Cmd::ShowAssembly, cx)).child(go("cook-go-sounds", gpui_kit_assets::IconName::Volume2, "Sounds", super::Cmd::ShowAudio, cx)))
+                .child(h_flex().gap_2().flex_wrap().justify_center().child(go("cook-go-champions", gpui_kit_assets::IconName::Users, "Champions", super::Cmd::ShowChampions, cx)).child(go("cook-go-data", gpui_kit_assets::IconName::CreditCard, "Items & cards", super::Cmd::ShowItems, cx)).child(go("cook-go-sounds", gpui_kit_assets::IconName::Volume2, "Sounds", super::Cmd::ShowAudio, cx)))
                 .into_any_element();
         }
         let mut list = v_flex()
@@ -1487,6 +1526,8 @@ impl Cooker {
                 "copy" => format!("Your copy at {source}"),
                 _ => "Saved in the game folder".to_string(),
             };
+            // Where the edits are made; a copy kept elsewhere is not open here.
+            let opens = t.sources.iter().find(|s| s.2 != "copy").map(|s| (s.1.clone(), t.doc.clone()));
             let ships = if t.script { "" } else if t.whole { " · whole file" } else { " · only the changes" };
             // The text column starts after the checkbox (16) and the gap (12): what unfolds under a row lines up with it.
             let indent = px(28.0);
@@ -1527,6 +1568,14 @@ impl Cooker {
                                     None => format!("{origin}{ships}"),
                                 })),
                         )
+                        .when_some(opens, |d, (path, doc)| {
+                            d.child(div().relative().child(Button::new(("open", k)).xsmall().ghost().label("Open").tooltip("Go to what you changed").on_click(cx.listener(move |this, _, window, cx| {
+                                let (studio, path, doc) = (this.studio.clone(), path.clone(), doc.clone());
+                                window.defer(cx, move |window, cx| {
+                                    let _ = studio.update(cx, |s, cx| s.open_changed(path, doc, window, cx));
+                                });
+                            }))).child(crate::driver::probe(format!("cook-open-{k}"))))
+                        })
                         .child(Button::new(("prev", k)).xsmall().ghost().icon(gpui_component::Icon::new(if t.open { gpui_kit_assets::IconName::ChevronDown } else { gpui_kit_assets::IconName::ChevronRight })).label(if t.open { "Hide changes" } else { "What changed" }).on_click(cx.listener(move |this, _, _, cx| this.toggle_changes(k, cx))))
                         .child({
                             let me = cx.entity();
@@ -2006,9 +2055,10 @@ fn meta_file(dir: &str) -> Option<PathBuf> {
 }
 
 /// Which tab fixes a problem `problems` words: the place to go from the checklist.
-fn problem_tab(p: &str) -> Option<ModTab> {
+pub(super) fn problem_tab(p: &str) -> Option<ModTab> {
     let l = p.to_ascii_lowercase();
     if l.starts_with("nothing to ship") || l.contains("unapplied stage edits") || l.contains("unapplied particle curve edits") {
+        // What the changes themselves need.
         None
     } else if l.contains("summary") || l.contains("signing key") {
         Some(ModTab::Publish)
@@ -2052,6 +2102,8 @@ impl Cooker {
         if self.installed {
             facts.push("installed in this game".into());
         }
+        let on_changes = self.tab == ModTab::Changes;
+        let anything = !self.targets.is_empty();
         let me = cx.entity().downgrade();
         let removable = !id.is_empty() && cli;
         let remove_tip = match &busy {
@@ -2065,9 +2117,14 @@ impl Cooker {
             .gap_2()
             // An unnamed mod's first step: its name (and its own folder).
             .when(unnamed, |d| {
-                d.child(Button::new("cook-name").small().primary().label("Name this mod…").tooltip("Gives the mod its name and its own folder: it saves itself as you work").on_click(cx.listener(|this, _, window, cx| {
+                d.child(Button::new("cook-name").small().icon(gpui_component::Icon::new(gpui_kit_assets::IconName::Briefcase)).label("Name this mod…").tooltip("Gives the mod its name and its own folder: it saves itself as you work").on_click(cx.listener(|this, _, window, cx| {
                     this.run_studio(super::Cmd::NewProject, window, cx);
                 })))
+            })
+            .when(on_changes && anything, |d| {
+                d.child(div().relative().child(Button::new("discard-all").small().ghost().label("Discard all…").tooltip("Throw every change away and start again from the game's own files").on_click(cx.listener(|this, _, window, cx| {
+                    this.run_studio(super::Cmd::DiscardAll, window, cx);
+                }))).child(crate::driver::probe("discard-all")))
             })
             .when(self.installed, |d| d.child(Button::new("cook-remove").small().ghost().label("Remove from game").tooltip(remove_tip).disabled(busy.is_some() || !cli).on_click(cx.listener(|this, _, _, cx| this.remove_from_game(cx)))))
             .child(Button::new("cook-play").small().ghost().icon(gpui_component::Icon::new(gpui_kit_assets::IconName::Gamepad2)).label("Play in Tempest Launcher").tooltip("Tempest Launcher starts the game with your installed mods").on_click(|_, _, cx| cx.open_url("tempest://")))
@@ -2090,62 +2147,22 @@ impl Cooker {
                         .item(item("Upgrade another mod to deltas…", true, |this, w, cx| {
                             this.run_studio(super::Cmd::UpgradeMod, w, cx);
                         }))
+                        .separator()
+                        .item(item("Patch the game's own files instead (advanced)…", anything, |this, w, cx| {
+                            this.run_studio(super::Cmd::SaveAll, w, cx);
+                        }))
                 }),
-            )
-            .child(
-                div().relative().child(
-                    Button::new("cook-build")
-                        .small()
-                        .when(!unnamed, |b| b.primary())
-                        .icon(gpui_component::Icon::new(gpui_kit_assets::IconName::Hammer))
-                        .label(busy.clone().unwrap_or_else(|| "Build & install".into()))
-                        .tooltip(match problems.first() {
-                            Some(p) => format!("Before building: {p}"),
-                            None if !cli => "The mod packer (tempest) is missing from this Studio".into(),
-                            None => "Build the mod (fast) and install it into this game, ready to play from Tempest Launcher".into(),
-                        })
-                        .disabled(blocked)
-                        .on_click(cx.listener(|this, _, window, cx| this.build_and_install(window, cx))),
-                ).child(crate::driver::probe("cook-build")),
             );
+        if on_changes {
+            let title = crate::studio::ui::page_title("Changes", "What you changed in the game, and what goes into your mod. The game's own files stay as they are.", actions, &theme);
+            return crate::studio::ui::page().child(title).into_any_element();
+        }
         let tab = self.tab;
-        let changes = self.targets.len() + self.extras.len();
-        let tab_item = |id: &'static str, label: &'static str, count: Option<usize>, t: ModTab, cx: &mut Context<Self>| {
-            let on = tab == t;
-            h_flex()
-                .id(id)
-                .relative()
-                .min_h(px(36.0))
-                .py_1()
-                .px_1p5()
-                .gap_1p5()
-                .text_sm()
-                .border_b_2()
-                .border_color(if on { theme.primary } else { gpui::transparent_black() })
-                .text_color(if on { theme.foreground } else { theme.muted_foreground })
-                .when(on, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
-                .cursor_pointer()
-                .focusable()
-                .tab_index(0)
-                .hover(|s| s.text_color(theme.foreground))
-                .focus_visible(|s| s.rounded_t_sm().border_1().border_color(theme.ring).text_color(theme.foreground))
-                .child(label)
-                .when_some(count.filter(|n| *n > 0), |d, n| d.child(div().px_1p5().rounded_full().bg(theme.secondary).text_xs().text_color(theme.muted_foreground).child(n.to_string())))
-                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
-                    if matches!(e.keystroke.key.as_str(), "enter" | "space") && !e.keystroke.modifiers.modified() {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        this.tab = t;
-                        cx.notify();
-                    }
-                }))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.tab = t;
-                    cx.notify();
-                }))
-                .child(crate::driver::probe(id))
-        };
-        let tabs = h_flex().gap_3().flex_wrap().child(tab_item("cook-tab-changes", "Files", Some(changes), ModTab::Changes, cx)).child(tab_item("cook-tab-details", "Details", None, ModTab::Details, cx)).child(tab_item("cook-tab-publish", "Publish", None, ModTab::Publish, cx));
+        let tabs = h_flex()
+            .gap_3()
+            .flex_wrap()
+            .child(crate::studio::ui::page_tab("cook-tab-details", "Details", None, tab == ModTab::Details, &theme, cx, |this: &mut Self, _, cx| this.go_tab(ModTab::Details, cx)))
+            .child(crate::studio::ui::page_tab("cook-tab-publish", "Publish", None, tab == ModTab::Publish, &theme, cx, |this: &mut Self, _, cx| this.go_tab(ModTab::Publish, cx)));
         let name = self.meta.text("name", cx);
         div()
             .flex_none()
@@ -2153,7 +2170,7 @@ impl Cooker {
             .border_b_1()
             .border_color(theme.border)
             .child(
-                page_width().pt_5().gap_4().child(
+                crate::studio::ui::page().pt_5().gap_4().child(
                     h_flex()
                         .flex_wrap()
                         .gap_4()
@@ -2174,7 +2191,7 @@ impl Cooker {
     }
 
     fn focus_summary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.tab = ModTab::Publish;
+        self.go_tab(ModTab::Publish, cx);
         self.meta.summary.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
     }
@@ -2257,10 +2274,12 @@ impl Cooker {
         if cli_path().is_none() {
             issues.push("The mod packer (tempest) is missing from this Studio: reinstall the Studio, or set TEMPEST_CLI".into());
         }
+// An empty mod has no list of what is missing: its page says how to begin.
+        let nothing_yet = self.tab == ModTab::Changes && issues.iter().any(|p| p.starts_with("Nothing to ship"));
         let n = issues.len();
         let mut check = crate::studio::ui::panel(if n == 0 { gpui_kit_assets::IconName::CircleCheck } else { gpui_kit_assets::IconName::TriangleAlert }, "Before building", if n == 0 { String::new() } else { format!("{n} to do") }, &theme);
         if n == 0 {
-            check = check.child(h_flex().gap_2().text_sm().child(gpui_component::Icon::new(gpui_kit_assets::IconName::CircleCheck).small().text_color(theme.success)).child("Ready: Build & install puts it in the game."));
+            check = check.child(h_flex().gap_2().text_sm().child(gpui_component::Icon::new(gpui_kit_assets::IconName::CircleCheck).small().text_color(theme.success)).child(div().flex_1().min_w_0().whitespace_normal().child("Ready: Build & install puts it in the game.")));
         }
         let (_, _, applying_movies) = self.unapplied_movies_status(cx);
         let applying_particles = self.applying_particles;
@@ -2321,10 +2340,7 @@ impl Cooker {
                                 }))))
                             })
                             .when_some(go, |d, t| {
-                                d.child(h_flex().child(Button::new(("cook-fix", k)).xsmall().ghost().label(if t == ModTab::Publish { "Open Publish" } else { "Open Details" }).icon(gpui_component::Icon::new(gpui_kit_assets::IconName::ArrowUpRight)).on_click(cx.listener(move |this, _, _, cx| {
-                                    this.tab = t;
-                                    cx.notify();
-                                }))))
+                                d.child(h_flex().child(Button::new(("cook-fix", k)).xsmall().ghost().label(if t == ModTab::Publish { "Open Publish" } else { "Open Details" }).icon(gpui_component::Icon::new(gpui_kit_assets::IconName::ArrowUpRight)).on_click(cx.listener(move |this, _, _, cx| this.go_tab(t, cx)))))
                             }),
                     ),
             );
@@ -2333,7 +2349,7 @@ impl Cooker {
         let show_log = self.show_log || errors;
         let last = (!self.log.is_empty()).then(|| {
             let mut log = v_flex().gap_0p5().p_2().rounded_md().bg(theme.background).max_h(px(240.0)).overflow_hidden();
-            for (line, text) in &self.log {
+            for (line, text) in self.log.iter().filter(|(l, _)| *l != Line::Error) {
                 log = log.child(div().text_xs().font_family(crate::studio::ui::mono()).whitespace_normal().text_color(match line {
                     Line::Ok => theme.foreground,
                     Line::Info => theme.muted_foreground,
@@ -2343,12 +2359,14 @@ impl Cooker {
             let built = self.built.clone();
             let temp_fast = self.built_fast && !self.meta.fast;
             crate::studio::ui::panel(gpui_kit_assets::IconName::Hammer, "Last build", "", &theme)
-                .child(div().text_xs().text_color(if errors { theme.danger } else { theme.muted_foreground }).whitespace_normal().child(match &built {
+                .child(div().text_xs().text_color(theme.muted_foreground).whitespace_normal().child(match &built {
                     Some((path, signed)) => format!("{}{}{}", file_name(path), if *signed { ", signed" } else { ", unsigned" }, if temp_fast { " · fast test build" } else { "" }),
                     None if self.busy.is_some() => self.busy.clone().unwrap_or_default(),
                     None if !errors && self.checked => "Not built yet: the log is of the check on a server.".into(),
                     None => "It did not finish: see the log.".into(),
                 }))
+                // Why, before the log: a long one hides its end.
+                .children(self.log.iter().filter(|(l, _)| *l == Line::Error).take(5).map(|(_, why)| div().text_sm().text_color(theme.danger).whitespace_normal().child(why.clone())))
                 .child(
                     h_flex()
                         .gap_1()
@@ -2377,7 +2395,7 @@ impl Cooker {
                 .child(Button::new("cook-publish").icon(gpui_component::Icon::new(gpui_kit_assets::IconName::Send)).label("Publish…").disabled(self.built.is_none() || self.busy.is_some()).tooltip(pub_tip).on_click(cx.listener(|this, _, window, cx| this.publish_dialog(window, cx))))
                 .when(self.built.is_none(), |d| d.child(div().flex_1().min_w_0().child(crate::studio::ui::hint("Build the mod first (Build & install, or ⋯ ▸ Build only…), then publish it here.", &theme))))
         });
-        v_flex().flex_none().w(px(RAIL)).gap_4().child(preview).children(publish).child(check).child(self.render_server(!problems.is_empty(), cx)).children(last).into_any_element()
+        v_flex().flex_none().w(px(RAIL)).gap_4().when(self.tab != ModTab::Changes, |d| d.child(preview)).children(publish).when(!nothing_yet, |d| d.child(check).child(self.render_server(!problems.is_empty(), cx))).children(last).into_any_element()
     }
 }
 
@@ -2810,11 +2828,6 @@ impl Cooker {
 /// The right column's width, as on the website's mod page.
 const RAIL: f32 = 300.0;
 
-/// The Mod view's page width: the header and the page share its left edge.
-fn page_width() -> gpui::Div {
-    v_flex().w_full().max_w(px(1160.0)).mx_auto().px_6()
-}
-
 impl Render for Cooker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(file) = self.unmatched.take() {
@@ -2822,7 +2835,6 @@ impl Render for Cooker {
         }
         let edits = crate::backend::EDITS.load(std::sync::atomic::Ordering::SeqCst);
         if edits != self.seen && !self.loading {
-            self.seen = edits;
             self.refresh(cx);
         }
         let theme = cx.theme().clone();
@@ -2990,7 +3002,7 @@ impl Render for Cooker {
                 .child(crate::studio::ui::panel(gpui_kit_assets::IconName::ShieldCheck, "Signing and account", "", &theme).child(account))
             }
         };
-        let page = page_width().py_5().child(h_flex().items_start().flex_wrap().gap_6().child(main).child(rail));
+        let page = crate::studio::ui::page().when(self.tab == ModTab::Changes, |d| d.pb_5()).when(self.tab != ModTab::Changes, |d| d.py_5()).child(h_flex().items_start().flex_wrap().gap_6().child(main).child(rail));
         v_flex().size_full().bg(theme.background).child(header).child(div().id("cook-page").flex_1().min_h_0().overflow_y_scroll().child(page))
     }
 }

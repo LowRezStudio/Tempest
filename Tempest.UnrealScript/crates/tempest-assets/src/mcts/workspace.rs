@@ -142,6 +142,7 @@ impl Workspace {
             "flags": doc.marshal.flags,
             "dirty": doc.dirty,
             "undo": doc.undo_labels(),
+            "redo": doc.redo_labels(),
             "header": header,
             "tables": tables,
         }))

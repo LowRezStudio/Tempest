@@ -46,7 +46,10 @@ impl Studio {
         let f = self.prefs.folder_mut(&dir);
         match place {
             Place::Home => f.view = Some("home".into()),
-            Place::Champions(_) => f.view = Some("champions".into()),
+            Place::Items | Place::Item { .. } => f.view = Some("items".into()),
+            Place::Menus => f.view = Some("menus".into()),
+            Place::Share(_) => f.view = Some("share".into()),
+            Place::Champions(..) => f.view = Some("champions".into()),
             Place::Package { package, export, .. } => {
                 f.view = Some("packages".into());
                 if f.recent.first() != Some(&package) {
@@ -59,7 +62,7 @@ impl Studio {
             }
             Place::Assembly { .. } => f.view = Some("assembly".into()),
             Place::Audio(_) => f.view = Some("audio".into()),
-            Place::Mod => f.view = Some("mod".into()),
+            Place::Mod(_) => f.view = Some("mod".into()),
             Place::Map { .. } => f.view = Some("map".into()),
         }
         self.prefs.save();

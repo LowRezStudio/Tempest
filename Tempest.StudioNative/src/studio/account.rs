@@ -344,7 +344,7 @@ impl Cooker {
                 .when(repack_release, |d| {
                     d.child(div().text_xs().text_color(theme.muted_foreground).whitespace_normal().child("This build used fast compression for local testing; Publish will repack it to the smallest download size before uploading."))
                 })
-                .child(div().text_xs().text_color(theme.muted_foreground).child("Change these in the Publish tab of the Mod view."))
+                .child(div().text_xs().text_color(theme.muted_foreground).child("Change these in the Details & publish."))
                 .children(why.into_iter().map(|w| div().text_xs().text_color(theme.warning).child(w)));
             if let Some(r) = &st.result {
                 let text = if r.state == "queued" || r.state == "pending" { "Uploaded: it is waiting for review".to_string() } else { format!("The repository answered: {}", r.state) };

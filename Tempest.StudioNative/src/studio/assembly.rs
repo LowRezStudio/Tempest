@@ -270,6 +270,8 @@ pub struct Assembly {
     pub(super) backend: Backend,
     studio: WeakEntity<Studio>,
     docs: Vec<Doc>,
+    /// The file edited last, for Undo from another view.
+    last_edited: Option<String>,
     loading: bool,
     error: Option<String>,
     doc: Option<String>,
@@ -395,6 +397,7 @@ impl Assembly {
             backend,
             studio,
             docs: Vec::new(),
+            last_edited: None,
             loading: true,
             error: None,
             doc: None,
@@ -586,6 +589,9 @@ impl Assembly {
 
     /// A status reply (`McsStatus`): the document's dirty flag and undo list.
     fn status(&mut self, j: &J, cx: &mut Context<Self>) {
+        if let Some(d) = j["doc"].as_str() {
+            self.last_edited = Some(d.to_string());
+        }
         if let Some(d) = self.docs.iter_mut().find(|d| j["doc"].as_str() == Some(d.id.as_str())) {
             d.dirty = j["dirty"].as_bool().unwrap_or(d.dirty);
             if let Some(u) = j["undo"].as_array() {
@@ -596,6 +602,18 @@ impl Assembly {
             }
         }
         cx.notify();
+    }
+
+    /// A file was edited outside this view (`j`: the edit's answer): its state, and the rows on screen.
+    pub fn edited_elsewhere(&mut self, j: &J, cx: &mut Context<Self>) {
+        let Some(doc) = j["doc"].as_str().map(str::to_string) else { return };
+        let known = self.docs.iter().any(|d| d.id == doc);
+        self.status(j, cx);
+        if known {
+            self.after_rewrite(doc, cx);
+        } else {
+            self.reopen(cx);
+        }
     }
 
     /// Read one document's summary again (row counts, header, dirty flag) after an edit that changes them.
@@ -627,6 +645,11 @@ impl Assembly {
     /// Whether the file on screen has an undone edit to put back.
     pub fn can_redo(&self) -> bool {
         self.docs.iter().any(|d| Some(&d.id) == self.doc.as_ref() && !d.redo.is_empty())
+    }
+
+    /// Whether the file edited last, on screen or not, has an undone edit.
+    pub fn can_redo_last(&self) -> bool {
+        self.docs.iter().any(|d| Some(&d.id) == self.last_edited.as_ref() && !d.redo.is_empty())
     }
 
     pub fn unsaved_count(&self) -> usize {
@@ -1558,9 +1581,23 @@ impl Assembly {
         self.step(true, cx);
     }
 
+    /// Undo or redo from another view: in the file edited last, else in one with changes.
+    pub fn step_last(&mut self, redo: bool, cx: &mut Context<Self>) {
+        let can = |d: &Doc| if redo { !d.redo.is_empty() } else { !d.undo.is_empty() || d.dirty };
+        let doc = self.docs.iter().find(|d| Some(&d.id) == self.last_edited.as_ref() && can(d)).or_else(|| self.docs.iter().find(|d| can(d))).map(|d| d.id.clone());
+        if let Some(doc) = doc {
+            self.step_doc(doc, redo, cx);
+        }
+    }
+
     /// Undo the last edit of the file on screen, or redo the last one undone.
     fn step(&mut self, redo: bool, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc.clone() else { return };
+        if let Some(doc) = self.doc.clone() {
+            self.step_doc(doc, redo, cx);
+        }
+    }
+
+    fn step_doc(&mut self, doc: String, redo: bool, cx: &mut Context<Self>) {
         let call = self.backend.call(if redo { "mcts.redo" } else { "mcts.undo" }, json!({ "doc": doc.clone() }));
         cx.spawn(async move |this, cx| {
             let r = call.await;
@@ -1647,7 +1684,7 @@ impl Assembly {
                         this.status(&r.json, cx);
                         let out = r.json["out"].as_str().unwrap_or(&path).to_string();
                         if copy {
-                            this.toast(Tone::Success, format!("Copy exported: {out}. The edits stay here; the Mod view lists the copy."), cx);
+                            this.toast(Tone::Success, format!("Copy exported: {out}. The edits stay here; Changes lists the copy."), cx);
                         } else {
                             this.toast(Tone::Success, format!("Saved {}", file_name(&path)), cx);
                         }

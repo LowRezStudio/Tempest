@@ -103,7 +103,7 @@ impl Studio {
                     self.close_project_now(true, None, cx);
                     Ok(json!({ "status": "closing" }))
                 }
-                _ => Ok(json!({ "project": self.project.as_ref().map(|p| json!({ "file": p.file, "name": p.name, "id": p.id, "version": p.version, "files": p.files })), "state": self.project_saving.label() })),
+                _ => Ok(json!({ "project": self.project.as_ref().map(|p| json!({ "file": p.file, "name": p.name, "id": p.id, "version": p.version, "files": p.files })), "state": self.project_saving.label(), "shared": self.shared_json() })),
             },
             "studio_mod" => {
                 self.set_view(View::Mod, window, cx);

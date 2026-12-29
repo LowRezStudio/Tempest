@@ -284,7 +284,7 @@ impl Studio {
     pub(super) fn drive_sound(&mut self, arg: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let (verb, rest) = arg.split_once(' ').unwrap_or((arg, ""));
         // The Audio view's editor when one is open there, else the inspector's.
-        let slot = if self.ww_sound.is_some() && (self.view == super::View::Audio || self.sound.is_none()) { Slot::Wwise } else { Slot::Package };
+        let slot = if self.ww_sound.is_some() && ((self.view == super::View::Audio || self.champion_sounds_shown()) || self.sound.is_none()) { Slot::Wwise } else { Slot::Package };
         let n = |s: &str| s.trim().parse::<f64>().map_err(|_| format!("{verb} <number>"));
         match verb {
             "edit" => self.edit_sound(slot, |s| s.editing = true, cx),

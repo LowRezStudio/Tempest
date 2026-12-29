@@ -1,4 +1,4 @@
-//! The map view's side bar: which map, its levels (show/hide, Kismet), what
+//! The map view's side bar: its levels (show/hide, Kismet), what
 //! kinds of actors are drawn, and the outliner (a virtual list: maps have
 //! thousands of actors).
 
@@ -71,58 +71,7 @@ impl MapEditor {
 
     pub(super) fn render_side(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let Some(path) = self.path.clone() else {
-            let pick_h = crate::studio::ui::row_h(window);
-            let q = self.map_filter.read(cx).value().trim().to_ascii_lowercase();
-            let maps: Vec<_> = self.list.iter().flatten().filter(|m| (!self.persistent_only || m.persistent) && m.name.to_ascii_lowercase().contains(&q)).cloned().collect();
-            let rows: Vec<AnyElement> = maps
-                .iter()
-                .enumerate()
-                .map(|(k, m)| {
-                    let (p, p_key) = (m.path.clone(), m.path.clone());
-                    h_flex()
-                        .id(("map-pick", k))
-                        .min_h(pick_h)
-                        .py_0p5()
-                        .px_2()
-                        .gap_2()
-                        .text_sm()
-                        .rounded_sm()
-                        .cursor_pointer()
-                        .focusable()
-                        .tab_index(0)
-                        .border_1()
-                        .border_color(gpui::transparent_black())
-                        .focus_visible(|s| s.border_1().border_color(theme.ring))
-                        .hover(|s| s.bg(theme.list_hover))
-                        .child(crate::driver::probe(format!("map-{}", m.name.trim_end_matches(".upk").to_ascii_lowercase())))
-                        .child(Icon::new(IconName::Map).xsmall())
-                        .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(m.name.trim_end_matches(".upk").to_string()))
-                        .when(m.kismet, |d| d.child(Icon::new(IconName::Workflow).xsmall().text_color(theme.muted_foreground)))
-                        .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, _, cx| {
-                            if matches!(e.keystroke.key.as_str(), "enter" | "space") {
-                                cx.stop_propagation();
-                                this.open(p_key.clone(), None, true, None, cx);
-                            }
-                        }))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open(p.clone(), None, true, None, cx)))
-                        .into_any_element()
-                })
-                .collect();
-            let count = maps.len();
-            return v_flex()
-                .size_full()
-                .text_xs()
-                .child(crate::studio::ui::pane_header("Maps", div().text_xs().font_weight(gpui::FontWeight::NORMAL).child(count.to_string()), &theme))
-                .child(crate::studio::ui::pane_filter(Input::new(&self.map_filter).small().cleanable(true)))
-                .child(div().px_2().pb_1().child(Checkbox::new("map-persistent").label("Playable maps only").tooltip("Only the maps that stream sublevels: the ones you play").checked(self.persistent_only).on_click(cx.listener(|this, v: &bool, _, cx| {
-                    this.persistent_only = *v;
-                    cx.notify();
-                }))))
-                .when(self.list_loading, |d| d.child(div().p_2().text_color(theme.muted_foreground).child("Looking for levels…")))
-                .child(div().id("map-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().children(rows)))
-                .into_any_element();
-        };
+        let path = self.path.clone().unwrap_or_default();
         let mut levels = v_flex().pb_1();
         for (k, l) in self.levels.iter().enumerate() {
             let hidden = self.hidden_levels.contains(&l.path);
@@ -261,7 +210,7 @@ impl MapEditor {
             .size_full()
             .text_xs()
             .child(
-                crate::studio::ui::pane_header(name, Button::new("map-change").xsmall().ghost().label("Change").tooltip("Pick another map").on_click(cx.listener(|this, _, _, cx| this.close_map(cx))), &theme),
+                crate::studio::ui::pane_header(name, Button::new("map-change").xsmall().ghost().label("Change").tooltip("Pick another map").on_click(cx.listener(|this, _, _, cx| this.leave_map(cx))), &theme),
             )
             .child(div().px_2().child(crate::studio::ui::section("Levels", &theme)))
             .child(levels)

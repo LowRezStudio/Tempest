@@ -33,6 +33,10 @@ pub enum Cmd {
     CloseTab,
     ShowHome,
     ShowChampions,
+    ShowItems,
+    ShowMenus,
+    ShowShare,
+    ToggleNav,
     ShowPackages,
     ShowAssembly,
     ShowMod,
@@ -96,6 +100,13 @@ pub enum Cmd {
     NewProject,
     OpenProject,
     CloseProject,
+    ConvertProject,
+    ShareProject,
+    CloneProject,
+    SyncProject,
+    CommitProject,
+    ProjectHistory,
+    ProjectQuestions,
     WriteToGame,
     CopyPath,
     QuickGuide,
@@ -137,6 +148,10 @@ impl Cmd {
         Cmd::CloseTab,
         Cmd::ShowHome,
         Cmd::ShowChampions,
+        Cmd::ShowItems,
+        Cmd::ShowMenus,
+        Cmd::ShowShare,
+        Cmd::ToggleNav,
         Cmd::ShowPackages,
         Cmd::ShowAssembly,
         Cmd::ShowMod,
@@ -200,6 +215,13 @@ impl Cmd {
         Cmd::NewProject,
         Cmd::OpenProject,
         Cmd::CloseProject,
+        Cmd::ConvertProject,
+        Cmd::ShareProject,
+        Cmd::CloneProject,
+        Cmd::SyncProject,
+        Cmd::CommitProject,
+        Cmd::ProjectHistory,
+        Cmd::ProjectQuestions,
         Cmd::WriteToGame,
         Cmd::CopyPath,
         Cmd::QuickGuide,
@@ -233,12 +255,16 @@ impl Cmd {
             Cmd::CloseTab => i("Close the tab", "Window", "⌘W", ""),
             Cmd::ShowHome => i("Show the start page", "View", "⌥1", "what do you want to change: champions' looks, stats, sounds, maps, menus, something new"),
             Cmd::ShowChampions => i("Show the champions", "View", "⌘1", "each champion's skins, abilities, cards, talents and game files"),
+            Cmd::ShowItems => i("Show the items & cards", "View", "⌘7", "every card, talent, ability and cosmetic by name, each with its numbers and texts"),
+            Cmd::ShowMenus => i("Show the menus & HUD", "View", "⌘8", "every screen of the game's interface, avatars, loading frames and death cards"),
+            Cmd::ShowShare => i("Show sharing", "View", "⌘9", "work on the mod with others: what is not sent, what is new"),
+            Cmd::ToggleNav => i("Fold or unfold the menu", "View", "⌘⇧M", "the menu on the left as icons only, or whole"),
             Cmd::ShowPackages => i("Show the game files", "View", "⌘2", "every package: textures, meshes, materials, sounds, UI, scripts"),
-            Cmd::ShowAssembly => i("Show the game data", "View", "⌘3", "the content tables (items, abilities, cards, skins, loot…) and the game's texts"),
-            Cmd::ShowMod => i("Build mod", "Mod", "⌘6", "what your changes become: details, build, install, publish"),
+            Cmd::ShowAssembly => i("Show the data tables", "View", "⌘3", "the content tables (items, abilities, cards, skins, loot…) and the game's texts"),
+            Cmd::ShowMod => i("Show what you changed", "Mod", "⌘6", "your changes and what goes into the mod; its details and publishing are next to it"),
             Cmd::BuildAndInstall => i("Build & install into this game", "Mod", "⌘⇧B", "pack your mod fast and install it into the open game folder"),
             Cmd::CheckOnServer => i("Check the mod on a server", "Mod", "", "build your mod and install it like a dedicated server does: what is stripped, left out or missing"),
-            Cmd::ShowMap => i("Show the maps", "View", "⌘5", "a map in 3D with its scripts (Kismet) and cutscenes (Matinee)"),
+            Cmd::ShowMap => i("Show the maps", "View", "⌘5", "every map by name; one in 3D with its scripts (Kismet) and cutscenes (Matinee)"),
             Cmd::MapAddActor => i("Add an actor to the map…", "Map", "⇧A", "a copy of an actor of any level, a new one of a class, or a mesh, where the view looks"),
             Cmd::MapCollision => i("Show collision in the map", "Map", "", "volumes' convex hulls and meshes' simple or complex collision, by what they block"),
             Cmd::MapBakeLighting => i("Bake lighting…", "Map", "", "static light maps for the meshes added or moved, the selection or whole levels"),
@@ -296,6 +322,13 @@ impl Cmd {
             Cmd::NewProject => i("New mod… / Name this mod…", "Mod", "", "a mod with its own folder that saves itself; your current changes go into it"),
             Cmd::OpenProject => i("Open a mod…", "Mod", "", "its changes come back; the game's files stay untouched"),
             Cmd::CloseProject => i("Close the mod…", "Mod", "", "its changes are unloaded until you open it again"),
+            Cmd::ConvertProject => i("Make the mod a folder of files…", "Mod", "", "one file per change instead of one .twrk: what working with others and git need"),
+            Cmd::ShareProject => i("Share the mod with others (git)…", "Mod", "", "put it in an empty repository, so others can work on it too"),
+            Cmd::CloneProject => i("Open a mod from git…", "Mod", "", "get a mod somebody shared, and work on it with them"),
+            Cmd::SyncProject => i("Sync the mod…", "Mod", "", "commit your changes, get the others' and send yours"),
+            Cmd::CommitProject => i("Commit on this computer only…", "Mod", "", "keep a version of the mod without sending it"),
+            Cmd::ProjectHistory => i("Show the mod's history", "Mod", "", "every version of the mod: what it changed, and going back to it"),
+            Cmd::ProjectQuestions => i("What needs your attention", "Mod", "", "changes you and somebody else both made, and files that could not be read"),
             Cmd::WriteToGame => i("Patch this game file (advanced)…", "File", "", "for quick tests: overwrite the game's own file with the changes on screen; only Verify game files puts it back"),
             Cmd::CopyPath => i("Copy the object path", "Object", "⌘⇧C", "Package.Group.Name, as the search and other packages name it"),
             Cmd::QuickGuide => i("How modding works (quick guide)…", "Help", "", "step-by-step recipes for skins, stats, sounds, maps and safe drafts"),
@@ -329,7 +362,7 @@ impl Cmd {
             // There it filters the rows of the table on screen.
             Cmd::GoToObject if s.view == View::Assembly => s.assembly.is_some(),
             Cmd::MapAddActor | Cmd::MapCollision | Cmd::MapBakeLighting | Cmd::MapNewMatinee | Cmd::MapOpenMatinee | Cmd::MapMatineeKey => s.view == View::Map && s.map.is_some(),
-            Cmd::ShowMap | Cmd::ShowHome | Cmd::ShowChampions | Cmd::ShowPackages | Cmd::ShowAssembly | Cmd::ShowMod | Cmd::BuildAndInstall | Cmd::CheckOnServer => s.dir.is_some(),
+            Cmd::ShowMap | Cmd::ShowHome | Cmd::ShowChampions | Cmd::ShowItems | Cmd::ShowMenus | Cmd::ShowShare | Cmd::ToggleNav | Cmd::ShowPackages | Cmd::ShowAssembly | Cmd::ShowMod | Cmd::BuildAndInstall | Cmd::CheckOnServer => s.dir.is_some(),
             Cmd::Rename | Cmd::CopyPath | Cmd::Duplicate | Cmd::CopyTo | Cmd::Delete | Cmd::ExportObject | Cmd::ReplaceObject | Cmd::ReplaceWith | Cmd::ExtractRaw => object,
             Cmd::FindReplace => s.open.is_some() || (s.view == View::Assembly && s.assembly.is_some()),
             Cmd::AddObject | Cmd::AddGroup | Cmd::Verify | Cmd::SaveAs | Cmd::GoToObject | Cmd::Rewrite | Cmd::PackageInfo => s.open.is_some(),
@@ -343,6 +376,10 @@ impl Cmd {
             Cmd::StopMaterialPreview => s.mesh_preview.is_some(),
             Cmd::SaveWorkspace | Cmd::SaveWorkspacePortable | Cmd::NewProject => s.dir.is_some(),
             Cmd::CloseProject => s.project.is_some(),
+            Cmd::ConvertProject => s.project.as_ref().is_some_and(|p| !p.is_folder()),
+            Cmd::ShareProject => s.can_share(),
+            Cmd::SyncProject | Cmd::CommitProject | Cmd::ProjectHistory => s.in_repository(),
+            Cmd::ProjectQuestions => s.shared.needs_attention(),
             Cmd::Create | Cmd::NewPackage | Cmd::BatchImport | Cmd::GoToPackage | Cmd::SearchAll => s.dir.is_some(),
             _ => true,
         }
@@ -371,6 +408,11 @@ impl Studio {
                 Cmd::OwnMaterials => "Select a static or skeletal mesh first",
                 Cmd::Discard => "This package has no changes",
                 Cmd::CloseProject => "No project is open",
+                Cmd::ConvertProject if self.project.is_some() => "This mod is a folder of files already",
+                Cmd::ShareProject if self.project.is_some() => "This mod is in a git repository already: sync it instead",
+                Cmd::SyncProject | Cmd::CommitProject | Cmd::ProjectHistory if self.project.is_some() => "Share the mod with others first",
+                Cmd::ProjectQuestions => "Nothing needs your attention",
+                Cmd::ConvertProject | Cmd::ShareProject | Cmd::SyncProject | Cmd::CommitProject | Cmd::ProjectHistory => "No project is open",
                 Cmd::SaveAll => "Nothing is edited",
                 Cmd::ExportSources => "Open a script package first",
                 Cmd::ProjectFolder => "No project is open",
@@ -442,14 +484,14 @@ impl Studio {
             Cmd::CloseTab => self.close_tab(self.active_tab, cx),
             Cmd::ShowHome => self.set_view(View::Home, window, cx),
             Cmd::ShowChampions => self.set_view(View::Champions, window, cx),
+            Cmd::ShowItems => self.set_view(View::Items, window, cx),
+            Cmd::ShowMenus => self.set_view(View::Menus, window, cx),
+            Cmd::ShowShare => self.set_view(View::Share, window, cx),
+            Cmd::ToggleNav => self.toggle_nav(cx),
             Cmd::ShowPackages => self.set_view(View::Packages, window, cx),
             Cmd::ShowAssembly => self.set_view(View::Assembly, window, cx),
             Cmd::ShowMod => self.set_view(View::Mod, window, cx),
-            Cmd::BuildAndInstall => {
-                self.set_view(View::Mod, window, cx);
-                let c = self.cooker_view(window, cx);
-                c.update(cx, |c, cx| c.build_and_install(window, cx));
-            }
+            Cmd::BuildAndInstall => self.build_mod(window, cx),
             Cmd::CheckOnServer => {
                 self.set_view(View::Mod, window, cx);
                 let c = self.cooker_view(window, cx);
@@ -531,6 +573,13 @@ impl Studio {
             Cmd::NewProject => self.new_project_dialog(window, cx),
             Cmd::OpenProject => self.pick_project(cx),
             Cmd::CloseProject => self.close_project(window, cx),
+            Cmd::ConvertProject => self.convert_dialog(window, cx),
+            Cmd::ShareProject => self.share_dialog(window, cx),
+            Cmd::CloneProject => self.clone_dialog(window, cx),
+            Cmd::SyncProject => self.sync_dialog(true, window, cx),
+            Cmd::CommitProject => self.sync_dialog(false, window, cx),
+            Cmd::ProjectHistory => self.show_history(window, cx),
+            Cmd::ProjectQuestions => self.visit(Place::Share(versions::ShareTab::Questions), window, cx),
             Cmd::WriteToGame => self.write_to_game(window, cx),
             Cmd::CopyPath => {
                 if let (Some(t), Some(i)) = (&self.open, self.selected_export) {
@@ -551,18 +600,17 @@ impl Studio {
             (
                 IconName::ShieldCheck,
                 "Safe drafts & your mod",
-                "Every edit stays in memory and autosaves to a recovery draft (or your named mod's .twrk project folder). The game's own files are never touched unless you explicitly choose Patch the game.".to_string(),
+                "Every edit is kept by itself: as a draft, or in your mod's own folder once you name it (its name is at the top left). Changes lists them. The game's own files are never touched unless you choose Patch the game.".to_string(),
                 "guide-mod",
-                "Open Mod view",
+                "Open Changes",
                 View::Mod,
             ),
             (
                 IconName::Shirt,
                 "Skins, models & textures",
                 format!(
-                    "Open Champions ({}), pick a champion, unfold a skin or Look, click any texture, mesh or material to inspect it in Game files ({}), then click Replace… with your PNG, DDS, glTF or FBX.",
-                    key_hint("⌘1"),
-                    key_hint("⌘2")
+                    "Open Champions ({}), pick a champion, unfold a skin, click any texture, mesh or material, then click Replace… with your PNG, DDS, glTF or FBX.",
+                    key_hint("⌘1")
                 ),
                 "guide-champions",
                 "Open Champions",
@@ -572,18 +620,19 @@ impl Studio {
                 IconName::SlidersHorizontal,
                 "Stats, cards, talents & texts",
                 format!(
-                    "Open Game data ({}) or click Open in game data on a champion's ability or skin. Edit damage, cooldowns, loadout cards, prices or localized messages right in the table.",
+                    "Open Items & cards ({}) or a champion's Abilities, pick one, and change its damage, cooldown, name or description. Everything else is under All fields and in All data tables ({}).",
+                    key_hint("⌘7"),
                     key_hint("⌘3")
                 ),
                 "guide-assembly",
-                "Open Game data",
-                View::Assembly,
+                "Open Items & cards",
+                View::Items,
             ),
             (
                 IconName::AudioLines,
                 "Voice lines, music & effects",
                 format!(
-                    "Open Sounds ({}), pick a .pck sound bank and event, listen to any clip, and click Replace… with an .ogg, .wav or .wem file.",
+                    "Open Sounds ({}), pick a champion and an event, listen to any clip, and click Replace… with an .ogg, .wav or .wem file.",
                     key_hint("⌘4")
                 ),
                 "guide-audio",
@@ -594,10 +643,9 @@ impl Studio {
                 IconName::Rocket,
                 "Maps & testing in game",
                 format!(
-                    "Open Maps ({}) to move actors, edit Kismet scripts or Matinee cutscenes, and bake lighting. When ready, press Build & install ({}) in Build mod ({}) and launch from Tempest Launcher.",
+                    "Open Maps ({}) to move actors, edit Kismet scripts or Matinee cutscenes, and bake lighting. When ready, press Build & install ({}) at the bottom left and launch from Tempest Launcher.",
                     key_hint("⌘5"),
-                    key_hint("⌘⇧B"),
-                    key_hint("⌘6")
+                    key_hint("⌘⇧B")
                 ),
                 "guide-map",
                 "Open Maps",
@@ -652,13 +700,7 @@ impl Studio {
                                                         .on_click(move |_, window, cx| {
                                                             window.close_dialog(cx);
                                                             let _ = me.update(cx, |this, cx| {
-                                                                if v == View::Assembly && this.assembly.is_none() {
-                                                                    let place = Place::Assembly { file: "assembly".into(), path: Vec::new(), table: Some("DATA_SET_DEVICES".into()), row: Some(0) };
-                                                                    this.record(place.clone());
-                                                                    this.go(place, window, cx);
-                                                                } else {
-                                                                    this.set_view(v, window, cx);
-                                                                }
+                                                                this.set_view(v, window, cx);
                                                             });
                                                         }),
                                                 )
@@ -818,6 +860,7 @@ impl Studio {
                 let v = View::from_name(arg).unwrap_or(View::Packages);
                 self.set_view(v, window, cx);
             }
+            "items" => return self.drive_items(arg, window, cx),
             "tab" => {
                 self.tab = match arg {
                     "refs" => inspector::Tab::References,
@@ -893,13 +936,38 @@ impl Studio {
                 match verb {
                     "new" => {
                         let (loc, name) = rest.split_once(' ').ok_or("project new <folder> <name>")?;
-                        let p = project::Project { file: String::new(), name: name.to_string(), id: project::id_of(name), author: "test".into(), version: "1.0.0".into(), files: Vec::new(), cooker: serde_json::Value::Null };
+                        let p = project::Project { file: String::new(), name: name.to_string(), id: project::id_of(name), author: "test".into(), version: "1.0.0".into(), files: Vec::new(), cooker: serde_json::Value::Null, ranges: json!({}) };
                         self.create_project(p, std::path::PathBuf::from(loc), window, cx);
                     }
                     "open" => self.open_project(rest.to_string(), cx),
                     "close" => self.close_project_now(true, None, cx),
                     "save" => self.save_project(cx),
-                    _ => return Err("project new|open|close|save".into()),
+                    "convert" => self.convert_project(window, cx),
+                    "share" => self.share_project(rest.to_string(), Some(("Test".into(), "test@example.com".into())), window, cx),
+                    "clone" => {
+                        let (address, dir) = rest.split_once('|').ok_or("project clone <address>|<folder>")?;
+                        self.clone_project(address.trim().into(), dir.trim().into(), window, cx);
+                    }
+                    "identity" => self.shared.git()?.set_identity(rest, "test@example.com").map_err(|e| e.to_string())?,
+                    "icon" => {
+                        let mut p = self.project.clone().ok_or("no project")?;
+                        if !p.cooker.is_object() {
+                            p.cooker = json!({});
+                        }
+                        p.cooker["icon"] = json!(rest);
+                        self.set_project_details(p.name, p.id, p.author, p.version, p.cooker, cx);
+                        self.cooker = None;
+                    }
+                    "sync" => self.start_sync(Some(rest.to_string()).filter(|m| !m.is_empty()), true, serde_json::Value::Null, window, cx),
+                    "commit" => self.start_sync(Some(rest.to_string()), false, serde_json::Value::Null, window, cx),
+                    "answer" => self.answer_all(rest, window, cx)?,
+                    "stop" => {
+                        window.close_dialog(cx);
+                        self.stop_merge(window, cx);
+                    }
+                    "focus" => self.window_activated(true, cx),
+                    "state" => println!("{}", self.shared_json()),
+                    _ => return Err("project new|open|close|save|convert|share|clone|identity|icon|sync|commit|answer|stop|focus|state".into()),
                 }
             }
             "wizard" => {
@@ -982,6 +1050,10 @@ impl Studio {
             .on_action(cx.listener(|this, _: &CopyPath, window, cx| this.run(Cmd::CopyPath, window, cx)))
             .on_action(cx.listener(|this, _: &ShowHome, window, cx| this.set_view(View::Home, window, cx)))
             .on_action(cx.listener(|this, _: &ShowChampions, window, cx| this.set_view(View::Champions, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowItems, window, cx| this.run(Cmd::ShowItems, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowMenus, window, cx| this.run(Cmd::ShowMenus, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowShare, window, cx| this.run(Cmd::ShowShare, window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleNav, window, cx| this.run(Cmd::ToggleNav, window, cx)))
             .on_action(cx.listener(|this, _: &ShowPackages, window, cx| this.set_view(View::Packages, window, cx)))
             .on_action(cx.listener(|this, _: &ShowAssembly, window, cx| this.set_view(View::Assembly, window, cx)))
             .on_action(cx.listener(|this, _: &ShowMod, window, cx| this.set_view(View::Mod, window, cx)))
@@ -1041,6 +1113,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(k("mod-6"), ShowMod, Some("Studio")),
         KeyBinding::new(k("mod-4"), ShowAudio, Some("Studio")),
         KeyBinding::new(k("mod-5"), ShowMap, Some("Studio")),
+        KeyBinding::new(k("mod-7"), ShowItems, Some("Studio")),
+        KeyBinding::new(k("mod-8"), ShowMenus, Some("Studio")),
+        KeyBinding::new(k("mod-9"), ShowShare, Some("Studio")),
+        KeyBinding::new(k("mod-shift-m"), ToggleNav, Some("Studio")),
         KeyBinding::new(k("mod-d"), Duplicate, Some("Exports")),
         KeyBinding::new(k("mod-alt-s"), SaveWorkspace, Some("Studio")),
         KeyBinding::new(k("mod-alt-o"), OpenWorkspaceFile, Some("Studio")),

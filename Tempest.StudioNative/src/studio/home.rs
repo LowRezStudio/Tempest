@@ -26,18 +26,14 @@ const GAMEPLAY_TASKS: [Task; 3] = [
         tone: 1,
         title: "Change stats, cards and items",
         detail: "Damage, cooldowns, talents, loadout cards, prices, loot.",
-        go: |s, w, cx| {
-            let place = Place::Assembly { file: "assembly".into(), path: Vec::new(), table: Some("DATA_SET_DEVICES".into()), row: Some(0) };
-            s.record(place.clone());
-            s.go(place, w, cx);
-        },
+        go: |s, w, cx| s.set_view(View::Items, w, cx),
     },
     Task { id: "task-map", icon: IconName::Map, tone: 3, title: "Edit a map", detail: "Move props, change lighting, collision, paths and cutscenes.", go: |s, w, cx| s.set_view(View::Map, w, cx) },
 ];
 
 const CONTENT_TASKS: [Task; 3] = [
     Task { id: "task-sound", icon: IconName::AudioLines, tone: 2, title: "Replace voice lines, music and sounds", detail: "Listen to every sound of the game and swap in your own.", go: |s, w, cx| s.set_view(View::Audio, w, cx) },
-    Task { id: "task-ui", icon: IconName::LayoutGrid, tone: 4, title: "Change the menus and HUD", detail: "Main menu, lobby and in-match HUD movies: texts, images and layouts.", go: |s, w, cx| s.open_palette_ui(w, cx) },
+    Task { id: "task-ui", icon: IconName::LayoutGrid, tone: 4, title: "Change the menus and HUD", detail: "Main menu, lobby and in-match HUD movies: texts, images and layouts.", go: |s, w, cx| s.set_view(View::Menus, w, cx) },
     Task { id: "task-new", icon: IconName::Sparkles, tone: 5, title: "Add something new", detail: "A new skin, ability, card, item or even a champion, step by step.", go: |s, w, cx| s.open_wizard(None, None, w, cx) },
 ];
 
@@ -120,11 +116,11 @@ impl Studio {
             actions = actions.child(Button::new("home-name").small().label("Name this mod…").on_click(cx.listener(|this, _, window, cx| this.new_project_dialog(window, cx))));
         }
         if self.project.is_some() || changes > 0 {
-            // Secondary button here: the header already holds the surface's single `.primary()` "Build mod" CTA.
+            // Secondary: the side menu holds the one primary, Build & install.
             actions = actions.child(
                 div()
                     .relative()
-                    .child(Button::new("home-build").small().icon(Icon::new(IconName::Hammer)).label("Build mod").on_click(cx.listener(|this, _, window, cx| this.set_view(View::Mod, window, cx))))
+                    .child(Button::new("home-build").small().icon(Icon::new(IconName::FileDiff)).label("See your changes").on_click(cx.listener(|this, _, window, cx| this.visit(Place::Mod(super::cooker::ModTab::Changes), window, cx))))
                     .child(crate::driver::probe("home-build")),
             );
         } else {
@@ -158,7 +154,7 @@ impl Studio {
             .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child("How it works"))
             .child(step("1", "Change anything", "Textures, numbers, sounds, maps. The game's own files are never touched."))
             .child(step("2", "It is kept in your mod", "Every change is saved as you work; Undo and Redo take it back and forth."))
-            .child(step("3", "Build mod", "Packs your changes into one file that Tempest Launcher installs and that you can share."))
+            .child(step("3", "Build & install", "Packs your changes into one file that Tempest Launcher installs and that you can share."))
             .child(
                 h_flex().pt_0p5().child(
                     Button::new("home-guide")
@@ -182,7 +178,7 @@ impl Studio {
         }
         let mut list = v_flex().gap_0p5();
         for (k, f) in files.into_iter().enumerate() {
-            let name = std::path::Path::new(&f).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let name = super::project::label_of(&f);
             let f_key = f.clone();
             list = list.child(
                 h_flex()

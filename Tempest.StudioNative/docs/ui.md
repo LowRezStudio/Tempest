@@ -7,21 +7,20 @@ current sources.
 
 ## Shell and commands
 
-Shell (`src/studio.rs`): header (Back/Forward, game folder menu with recent folders, the **mod chip**
-(`project.rs` `render_project_chip`: the named mod with its save state and menu, else "Unnamed mod ·
-n changes" with Name this mod…/Open a mod…/Discard the draft…, else "No mod yet"), Create, the
-search field opening the palette, Undo, Redo, **Changes (n)** (the changed files: open, discard,
-advanced "Patch the game…"), **Build mod** (the one primary action, opens the Mod view); three
-columns, so Create and search stay centred at normal widths while left/right shrink safely when
-compact or zoomed, and what comes and goes sits at the far right), 60 pt labeled activity bar
-(`Start`, `Champs` ⌘1, `Files` ⌘2, `Data` ⌘3, `Sounds` ⌘4, `Maps` ⌘5, then `Mod` ⌘6 as icon + 10 px
-short label tiles; search, shortcuts and settings at the bottom; the views are disabled until a game
-folder is open; OS minimum window size 960×640 pt), window tabs (`tabs.rs`), status line (shows
-quiet view-appropriate guidance when switching views and Undo/Redo boundary notices), notifications
-(`Studio::toast`; error toasts get a what-to-do sentence from `ui::explain_error` for locked/missing
-files, wrong folders, a stopped engine, a full disk), the native menu bar (`menus.rs`: one menu per
-command group, with the commands' shortcuts, an app menu with Settings, Check for updates and
-**Quit**, which keeps every window's work first like an update restart).
+Shell (`src/studio.rs`): a header (Back/Forward, the search field opening the palette, Undo, Redo,
+Create), the **side menu** (`nav.rs`), window tabs (`tabs.rs`), the page, a status line (guidance when
+switching views, Undo/Redo notices), notifications (`Studio::toast`; error toasts get a what-to-do
+sentence from `ui::explain_error`) and the native menu bar (`menus.rs`: one menu per command group,
+**Quit** keeps every window's work first). OS minimum window size 960×640 pt.
+
+The side menu, top to bottom: the mod being made (name, save state, switch/open/name/close), Start;
+**My mod**: Changes, Details & publish, Share or Sync with others; **Change the game**: Champions,
+Items & cards, Sounds, Maps, Menus & HUD; **Advanced**: All game files, All data tables; at the bottom
+**Build & install** (the one primary action, from every page: a build that fails opens Changes and
+says why under Last build), the game folder, shortcuts and settings. In a narrow window (under
+1120 pt at normal text size) or folded (`prefs.nav_small`) it is a rail of icons. A place is a `Place`
+(`studio.rs`); `go` shows one, `record` puts it in Back's history, and tabs of one page refine a step
+instead of adding one.
 
 **Where work lives**: every change is kept in "your mod". Without a project it is an unnamed draft
 (the recovery `.twrk`, written about 2 s after edits settle, never over an earlier session's draft
@@ -30,7 +29,7 @@ project dialog, which takes the draft's changes in). ⌘S never writes into the 
 in place is the advanced "Patch the game…" (`write_to_game`/`save_packages`, a danger confirmation
 saying only the launcher's Verify game files puts originals back; Settings ▸ Ask before overwriting
 game files). The UI says **changes** (not edits or unsaved), **game files** (packages), **game
-data** (the assembly tables), **sounds**, **Build mod** (not cooker).
+data** (the assembly tables), **sounds**, **Build & install** (not cooker).
 
 **First run** (`welcome.rs`, `games.rs`): the welcome screen lists the games found on the computer
 (Tempest Launcher instances from `com.lowrezstudio.tempest/settings.json`, last played first, then
@@ -40,17 +39,18 @@ restored: six task rows (champion look → Champions, stats and cards → Game d
 row 0, sounds → Sounds, maps → Maps, menus and HUD → the palette's curated Menus & HUD `@ui` scope,
 something new → Create), a Your mod card, How it works in three steps, and the other mods.
 
-**Champions** (`champions.rs`, `View::Champions`): the champion vendor's champions (`mcts.choices
-{kind: bot}`), and for one: the champion's packages by prefix with their role (`package_role`)
-first ("Look"), skin collections (`mcts.collections`) with their icons and abilities/cards/talents
-(`mcts.choices {kind: device}`), lists capped at 8 with Show all. Icons: `mcts.icons` (item →
-`ICON_ID` → `DATA_SET_ICONS.TEXTURE_RES_ID` → resource name, plus the bot's `DEFAULT_SKIN_ITEM_ID`
-and its icon, the header portrait) read with `texture.preview {object, maxSize}` from
-`<PREFIX>_UI_ASSETS_SF`. A skin unfolds its own files: `object.deps` of
-`<group>.skinreferencer<part item>` in `<PREFIX>_ASSETS_SF` less those of
-`<group>.botreferencer<bot>`, meshes/materials/textures/particles, each opening in Game files; its
-game data row is a button on the row. The package
-list names a champion's packages in a tooltip, and its filter ignores spaces ("bomb king").
+**Champions** (`champions.rs`, `View::Champions`): every champion by portrait; for one, a page with
+tabs: Skins, Abilities, Cards & talents, Health & speed, Sounds (`render_champion_sounds`) and Game
+files (packages by prefix with their role, `package_role`). A skin unfolds its own files:
+`object.deps` of `<group>.skinreferencer<part item>` in `<PREFIX>_ASSETS_SF` less those of
+`<group>.botreferencer<bot>`, each opening in the package editor.
+
+**Items & cards** (`items.rs`, `View::Items`): cards, talents, abilities, cosmetics and hidden parts by
+name (`mcts.catalog`), and a page for one: picture, texts and the numbers people change first
+(`thing.rs`, `mcts.thing`), then its whole row. **Menus & HUD** (`interface.rs`, `View::Menus`): the
+interface movies by the screen they are. **Maps** (`map/gallery.rs`, `map/names.rs`): by name and mode
+while none is open. Small pictures come from `thumbs.rs` (`Studio::thumb`, asked for while drawing, read
+in batches with `mcts.thumbs`). **Share** (`share.rs`): [Mods/workspaces](mods-and-workspaces.md).
 
 Every action is a `Cmd` (`commands.rs`: title, group, keys, `enabled`, `run`): key bindings, the
 palette's `>` mode, the menu bar and the F1 shortcut list read it. ⌘F (`FindInView`) focuses the
@@ -61,7 +61,7 @@ replacements, a map's levels and a movie's pending edits. The palette (`palette.
 every "choose an object" question (`Pick`: copy to, replace with, slot material, texture parameter,
 instance parent, copy from, template), searched with `workspace.search {isA}`.
 
-**Look** (`ui.rs`): frame surfaces (header, activity bar, status line: `title_bar` = Catppuccin
+**Look** (`ui.rs`): frame surfaces (header, side menu, status line: `title_bar` = Catppuccin
 crust), side panes (`sidebar`, mantle), work area (`background`, base), raised cards and inputs
 (`secondary`). The accent is for one primary action per surface and the selection; toggles are
 ghost buttons with `.selected`. Shared pieces: `pane_header` (32 pt min, sentence case), `toolbar`

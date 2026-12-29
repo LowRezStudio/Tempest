@@ -1972,9 +1972,9 @@ impl Wizard {
             list = list.child(line(IconName::Info, theme.muted_foreground, w.clone()));
         }
         let next = if self.kind == Some(Kind::Map) {
-            "Build mod ships the map's files and its rows. On a server the map can be picked once the mod is installed there."
+            "Build & install ships the map's files and its rows. On a server the map can be picked once the mod is installed there."
         } else {
-            "It is part of your mod now: Undo takes it back, Build mod ships it."
+            "It is part of your mod now: Undo takes it back, Build & install ships it."
         };
         v_flex().gap_3().child(list).child(div().text_xs().text_color(theme.muted_foreground).child(next)).into_any_element()
     }
@@ -2019,7 +2019,7 @@ impl Wizard {
             .gap_3()
             .child(v_flex().gap_1().child(label("Name in game", &theme)).child(Input::new(&self.name)).child(div().text_xs().text_color(theme.muted_foreground).child(becomes)))
             .child(v_flex().gap_1().child(label("Game mode", &theme)).child(modes).child(div().text_xs().text_color(theme.muted_foreground).child("The map needs the mode's objects (spawns, capture point, payload path): start from a map of the same mode.")))
-            .child(v_flex().gap_1().child(label("Folder", &theme)).child(self.folder_field("Folder for the map", cx)).child(crate::studio::ui::hint("Your map's file is written here, with the levels next to it that it loads. Edit it from here on: Build mod ships it from this folder.", &theme)))
+            .child(v_flex().gap_1().child(label("Folder", &theme)).child(self.folder_field("Folder for the map", cx)).child(crate::studio::ui::hint("Your map's file is written here, with the levels next to it that it loads. Edit it from here on: Build & install ships it from this folder.", &theme)))
             .into_any_element()
     }
 
@@ -2487,9 +2487,9 @@ impl Wizard {
             } else if kind == Kind::Map {
                 "Your .upk stays as it is: the map is a copy of it. Undo takes the rows back, the copied files stay in the folder."
             } else if kind.content() {
-                "It is a change to the game's data: Undo takes it back, and Build mod ships it as a delta (adds only your new rows without replacing the whole game data file)."
+                "It is a change to the game's data: Undo takes it back, and Build & install ships it as a delta (adds only your new rows without replacing the whole game data file)."
             } else {
-                "It is a change like any other: Undo takes it back, and Build mod puts it into your mod."
+                "It is a change like any other: Undo takes it back, and Build & install puts it into your mod."
             }))
             .into_any_element()
     }
@@ -2818,6 +2818,7 @@ impl Studio {
             self.toast(Tone::Info, "Open the game folder first", cx);
             return;
         }
+        self.claim_ids(cx);
         let nearby = self.open.as_ref().map(|t| (0..t.exports.len()).filter(|&i| !t.exports[i].class.eq_ignore_ascii_case("package")).map(|i| (t.path.clone(), i, t.exports[i].name.clone(), t.exports[i].class.clone())).collect()).unwrap_or_default();
         let group = self.open.as_ref().zip(self.selected_export).and_then(|(t, i)| if t.exports[i].class.eq_ignore_ascii_case("package") { Some(i) } else { t.parent[i] });
         let mut packages: Vec<(String, String)> = self.packages.iter().filter(|p| !p.script).map(|p| (p.name.clone(), p.path.clone())).collect();

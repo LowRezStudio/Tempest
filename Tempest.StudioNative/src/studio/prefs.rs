@@ -32,6 +32,13 @@ pub struct Prefs {
     pub folders: BTreeMap<String, Folder>,
     /// Project files opened lately, newest first.
     pub projects: Vec<String>,
+    /// Repositories the Studio may run git in: cloned or shared by it, or
+    /// trusted by the person (a repository's settings can start programs).
+    pub git_trusted: Vec<String>,
+    /// Files outside a mod project its page uses, chosen on this computer, by the project's file.
+    pub outside_files: BTreeMap<String, Vec<String>>,
+    /// Where projects from git were put last.
+    pub clone_folder: String,
     /// Text size, 1 = the default 16 px.
     pub zoom: f32,
     /// Look for a new version a few seconds after start.
@@ -55,6 +62,8 @@ pub struct Prefs {
     pub custom_title_bar: bool,
     /// Sounds named by what plays them (the event in words, the ability, who hears it); off: their ids.
     pub sound_names: bool,
+    /// The side menu as icons only, or always whole; not set: by the room there is.
+    pub nav_small: Option<bool>,
 }
 
 fn map_panes() -> [f32; 2] {
@@ -71,7 +80,7 @@ fn movie_panes() -> [f32; 3] {
 
 impl Default for Prefs {
     fn default() -> Prefs {
-        Prefs { theme: "dark".into(), ask_in_place: true, restore: true, folders: BTreeMap::new(), projects: Vec::new(), zoom: 1.0, check_updates: true, movie_panes: movie_panes(), map_hidden: map_hidden(), map_panes: map_panes(), panes: BTreeMap::new(), id_range: None, sm3: false, custom_title_bar: true, sound_names: true }
+        Prefs { theme: "dark".into(), ask_in_place: true, restore: true, folders: BTreeMap::new(), projects: Vec::new(), git_trusted: Vec::new(), outside_files: BTreeMap::new(), clone_folder: String::new(), zoom: 1.0, check_updates: true, movie_panes: movie_panes(), map_hidden: map_hidden(), map_panes: map_panes(), panes: BTreeMap::new(), id_range: None, sm3: false, custom_title_bar: true, sound_names: true, nav_small: None }
     }
 }
 
