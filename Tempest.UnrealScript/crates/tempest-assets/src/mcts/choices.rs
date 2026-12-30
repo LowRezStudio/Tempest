@@ -14,7 +14,8 @@ use super::Row;
 
 impl Workspace {
     /// `mcts.choices {kind: "bot"|"device"|"item"|"collection", bot?, itemType?, query?, limit?}` →
-    /// `[{id, name, detail}]`, named rows first; `itemType` keeps the items of one type.
+    /// `[{id, name, detail}]`, named rows first; a bot says too whether it is a `champion` (sold, or of
+    /// the champions' type) and whether it is `hidden` (the champion select does not show it); `itemType` keeps the items of one type.
     pub fn choices(&mut self, p: &J) -> Result<J> {
         let kind = p.get("kind").and_then(|v| v.as_str()).unwrap_or("item").to_string();
         let bot = p.get("bot").and_then(|v| v.as_u64());
@@ -45,12 +46,16 @@ impl Workspace {
         let mut out: Vec<J> = Vec::new();
         match kind.as_str() {
             "bot" => {
+                /// `BOT_TYPE_VALUE_ID` of champions, and of what plays like one: bosses, minions, unused ones.
+                const CHAMPION: u64 = 10849;
                 // Champions are the bots the Champion Vendor (loot table 475) lists: its entries' items name them.
+                // Whether one of its entries is active: the others are not in the champion select.
+                let (active_t, bot_type_t) = (tok("ACTIVE_FLAG")?, tok("BOT_TYPE_VALUE_ID")?);
                 let mut champions: HashMap<u64, bool> = HashMap::new();
                 if let (Ok(Some((_, vendor))), Ok(entries_t), Ok(item_t)) = (self.loot_entries(475), tok("DATA_SET_LOOT_TABLE_ITEMS"), tok("ITEM_ID")) {
                     for e in vendor.rows(entries_t).map(|v| v.as_slice()).unwrap_or(&[]) {
                         if let Some(b) = e.num(item_t).and_then(|i| lk.items.get(&i)).and_then(|(_, r)| r.num(ref_bot_t)) {
-                            champions.insert(b, true);
+                            *champions.entry(b).or_default() |= e.str(active_t) == Some("y");
                         }
                     }
                 }
@@ -58,7 +63,9 @@ impl Workspace {
                     let name = text(r);
                     let reference = ref_name.and_then(|t| r.str(t)).unwrap_or("").to_string();
                     let shown = if name.is_empty() { reference.clone() } else { name };
-                    out.push(json!({ "id": id, "name": shown, "detail": if champions.contains_key(&id) { format!("champion · {reference}") } else { format!("bot · {reference}") } }));
+                    let champion = champions.contains_key(&id) || r.num(bot_type_t) == Some(CHAMPION);
+                    let hidden = champions.get(&id) != Some(&true);
+                    out.push(json!({ "id": id, "name": shown, "champion": champion, "hidden": hidden, "detail": if champions.contains_key(&id) { format!("champion · {reference}") } else { format!("bot · {reference}") } }));
                 }
                 out.sort_by_key(|o| (!o["detail"].as_str().unwrap_or("").starts_with("champion"), o["name"].as_str().unwrap_or("").to_lowercase()));
             }

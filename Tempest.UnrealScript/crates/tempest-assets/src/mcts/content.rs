@@ -833,6 +833,23 @@ mod tests {
     }
 
     #[test]
+    fn default_skins_are_listed_without_a_collection() {
+        let (dir, mut ws) = game("defaults", 2);
+        let t = Tokens::builtin();
+        ws.add_row("DATA_SET_LOOT_TABLES", row(&t, &[("LOOT_TABLE_ID", n(super::super::skins::COLLECTION_VENDOR))])).unwrap();
+        let zhin = ws.collections(&json!({ "bot": 10 })).unwrap();
+        assert_eq!(zhin["collections"], json!([]));
+        let default = &zhin["defaults"][0];
+        assert_eq!((&default["item"], &default["name"]), (&json!(101), &json!("Zhin Default")));
+        let parts: Vec<_> = default["parts"].as_array().unwrap().iter().map(|p| (p["item"].as_u64().unwrap(), p["kind"].as_str().unwrap())).collect();
+        assert_eq!(parts, [(101, "skin"), (102, "head")]);
+        // Ash has none; without a champion asked for, everyone's.
+        assert_eq!(ws.collections(&json!({ "bot": 11 })).unwrap()["defaults"], json!([]));
+        assert_eq!(ws.collections(&json!({})).unwrap()["defaults"].as_array().unwrap().len(), 1);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn a_full_champion_select_needs_one_hidden() {
         let (dir, mut ws) = game("select", SELECT_BUTTONS);
         let before = bytes(&ws);

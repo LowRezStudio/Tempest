@@ -3,13 +3,16 @@
 //! place the user left (reopened with the folder). Also the small
 //! clipboard / file manager actions of the context menus.
 
-use gpui::{div, prelude::*, px, ClipboardItem, Context, Window};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{div, prelude::*, px, rems, App, ClipboardItem, Context, Div, Entity, FontWeight, KeyDownEvent, SharedString, Window};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::switch::Switch;
-use gpui_component::{h_flex, v_flex, ActiveTheme, Icon, Selectable, Sizable, WindowExt};
+use gpui_component::{h_flex, v_flex, ActiveTheme, Disableable, Icon, Selectable, Sizable, Theme, WindowExt};
 use gpui_kit_assets::IconName;
 
-use super::{prefs, Place, Studio, Tone, View};
+use super::{prefs, ui, Place, Studio, Tone, View};
 
 impl Studio {
     pub(crate) fn pinned(&self) -> Vec<String> {
@@ -103,139 +106,278 @@ impl Studio {
         self.set_status(format!("Text size {} %", (self.prefs.zoom * 100.0).round()), cx);
     }
 
-    pub(super) fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The settings: sections on the left, one setting to a row on the right.
+    pub(super) fn show_settings(&mut self, at: Section, window: &mut Window, cx: &mut Context<Self>) {
         let me = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _, cx| {
+        let shown = Rc::new(Cell::new(at));
+        window.open_dialog(cx, move |dialog, window, cx| {
             let theme = cx.theme().clone();
             let Some(studio) = me.upgrade() else { return dialog };
-            let s = studio.read(cx);
-            let p = s.prefs.clone();
-            let dir = s.dir.clone();
-            let pinned = s.pinned().len();
-            let recent = s.recent.len();
-            let mcp = s.mcp.clone();
-            let section = |title: &'static str| div().pt_2().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(title.to_string());
-            let hint = |text: &'static str| div().text_xs().text_color(theme.muted_foreground).child(text);
-            let theme_button = |id: &'static str, label: &'static str, icon: IconName, value: &'static str| {
-                let me = me.clone();
-                Button::new(id).small().ghost().selected(p.theme == value).icon(Icon::new(icon)).label(label).on_click(move |_, window, cx| {
-                    prefs::theme_mode(value, Some(window), cx);
-                    let _ = me.update(cx, |this, _| {
-                        this.prefs.theme = value.into();
-                        this.prefs.save();
-                    });
-                    window.refresh();
-                })
+            let at = shown.get();
+            let body = match at {
+                Section::Look => look(&studio, &theme, cx),
+                Section::Lists => lists(&studio, &theme, cx),
+                Section::Files => files(&studio, &theme, cx),
+                Section::Agents => agents(&studio, &theme, cx),
+                Section::About => about(&studio, &theme, cx),
             };
-            let switch = |id: &'static str, label: &'static str, on: bool, set: fn(&mut prefs::Prefs, bool)| {
-                let me = me.clone();
-                Switch::new(id).checked(on).label(label).on_click(move |v, window, cx| {
-                    let v = *v;
-                    let _ = me.update(cx, |this, cx| {
-                        let names = this.prefs.sound_names;
-                        set(&mut this.prefs, v);
-                        this.prefs.save();
-                        if names != this.prefs.sound_names {
-                            this.sound_names_changed(cx);
-                        }
-                    });
-                    window.refresh();
-                })
-            };
-            let data = super::state_file("").map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-            let (me1, me2, me3) = (me.clone(), me.clone(), me.clone());
-            let body = v_flex()
-                .gap_2()
-                .child(section("Appearance"))
-                .child(h_flex().gap_2().child(theme_button("theme-dark", "Dark", IconName::Moon, "dark")).child(theme_button("theme-light", "Light", IconName::Sun, "light")).child(theme_button("theme-system", "Like the system", IconName::Settings, "system")))
-                .child({
-                    let (z1, z2, z3) = (me.clone(), me.clone(), me.clone());
+            let mut menu = v_flex().flex_none().w(rems(11.5)).gap_0p5().pr_3().border_r_1().border_color(theme.border);
+            for (section, id, icon, label) in Section::ALL {
+                let on = section == at;
+                let (go, go_key) = (shown.clone(), shown.clone());
+                menu = menu.child(
                     h_flex()
+                        .id(id)
+                        .focusable()
+                        .tab_index(0)
+                        .relative()
+                        .w_full()
+                        .min_h(rems(2.0))
+                        .px_2()
                         .gap_2()
-                        .child(div().text_sm().child(format!("Text size {} %", (p.zoom.max(0.7) * 100.0).round())))
-                        .child(Button::new("zoom-out").xsmall().label("A−").tooltip("⌘−").on_click(move |_, window, cx| {
-                            let _ = z1.update(cx, |s, cx| s.zoom_by(-0.1, cx));
-                            window.refresh();
-                        }))
-                        .child(Button::new("zoom-in").xsmall().label("A+").tooltip("⌘=").on_click(move |_, window, cx| {
-                            let _ = z2.update(cx, |s, cx| s.zoom_by(0.1, cx));
-                            window.refresh();
-                        }))
-                        .child(Button::new("zoom-reset").xsmall().ghost().label("Reset").tooltip("⌘0").on_click(move |_, window, cx| {
-                            let _ = z3.update(cx, |s, cx| s.zoom_by(0.0, cx));
-                            window.refresh();
-                        }))
-                })
-                .child(switch("custom-title-bar", "Use the Studio's own title bar", p.custom_title_bar, |p, v| p.custom_title_bar = v))
-                .child(hint("Off: the system's title bar sits above the Studio's header. Takes effect in windows opened from now on, or after a restart."))
-                .child(section("Saving"))
-                .child(switch("ask-in-place", "Ask before overwriting game files", p.ask_in_place, |p, v| p.ask_in_place = v))
-                .child(hint("Patching overwrites the game's own files; only the launcher's Verify game files puts them back. Your mod, changes files and Export a copy never touch the game folder."))
-                .child(section("Sounds"))
-                .child(switch("sound-names", "Name sounds by what plays them", p.sound_names, |p, v| p.sound_names = v))
-                .child(hint("Events in words with the ability, card or skin they belong to, and each sound's role: heard by enemies, variant 2 of 5, on grass. Off: the names and ids the game files use. The game ships no file names for its sounds."))
-                .child(section("Starting"))
-                .child(switch("restore", "Reopen the package and object I was on", p.restore, |p, v| p.restore = v))
-                .child(hint("When a game folder opens, the Studio goes back to where you left it."))
-                .child(section("Lists"))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(Button::new("forget-recent").small().label(format!("Forget the recent game folders ({recent})")).on_click(move |_, window, cx| {
-                            let _ = me1.update(cx, |this, cx| {
-                                this.recent.clear();
-                                if let Some(f) = super::state_file("recent-workspaces") {
-                                    let _ = std::fs::write(f, "");
-                                }
-                                if let Some(f) = super::state_file("last-workspace") {
-                                    let _ = std::fs::remove_file(f);
-                                }
-                                this.toast(Tone::Info, "The recent game folders are forgotten", cx);
-                            });
-                            window.refresh();
-                        }))
-                        .when(dir.is_some(), |d| {
-                            let dir = dir.clone().unwrap_or_default();
-                            d.child(Button::new("forget-pins").small().label(format!("Unpin every package ({pinned})")).on_click(move |_, window, cx| {
-                                let _ = me2.update(cx, |this, cx| {
-                                    let f = this.prefs.folder_mut(&dir);
-                                    f.pinned.clear();
-                                    f.recent.clear();
-                                    this.prefs.save();
-                                    this.refilter_packages(cx);
-                                });
+                        .rounded_md()
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .focus_visible(|s| s.border_color(theme.ring))
+                        .text_sm()
+                        .cursor_pointer()
+                        .text_color(if on { theme.foreground } else { theme.muted_foreground })
+                        .when(on, |d| d.bg(theme.list_active).font_weight(FontWeight::SEMIBOLD))
+                        .when(!on, |d| d.hover(|s| s.bg(theme.list_hover)))
+                        .child(Icon::new(icon).small().when(on, |i| i.text_color(theme.primary)))
+                        .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
+                        .child(crate::driver::probe(id))
+                        .on_key_down(move |e: &KeyDownEvent, window, cx| {
+                            if (e.keystroke.key == "enter" || e.keystroke.key == "space") && !e.keystroke.modifiers.modified() {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                go_key.set(section);
                                 window.refresh();
-                            }))
+                            }
+                        })
+                        .on_click(move |_, window, _| {
+                            go.set(section);
+                            window.refresh();
                         }),
-                )
-                .child(section("MCP server (Claude and other agents)"))
-                .child(match mcp.clone() {
-                    Some((url, token)) => {
-                        let cmd = format!("claude mcp add --transport http tempest-studio {url} --header \"Authorization: Bearer {token}\"");
-                        let c2 = cmd.clone();
-                        v_flex()
-                            .gap_1()
-                            .child(div().text_sm().child(format!("Listening on {url}")))
-                            .child(hint("Agents can read what the Studio shows, open packages and tables, run commands and call the backend. The token changes every run (also in mcp.json next to the settings). Without a window, `tempest-studio mcp --stdio` serves the same tools headlessly."))
-                            .child(div().p_2().rounded_md().bg(theme.secondary).text_xs().font_family(crate::studio::ui::mono()).child(cmd))
-                            .child(h_flex().child(Button::new("mcp-copy").xsmall().label("Copy the claude command").on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(c2.clone())))))
-                            .into_any_element()
-                    }
-                    None => hint("Not running: the port was taken (another Studio is open?). Set TEMPEST_STUDIO_MCP_PORT to use another.").into_any_element(),
-                })
-                .child(section("Updates"))
-                .child(h_flex().gap_2().child(div().flex_1().min_w_0().text_sm().child(super::updates::describe())).child(Button::new("upd-check").small().label("Check now").on_click(|_, window, cx| {
-                    super::updates::check(false, cx);
-                    window.refresh();
-                })))
-                .child(switch("check-updates", "Look for a new version when the Studio starts", p.check_updates, |p, v| p.check_updates = v))
-                .child(section("About"))
-                .child(div().text_sm().child(format!("Tempest Studio (native) {}", env!("CARGO_PKG_VERSION"))))
-                .child(h_flex().gap_2().child(div().flex_1().min_w_0().text_xs().text_color(theme.muted_foreground).overflow_hidden().text_ellipsis().whitespace_nowrap().child(format!("Settings: {data}"))).child(Button::new("reveal-data").xsmall().ghost().icon(Icon::new(IconName::FolderOpen)).label("Show").on_click(move |_, _, cx| {
-                    let data = data.clone();
-                    let _ = me3.update(cx, |this, cx| this.reveal_file(&data, cx));
-                })));
-            dialog.title("Settings").w(px(560.0)).child(body)
+                );
+            }
+            // One height for every section: the dialog does not jump between them.
+            let view = window.viewport_size();
+            let height = (view.height * 0.86 - px(110.0)).min(px(470.0) * (f32::from(window.rem_size()) / 16.0));
+            dialog.title("Settings").w(px(780.0).min(view.width * 0.94)).child(
+                h_flex()
+                    .items_start()
+                    .h(height)
+                    .child(menu.h_full())
+                    .child(div().id(SharedString::from(format!("settings-page-{at:?}"))).flex_1().min_w_0().h_full().overflow_y_scroll().child(v_flex().pl_5().pr_2().pb_2().gap_4().child(body))),
+            )
         });
     }
+}
+
+/// The sections of the settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Section {
+    Look,
+    Lists,
+    Files,
+    Agents,
+    About,
+}
+
+impl Section {
+    const ALL: [(Section, &'static str, IconName, &'static str); 5] = [
+        (Section::Look, "settings-look", IconName::Palette, "Appearance"),
+        (Section::Lists, "settings-lists", IconName::Eye, "What is shown"),
+        (Section::Files, "settings-files", IconName::FolderOpen, "Files & saving"),
+        (Section::Agents, "settings-agents", IconName::Bot, "AI agents"),
+        (Section::About, "settings-about", IconName::Info, "Updates & about"),
+    ];
+}
+
+/// A setting: its name and a line about it, its control on the right.
+fn row(title: impl Into<SharedString>, about: impl Into<SharedString>, control: impl IntoElement, theme: &Theme) -> Div {
+    let about: SharedString = about.into();
+    h_flex()
+        .gap_4()
+        .px_4()
+        .py_3()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title.into()))
+                .when(!about.is_empty(), |d| d.child(ui::hint(about, theme))),
+        )
+        .child(div().flex_none().child(control))
+}
+
+/// Settings of one subject: a heading and a card of rows, a rule between them.
+fn card(title: &'static str, rows: Vec<Div>, theme: &Theme) -> Div {
+    let mut card = v_flex().rounded_lg().border_1().border_color(theme.border).bg(theme.sidebar);
+    for (k, row) in rows.into_iter().enumerate() {
+        card = card.child(row.when(k > 0, |d| d.border_t_1().border_color(theme.border)));
+    }
+    v_flex().gap_2().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title)).child(card)
+}
+
+/// A setting that is on or off.
+fn switch(studio: &Entity<Studio>, id: &'static str, on: bool, set: fn(&mut Studio, bool, &mut Context<Studio>)) -> Div {
+    let me = studio.downgrade();
+    div().relative().child(crate::driver::probe(id)).child(Switch::new(id).checked(on).on_click(move |v, window, cx| {
+        let v = *v;
+        let _ = me.update(cx, |this, cx| {
+            set(this, v, cx);
+            this.prefs.save();
+            cx.notify();
+        });
+        window.refresh();
+    }))
+}
+
+/// A button that does something to the Studio and draws the settings again.
+fn act(studio: &Entity<Studio>, button: Button, f: impl Fn(&mut Studio, &mut Context<Studio>) + 'static) -> Button {
+    let me = studio.downgrade();
+    button.on_click(move |_, window, cx| {
+        let _ = me.update(cx, |this, cx| f(this, cx));
+        window.refresh();
+    })
+}
+
+fn look(studio: &Entity<Studio>, theme: &Theme, cx: &App) -> Div {
+    let p = &studio.read(cx).prefs;
+    let mut themes = h_flex().gap_0p5().p_0p5().rounded_md().border_1().border_color(theme.border).bg(theme.background);
+    for (id, label, icon, value) in [("theme-dark", "Dark", IconName::Moon, "dark"), ("theme-light", "Light", IconName::Sun, "light"), ("theme-system", "System", IconName::Settings, "system")] {
+        let me = studio.downgrade();
+        themes = themes.child(Button::new(id).small().ghost().selected(p.theme == value).icon(Icon::new(icon)).label(label).on_click(move |_, window, cx| {
+            prefs::theme_mode(value, Some(window), cx);
+            let _ = me.update(cx, |this, _| {
+                this.prefs.theme = value.into();
+                this.prefs.save();
+            });
+            window.refresh();
+        }));
+    }
+    let zoom = p.zoom.max(0.7);
+    let size = h_flex()
+        .gap_1()
+        .when(zoom != 1.0, |d| d.child(act(studio, Button::new("zoom-reset").small().ghost().label("Reset").tooltip("⌘0"), |s, cx| s.zoom_by(0.0, cx))))
+        .child(act(studio, Button::new("zoom-out").small().outline().label("A−").tooltip("⌘−"), |s, cx| s.zoom_by(-0.1, cx)))
+        .child(div().w(rems(3.0)).text_sm().text_center().child(format!("{} %", (zoom * 100.0).round())))
+        .child(act(studio, Button::new("zoom-in").small().outline().label("A+").tooltip("⌘="), |s, cx| s.zoom_by(0.1, cx)));
+    card(
+        "Appearance",
+        vec![
+            row("Theme", "", themes, theme),
+            row("Text size", "Everything in the Studio grows with it.", size, theme),
+            row("The Studio's own title bar", "Off: the system's title bar, above the header. Changes after a restart.", switch(studio, "custom-title-bar", p.custom_title_bar, |s, v, _| s.prefs.custom_title_bar = v), theme),
+        ],
+        theme,
+    )
+}
+
+fn lists(studio: &Entity<Studio>, theme: &Theme, cx: &App) -> Div {
+    let p = &studio.read(cx).prefs;
+    let hidden = switch(studio, "hidden-content", p.show_hidden, |s, v, cx| s.set_show_hidden(v, cx));
+    let names = switch(studio, "sound-names", p.sound_names, |s, v, cx| {
+        s.prefs.sound_names = v;
+        s.sound_names_changed(cx);
+    });
+    card(
+        "What is shown",
+        vec![
+            row("Hidden and unreleased content", "Champions, skins, cards and items the game does not show: unreleased, test and removed ones.", hidden, theme),
+            row("Name sounds by what plays them", "The ability, card or skin and who hears it. Off: the names and ids of the game files.", names, theme),
+        ],
+        theme,
+    )
+}
+
+fn files(studio: &Entity<Studio>, theme: &Theme, cx: &App) -> Div {
+    let s = studio.read(cx);
+    let (p, pinned, recent) = (&s.prefs, s.pinned().len(), s.recent.len());
+    let forget = act(studio, Button::new("forget-recent").small().outline().label("Forget them").disabled(recent == 0), |this, cx| {
+        this.recent.clear();
+        if let Some(f) = super::state_file("recent-workspaces") {
+            let _ = std::fs::write(f, "");
+        }
+        if let Some(f) = super::state_file("last-workspace") {
+            let _ = std::fs::remove_file(f);
+        }
+        this.toast(Tone::Info, "The recent game folders are forgotten", cx);
+    });
+    let mut kept = vec![row("Recent game folders", format!("{recent} remembered. The folders themselves stay as they are."), forget, theme)];
+    if s.dir.is_some() {
+        let unpin = act(studio, Button::new("forget-pins").small().outline().label("Unpin all").disabled(pinned == 0), |this, cx| {
+            let Some(dir) = this.dir.clone() else { return };
+            let f = this.prefs.folder_mut(&dir);
+            f.pinned.clear();
+            f.recent.clear();
+            this.prefs.save();
+            this.refilter_packages(cx);
+        });
+        kept.push(row("Pinned game files", format!("{pinned} pinned to the top of the list in this folder."), unpin, theme));
+    }
+    v_flex()
+        .gap_4()
+        .child(card(
+            "Files & saving",
+            vec![
+                row("Reopen where I left off", "A game folder opens on the page and object you were on.", switch(studio, "restore", p.restore, |s, v, _| s.prefs.restore = v), theme),
+                row(
+                    "Ask before overwriting game files",
+                    "Only for \u{201c}Patch the game\u{201d}: your mod never touches the game's own files. The launcher's Verify game files puts them back.",
+                    switch(studio, "ask-in-place", p.ask_in_place, |s, v, _| s.prefs.ask_in_place = v),
+                    theme,
+                ),
+            ],
+            theme,
+        ))
+        .child(card("Remembered", kept, theme))
+}
+
+fn agents(studio: &Entity<Studio>, theme: &Theme, cx: &App) -> Div {
+    let Some((url, token)) = studio.read(cx).mcp.clone() else {
+        let off = ui::badge(None, "Not running", theme.warning, theme);
+        return card("AI agents", vec![row("MCP server", "Its port was taken: another Studio is open? Set TEMPEST_STUDIO_MCP_PORT to use another.", off, theme)], theme);
+    };
+    let command = format!("claude mcp add --transport http tempest-studio {url} --header \"Authorization: Bearer {token}\"");
+    let copy = Button::new("mcp-copy").small().outline().icon(Icon::new(IconName::Copy)).label("Copy").on_click({
+        let command = command.clone();
+        move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone()))
+    });
+    let connect = v_flex()
+        .child(row("Connect Claude Code", "Run this in a terminal. The token in it changes every time the Studio starts.", copy, theme))
+        .child(div().mx_4().mb_4().p_3().rounded_md().bg(theme.secondary).text_xs().font_family(ui::mono()).child(command));
+    v_flex()
+        .gap_4()
+        .child(card(
+            "AI agents",
+            vec![row("MCP server", format!("Claude and other agents can see what you see, open files and tables and run commands. Listening on {url}"), ui::badge(None, "Running", theme.success, theme), theme), connect],
+            theme,
+        ))
+        .child(ui::hint("Without a window, \u{201c}tempest-studio mcp --stdio\u{201d} serves the same tools. Address and token are also in mcp.json, in the settings folder.", theme))
+}
+
+fn about(studio: &Entity<Studio>, theme: &Theme, cx: &App) -> Div {
+    let p = &studio.read(cx).prefs;
+    let data = super::state_file("").map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+    let check = Button::new("upd-check").small().outline().icon(Icon::new(IconName::RefreshCw)).label("Check now").on_click(|_, window, cx| {
+        super::updates::check(false, cx);
+        window.refresh();
+    });
+    let show = act(studio, Button::new("reveal-data").small().outline().icon(Icon::new(IconName::FolderOpen)).label("Show"), {
+        let data = data.clone();
+        move |this, cx| this.reveal_file(&data, cx)
+    });
+    card(
+        "Updates & about",
+        vec![
+            row("Tempest Studio", super::updates::describe(), check, theme),
+            row("Look for updates at start", "It asks before installing one.", switch(studio, "check-updates", p.check_updates, |s, v, _| s.prefs.check_updates = v), theme),
+            row("Settings folder", data, show, theme),
+        ],
+        theme,
+    )
 }

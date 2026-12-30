@@ -11,11 +11,9 @@
 		patches: Patch[];
 		/** The picked patch's id */
 		value: string;
-		/** A patch's id whose tick stands out */
-		highlight?: string;
 	}
 
-	let { patches, value = $bindable(), highlight }: Props = $props();
+	let { patches, value = $bindable() }: Props = $props();
 
 	const patch = $derived(patches.find((p) => p.id === value));
 
@@ -52,5 +50,5 @@
 			</button>
 		{/if}
 	</div>
-	<PatchTimeline {patches} bind:value label={m.wizard_game_version()} {highlight} />
+	<PatchTimeline {patches} bind:value label={m.wizard_game_version()} />
 </div>

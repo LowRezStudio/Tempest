@@ -22,6 +22,8 @@ pub struct Champion {
     pub name: String,
     /// The row's reference name (`BombKing`): its packages are `BOMBKING_*`.
     pub reference: String,
+    /// Not in the champion select: unreleased, removed, or a boss or minion that plays like a champion.
+    pub hidden: bool,
 }
 
 pub struct Champions {
@@ -35,8 +37,10 @@ pub struct Champions {
     pub(super) tab: ChampTab,
     /// The selected champion's numbers and texts.
     form: Option<Entity<super::thing::ThingForm>>,
-    /// The selected champion's skin collections, once read.
+    /// The selected champion's skins, once read: the default one, then its collections.
     skins: Option<Vec<J>>,
+    /// Its skins no collection holds (unreleased, test and removed ones).
+    hidden_skins: Vec<J>,
     /// Icons of the selected champion's skins, by collection item; the default skin's is the portrait.
     icons: HashMap<u64, Arc<Image>>,
     default_skin: Option<u64>,
@@ -80,6 +84,26 @@ pub struct SkinFile {
 /// The classes a skin's look is made of, in the order they are listed (textures and materials first for reskinning).
 const LOOK_CLASSES: [&str; 7] = ["texture2d", "materialinstanceconstant", "material", "materialinstancetimevarying", "skeletalmesh", "staticmesh", "particlesystem"];
 
+/// `collections` with the skin the champion wears by default first: the shop sells it in none
+/// (but Androxus'), so it is put in as one, by its own item.
+fn with_default(mut collections: Vec<J>, default: &J) -> Vec<J> {
+    let Some(item) = default["item"].as_u64() else { return collections };
+    let holds = |c: &J| c["parts"].as_array().into_iter().flatten().any(|p| p["item"].as_u64() == Some(item));
+    let first = match collections.iter().position(holds) {
+        Some(at) => collections.remove(at),
+        None => default.clone(),
+    };
+    collections.insert(0, first);
+    collections
+}
+
+/// Whether an object of the champion's base set is of its default look (`pc_omen_skin00a.…`,
+/// `wep_longbow_skin00a.…`), not of its effects, icons or what every champion shares.
+fn of_default_look(path: &str) -> bool {
+    let group = path.split('.').next().unwrap_or_default().to_ascii_lowercase();
+    (group.starts_with("pc_") || group.starts_with("wep_")) && group != "pc_mastermaterial"
+}
+
 /// A portrait and its card in the grid.
 const PORTRAIT: f32 = 84.0;
 const CARD: f32 = 112.0;
@@ -92,6 +116,7 @@ fn is_other_entry(ch: &Champion) -> bool {
 }
 
 impl Champions {
+    /// Every champion, the hidden ones last.
     pub(super) fn all(&self) -> &[Champion] {
         &self.list
     }
@@ -104,6 +129,7 @@ impl Champions {
         self.selected = None;
         self.form = None;
         self.skins = None;
+        self.hidden_skins.clear();
         self.icons.clear();
         self.default_skin = None;
         self.open_skin = None;
@@ -211,6 +237,7 @@ impl Studio {
             tab: ChampTab::Skins,
             form: None,
             skins: None,
+            hidden_skins: Vec::new(),
             icons: HashMap::new(),
             default_skin: None,
             open_skin: None,
@@ -232,11 +259,11 @@ impl Studio {
                                 .into_iter()
                                 .flatten()
                                 .filter_map(|b| {
-                                    let reference = b["detail"].as_str()?.strip_prefix("champion · ")?.to_string();
-                                    Some(Champion { id: b["id"].as_u64()?, name: b["name"].as_str().unwrap_or(&reference).to_string(), reference })
+                                    let reference = b["detail"].as_str().filter(|_| b["champion"] == true)?.split_once(" · ")?.1.to_string();
+                                    Some(Champion { id: b["id"].as_u64()?, name: b["name"].as_str().unwrap_or(&reference).to_string(), reference, hidden: b["hidden"] == true })
                                 })
                                 .collect();
-                            list.sort_by_key(|ch| (is_other_entry(ch), ch.name.to_lowercase()));
+                            list.sort_by_key(|ch| (ch.hidden, is_other_entry(ch), ch.name.to_lowercase()));
                             c.cards = list.iter().map(|_| cx.focus_handle()).collect();
                             c.list = list;
                             need_icons = c.selected.filter(|_| c.skins.is_some() && c.icons.is_empty());
@@ -265,6 +292,7 @@ impl Studio {
         c.selected = Some(id);
         c.form = None;
         c.skins = None;
+        c.hidden_skins.clear();
         c.icons.clear();
         c.default_skin = None;
         c.open_skin = None;
@@ -274,7 +302,11 @@ impl Studio {
             let s = skins.await;
             let _ = this.update(cx, |this, cx| {
                 let Some(c) = this.champions.as_mut().filter(|c| c.selected == Some(id)) else { return };
-                c.skins = Some(s.map(|r| r.json["collections"].as_array().cloned().unwrap_or_default()).unwrap_or_default());
+                let list = |v: &J| v.as_array().cloned().unwrap_or_default();
+                let (collections, loose, default) = s.map(|r| (list(&r.json["collections"]), list(&r.json["loose"]), r.json["defaults"][0].clone())).unwrap_or_default();
+                c.default_skin = default["item"].as_u64();
+                c.hidden_skins = loose.into_iter().filter(|s| s["item"].as_u64() != c.default_skin).collect();
+                c.skins = Some(with_default(collections, &default));
                 this.load_skin_icons(id, cx);
                 cx.notify();
             });
@@ -332,25 +364,23 @@ impl Studio {
 
     /// The skins' icons (`mcts.icons`: item → icon texture), read from the champion's UI package.
     fn load_skin_icons(&mut self, bot: u64, cx: &mut Context<Self>) {
-        let Some(items) = self.champions.as_ref().and_then(|c| c.skins.as_ref()).map(|s| s.iter().filter_map(|s| s["item"].as_u64()).collect::<Vec<_>>()) else { return };
+        let Some(items) = self.champions.as_ref().and_then(|c| Some((c.skins.as_ref()?, &c.hidden_skins))).map(|(s, h)| s.iter().chain(h).filter_map(|s| s["item"].as_u64()).collect::<Vec<_>>()) else { return };
         let Some(ui) = self.champion_package("UI_ASSETS_SF") else { return };
         let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
             let Ok(r) = backend.call("mcts.icons", json!({ "items": items, "bot": bot })).await else { return };
             let default_skin = r.json["defaultSkin"].as_u64();
-            let _ = this.update(cx, |this, cx| {
-                if let Some(c) = this.champions.as_mut().filter(|c| c.selected == Some(bot)) {
-                    c.default_skin = default_skin;
-                    cx.notify();
-                }
-            });
-            // The default skin first: it is the portrait.
+            // The default skin first: it leads the list.
             let mut wanted: Vec<(u64, String)> = r.json["items"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.parse().ok()?, v.as_str()?.to_ascii_lowercase()))).collect();
             wanted.sort_by_key(|(k, _)| Some(*k) != default_skin);
             for (item, texture) in wanted {
                 // `SkinIcon_Cassie.Collection_Cassie_Default`: the cooked package keeps the first part as a group.
-                let Ok(p) = backend.call("texture.preview", json!({ "path": ui, "object": texture, "maxSize": 128 })).await else { continue };
-                let Some(png) = p.bin(&p.json["png"]).map(|b| b.to_vec()) else { continue };
+                let mut png = backend.call("texture.preview", json!({ "path": ui, "object": texture, "maxSize": 128 })).await.ok().and_then(|p| p.bin(&p.json["png"]).map(|b| b.to_vec()));
+                if png.is_none() {
+                    // In another package (Omen's default is its loading art).
+                    png = backend.call("mcts.thumbs", json!({ "items": [item], "maxSize": 128 })).await.ok().and_then(|p| p.bin(&p.json[item.to_string()]["png"]).map(|b| b.to_vec()));
+                }
+                let Some(png) = png else { continue };
                 let alive = this.update(cx, |this, cx| {
                     let Some(c) = this.champions.as_mut().filter(|c| c.selected == Some(bot)) else { return false };
                     c.icons.insert(item, Arc::new(Image::from_bytes(ImageFormat::Png, png)));
@@ -367,6 +397,7 @@ impl Studio {
 
     /// Unfold a skin: the objects its referencer in `<PREFIX>_ASSETS_SF` has
     /// beyond the champion's base ones (`skinreferencer<part item>` less `botreferencer<bot>`).
+    /// The default skin is made of the base ones: its models, weapons and their textures.
     fn toggle_skin(&mut self, item: u64, parts: Vec<u64>, cx: &mut Context<Self>) {
         let Some(c) = &mut self.champions else { return };
         if c.open_skin == Some(item) {
@@ -375,6 +406,7 @@ impl Studio {
             return;
         }
         c.open_skin = Some(item);
+        let default = c.default_skin.is_some_and(|d| parts.contains(&d));
         let Some(bot) = c.selected else { return };
         cx.notify();
         if c.skin_files.contains_key(&item) {
@@ -401,7 +433,7 @@ impl Studio {
                 found |= r.is_ok();
                 for (re, path, class) in refs(r) {
                     // Exports of this package only (imports live elsewhere), of the classes a look is made of.
-                    if re > 0 && !base.contains(&re) && LOOK_CLASSES.contains(&class.as_str()) && !own.iter().any(|f| f.index == (re - 1) as usize) {
+                    if re > 0 && (!base.contains(&re) || (default && of_default_look(&path))) && LOOK_CLASSES.contains(&class.as_str()) && !own.iter().any(|f| f.index == (re - 1) as usize) {
                         own.push(SkinFile { package: assets.clone(), index: (re - 1) as usize, path, class });
                     }
                 }
@@ -525,10 +557,12 @@ impl Studio {
             .list
             .iter()
             .zip(&c.cards)
+            .filter(|(ch, _)| self.prefs.show_hidden || !ch.hidden)
             .filter(|(ch, _)| f.is_empty() || ch.name.to_lowercase().contains(&f) || ch.reference.to_lowercase().contains(&f))
             .map(|(ch, focus)| (focus.clone(), ch.clone()))
             .collect();
-        let count = c.list.iter().filter(|ch| !is_other_entry(ch)).count();
+        let count = c.list.iter().filter(|ch| !ch.hidden && !is_other_entry(ch)).count();
+        let hidden = self.hidden_switch(c.list.iter().filter(|ch| ch.hidden).count(), cx);
         let search = div().relative().w(px(240.0)).child(Input::new(&c.filter).small().cleanable(true).prefix(Icon::new(IconName::Search).small().text_color(theme.muted_foreground))).child(crate::driver::probe("champ-search"));
         let new = Button::new("champ-new").small().icon(Icon::new(IconName::Plus)).label("New champion…").tooltip("A champion of your own, made from another one, step by step").on_click(cx.listener(|this, _, window, cx| this.open_wizard(Some(super::wizard::Kind::Champion), None, window, cx)));
         let (loading, error) = (c.loading, c.error.clone());
@@ -568,6 +602,7 @@ impl Studio {
                     .rounded_lg()
                     .child(ui::picture(picture, PORTRAIT * scale, PORTRAIT * scale, IconName::Users, &theme))
                     .child(div().max_w_full().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap().child(if is_other_entry(&ch) { format!("{} (mount)", ch.name) } else { ch.name.clone() }))
+                    .when(ch.hidden, |d| d.child(div().max_w_full().text_xs().text_color(theme.muted_foreground).overflow_hidden().text_ellipsis().whitespace_nowrap().child("hidden")))
                     .child(crate::driver::probe(format!("champ-{}", prefix(&ch.reference).to_lowercase())));
                 let card = ui::clickable(card, &theme, cx, move |this: &mut Studio, window, cx| this.visit(Place::Champions(Some(id as i64), ChampTab::Skins), window, cx));
                 // The arrow keys, on what holds the card: the card itself takes Enter and Space.
@@ -588,7 +623,7 @@ impl Studio {
             .id("champions")
             .size_full()
             .overflow_y_scroll()
-            .child(ui::page().child(ui::page_title("Champions", if count > 0 { format!("{count} champions. Pick one to change skins, abilities, cards, health, sounds or files.") } else { String::new() }, h_flex().gap_2().child(search).child(new), &theme)).child(body))
+            .child(ui::page().child(ui::page_title("Champions", if count > 0 { format!("{count} champions. Pick one to change skins, abilities, cards, health, sounds or files.") } else { String::new() }, h_flex().flex_wrap().gap_3().children(hidden).child(search).child(new), &theme)).child(body))
             .into_any_element()
     }
 
@@ -604,7 +639,7 @@ impl Studio {
         let Some(ch) = c.selected.and_then(|id| c.list.iter().find(|ch| ch.id == id)).cloned() else {
             return ui::loading("Reading the champions…", &theme).into_any_element();
         };
-        let (id, tab, form, n_skins) = (ch.id, c.tab, c.form.clone(), c.skins.as_ref().map(Vec::len));
+        let (id, tab, form, n_skins) = (ch.id, c.tab, c.form.clone(), c.skins.as_ref().map(|s| s.len() + if self.prefs.show_hidden { c.hidden_skins.len() } else { 0 }));
         let abilities = self.champion_things(id, &["ability", "other"]);
         let cards = self.champion_things(id, &["card", "talent"]);
         let portrait = self.thumb(&format!("bot:{id}"), cx);
@@ -666,7 +701,9 @@ impl Studio {
         // What a player presses first: the weapon, the abilities, the ultimate; cards by the ability they change.
         let order = |k: &str| ["Basic Attack", "Ability", "Movement Ability", "Ultimate"].iter().position(|o| *o == k).unwrap_or(9);
         things.sort_by_cached_key(|t| (order(&t.kind), t.kind.clone(), t.name.to_lowercase()));
-        let mut out = v_flex();
+        let names: Vec<&str> = groups.iter().map(|g| g.0).collect();
+        let hidden = self.hidden_switch(self.hidden_things(bot, &names), cx);
+        let mut out = v_flex().children(hidden.map(|h| h_flex().child(h)));
         let mut k = 0;
         for (group, title, about) in groups {
             let of: Vec<super::items::Thing> = things.iter().filter(|t| t.group == *group).cloned().collect();
@@ -716,16 +753,19 @@ impl Studio {
     fn render_skins(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let c = self.champions.as_ref().expect("the view is shown");
+        let (n_hidden, show_hidden) = (c.hidden_skins.len(), self.prefs.show_hidden);
+        let listed: Option<Vec<(bool, &J)>> = c.skins.as_ref().map(|s| s.iter().map(|s| (false, s)).chain(c.hidden_skins.iter().filter(|_| show_hidden).map(|s| (true, s))).collect());
+        let count = listed.as_ref().map(Vec::len).unwrap_or(0);
         // Skins.
         let mut skins = v_flex().gap_0p5();
-        match &c.skins {
+        match &listed {
             None => skins = skins.child(div().h(px(60.0)).child(ui::loading("Reading the skins…", &theme))),
             Some(list) if list.is_empty() => skins = skins.child(ui::hint("No skin collection lists this champion.", &theme)),
             Some(list) => {
-                for (k, s) in list.iter().enumerate() {
+                for (k, (hidden, s)) in list.iter().enumerate() {
                     let item = s["item"].as_u64().unwrap_or(0);
                     let parts: Vec<&str> = s["parts"].as_array().into_iter().flatten().filter_map(|p| p["kind"].as_str()).collect();
-                    let mut detail = parts.join(", ");
+                    let mut detail = if *hidden { "hidden · in no collection".to_string() } else { parts.join(", ") };
                     if s["active"].as_bool() == Some(false) {
                         detail.push_str(" · not sold");
                     }
@@ -777,7 +817,7 @@ impl Studio {
                 }
             }
         }
-        v_flex().child(section("Skins", c.skins.as_ref().map(Vec::len).unwrap_or(0), "Click one to list its textures, materials and models; the button on its right opens its row in the data table.", &theme)).child(skins).into_any_element()
+        v_flex().child(h_flex().flex_wrap().gap_3().child(section("Skins", count, "Click one to list its textures, materials and models; the button on its right opens its row in the data table.", &theme).flex_1().min_w(px(260.0))).children(self.hidden_switch(n_hidden, cx))).child(skins).into_any_element()
     }
 }
 
@@ -802,8 +842,21 @@ mod tests {
         assert_eq!(package_role("CASSIE_ASSETS_SF", "CASSIE"), Some("In-match models, textures, effects and sounds"));
         assert_eq!(package_role("CASSIEX_ASSETS_SF", "CASSIE"), None);
         assert_eq!(package_role("CASSIE", "CASSIE"), None);
-        assert!(is_other_entry(&Champion { id: 1, name: "Horse".into(), reference: "Horse".into() }));
-        assert!(!is_other_entry(&Champion { id: 2, name: "Cassie".into(), reference: "Cassie".into() }));
+        assert!(is_other_entry(&Champion { id: 1, name: "Horse".into(), reference: "Horse".into(), hidden: false }));
+        assert!(!is_other_entry(&Champion { id: 2, name: "Cassie".into(), reference: "Cassie".into(), hidden: false }));
+    }
+
+    #[test]
+    fn the_default_skin_leads_the_list() {
+        let sold = |item: u64, skin: u64| json!({ "item": item, "parts": [{ "item": skin }] });
+        let items = |list: Vec<J>| list.iter().map(|s| s["item"].as_u64().unwrap()).collect::<Vec<_>>();
+        let default = sold(9, 9);
+        assert_eq!(items(with_default(vec![sold(1, 5), sold(2, 6)], &default)), [9, 1, 2]);
+        assert_eq!(items(with_default(vec![sold(1, 5), sold(2, 9)], &default)), [2, 1]);
+        assert_eq!(items(with_default(Vec::new(), &default)), [9]);
+        assert_eq!(items(with_default(vec![sold(1, 5)], &J::Null)), [1]);
+        assert!(of_default_look("pc_omen_skin00a.meshes.skl_pc_omen_skin00a") && of_default_look("wep_bird_3p.textures.a"));
+        assert!(!of_default_look("pc_mastermaterial.textures.a") && !of_default_look("fx_omen.materials.a") && !of_default_look("abilityicon_omen.a"));
     }
 
     #[test]

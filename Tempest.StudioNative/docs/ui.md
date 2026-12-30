@@ -43,7 +43,12 @@ something new → Create), a Your mod card, How it works in three steps, and the
 tabs: Skins, Abilities, Cards & talents, Health & speed, Sounds (`render_champion_sounds`) and Game
 files (packages by prefix with their role, `package_role`). A skin unfolds its own files:
 `object.deps` of `<group>.skinreferencer<part item>` in `<PREFIX>_ASSETS_SF` less those of
-`<group>.botreferencer<bot>`, each opening in the package editor.
+`<group>.botreferencer<bot>`, each opening in the package editor. The default skin leads the list: no
+collection sells it (`defaults` of `mcts.collections`), and its files are the base ones (`of_default_look`).
+
+**Hidden and unreleased content** (`prefs.show_hidden`, `Cmd::ShowHidden`, one `hidden_switch` with a count over every
+list that leaves some out): champions not in the champion select (`hidden` of `mcts.choices {kind: "bot"}`), skins no
+collection holds, and things the makers named as tests or removed (`leftover` of `mcts.catalog`). The palette follows it.
 
 **Items & cards** (`items.rs`, `View::Items`): cards, talents, abilities, cosmetics and hidden parts by
 name (`mcts.catalog`), and a page for one: picture, texts and the numbers people change first
@@ -73,7 +78,8 @@ ghost buttons with `.selected`. Shared pieces: `pane_header` (32 pt min, sentenc
 
 ## Settings
 
-**Settings** (⌘,, `settings.rs`, `prefs.rs` → `<config>/tempest-studio-native/settings.json`): theme
+**Settings** (⌘,, `settings.rs`, `prefs.rs` → `<config>/tempest-studio-native/settings.json`): `Section`s on the left,
+`card`s of `row`s (name, one line, control on the right) in a page of one height; a new setting is a `row`. Theme
 dark/light/system, the Studio's own title bar (on by default: the header is the title bar, under
 macOS's traffic lights; on Windows the header is the window's drag area with our own caption
 buttons sized and drawn like the system's (`windows_caption` in `studio.rs`: 46 px wide, the bar's

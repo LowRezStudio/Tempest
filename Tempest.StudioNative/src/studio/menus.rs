@@ -162,6 +162,7 @@ pub fn set(cx: &mut App) {
                 item(Cmd::GameShaders),
                 item(Cmd::ShaderModel),
                 item(Cmd::SoundNames),
+                item(Cmd::ShowHidden),
             ],
             disabled: false,
         },

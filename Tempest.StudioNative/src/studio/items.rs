@@ -57,7 +57,6 @@ pub struct Items {
     /// Cosmetics of one kind only (`Spray`).
     kind: Option<String>,
     champion: Option<u64>,
-    leftovers: bool,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
     /// The row the arrow keys are on.
@@ -92,13 +91,13 @@ impl Items {
     }
 
     /// The rows the group, filters and search let through; words match in any order.
-    fn shown(&self, cx: &gpui::App) -> Vec<usize> {
+    fn shown(&self, hidden: bool, cx: &gpui::App) -> Vec<usize> {
         let q = self.filter.read(cx).value().to_lowercase();
         let words: Vec<&str> = q.split_whitespace().collect();
         let mut out: Vec<usize> = (0..self.list.len())
             .filter(|&i| {
                 let t = &self.list[i];
-                t.group == self.group && (self.leftovers || !t.leftover) && self.champion.is_none_or(|c| t.bot == Some(c)) && self.kind.as_ref().is_none_or(|k| &t.kind == k) && words.iter().all(|w| t.find.contains(w))
+                t.group == self.group && (hidden || !t.leftover) && self.champion.is_none_or(|c| t.bot == Some(c)) && self.kind.as_ref().is_none_or(|k| &t.kind == k) && words.iter().all(|w| t.find.contains(w))
             })
             .collect();
         // Names starting with what was typed first, then what belongs to a champion: the rest is of events.
@@ -143,7 +142,7 @@ impl Studio {
                     }
                 })
                 .detach();
-                self.items = Some(Items { list: Vec::new(), loading: true, error: None, seen: edits, filter, group: "card", kind: None, champion: None, leftovers: false, scroll: UniformListScrollHandle::new(), focus: cx.focus_handle(), at: None, open: None, form: None });
+                self.items = Some(Items { list: Vec::new(), loading: true, error: None, seen: edits, filter, group: "card", kind: None, champion: None, scroll: UniformListScrollHandle::new(), focus: cx.focus_handle(), at: None, open: None, form: None });
             }
         }
         let backend = self.backend.clone();
@@ -209,7 +208,7 @@ impl Studio {
             return;
         }
         let Some(i) = &self.items else { return };
-        let shown = i.shown(cx);
+        let shown = i.shown(self.prefs.show_hidden, cx);
         let Some(last) = shown.len().checked_sub(1) else { return };
         let at = match (e.keystroke.key.as_str(), i.at) {
             ("up", at) => at.unwrap_or(0).saturating_sub(1),
@@ -272,7 +271,7 @@ impl Studio {
 
     fn render_item_rows(&mut self, range: std::ops::Range<usize>, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(i) = &self.items else { return Vec::new() };
-        let shown = i.shown(cx);
+        let shown = i.shown(self.prefs.show_hidden, cx);
         let rows: Vec<(usize, Thing)> = range.filter_map(|k| Some((k, i.list.get(*shown.get(k)?)?.clone()))).collect();
         let at = i.at;
         rows.into_iter().map(|(k, t)| self.thing_row(k, &t, None, at == Some(k), cx)).collect()
@@ -286,7 +285,8 @@ impl Studio {
         }
         let theme = cx.theme().clone();
         let i = self.items.as_ref().expect("made above");
-        let shown = i.shown(cx).len();
+        let shown = i.shown(self.prefs.show_hidden, cx).len();
+        let hidden = i.list.iter().filter(|t| t.leftover && t.group == i.group && i.champion.is_none_or(|c| t.bot == Some(c)) && i.kind.as_ref().is_none_or(|k| &t.kind == k)).count();
         let me = cx.entity().downgrade();
         let mut chips = h_flex().gap_1().flex_wrap();
         for (g, label) in GROUPS {
@@ -303,7 +303,7 @@ impl Studio {
                     .child(crate::driver::probe(format!("group-{g}"))),
             );
         }
-        let champions: Vec<(u64, String)> = self.champions.as_ref().map(|c| c.all().iter().map(|c| (c.id, c.name.clone())).collect()).unwrap_or_default();
+        let champions: Vec<(u64, String)> = self.champions.as_ref().map(|c| c.all().iter().filter(|c| self.prefs.show_hidden || !c.hidden).map(|c| (c.id, c.name.clone())).collect()).unwrap_or_default();
         let champion = i.champion.and_then(|c| champions.iter().find(|x| x.0 == c)).map(|c| c.1.clone()).unwrap_or_else(|| "Every champion".into());
         let by_champion = {
             let me = me.clone();
@@ -359,12 +359,7 @@ impl Studio {
             .child(div().relative().w(px(280.0)).child(Input::new(&i.filter).small().cleanable(true).prefix(Icon::new(IconName::Search).small().text_color(theme.muted_foreground))).child(crate::driver::probe("items-search")))
             .child(by_champion)
             .children(by_kind)
-            .child(Checkbox::new("items-leftovers").label("Unused ones too").tooltip("Tests and removed ones the makers left in the game's data").checked(i.leftovers).on_click(cx.listener(|this, v: &bool, _, cx| {
-                if let Some(i) = &mut this.items {
-                    (i.leftovers, i.at) = (*v, None);
-                }
-                cx.notify();
-            })))
+            .children(self.hidden_switch(hidden, cx))
             .child(div().flex_1())
             .child(div().text_xs().text_color(theme.muted_foreground).child(format!("{shown} shown")));
         let (focus, scroll) = (i.focus.clone(), i.scroll.clone());
@@ -482,10 +477,36 @@ impl Studio {
             .into_any_element()
     }
 
+    /// The switch over a list that leaves `n` hidden things out: the same one everywhere, remembered.
+    pub(super) fn hidden_switch(&self, n: usize, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        (n > 0).then(|| {
+            div()
+                .relative()
+                .flex_none()
+                .child(Checkbox::new("show-hidden").label(format!("Hidden & unreleased ({n})")).tooltip("What the game does not show: unreleased, test and removed ones").checked(self.prefs.show_hidden).on_click(cx.listener(|this, v: &bool, _, cx| this.set_show_hidden(*v, cx))))
+                .child(crate::driver::probe("show-hidden"))
+        })
+    }
+
+    pub(super) fn set_show_hidden(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.prefs.show_hidden = on;
+        self.prefs.save();
+        if let Some(i) = &mut self.items {
+            i.at = None;
+        }
+        self.set_status(if on { "Hidden and unreleased content is listed too" } else { "Hidden and unreleased content is left out" }, cx);
+        cx.notify();
+    }
+
+    /// How many things of a champion in `groups` its page leaves out unless hidden ones are asked for.
+    pub(super) fn hidden_things(&self, bot: u64, groups: &[&str]) -> usize {
+        self.items.as_ref().map(|i| i.list.iter().filter(|t| t.bot == Some(bot) && t.leftover && groups.contains(&t.group.as_str())).count()).unwrap_or(0)
+    }
+
     /// The things of a champion in `groups`, as its page lists them.
     pub(super) fn champion_things(&self, bot: u64, groups: &[&str]) -> Option<Vec<Thing>> {
         let i = self.items.as_ref().filter(|i| !i.list.is_empty() || i.error.is_some())?;
-        Some(i.list.iter().filter(|t| t.bot == Some(bot) && !t.leftover && groups.contains(&t.group.as_str())).cloned().collect())
+        Some(i.list.iter().filter(|t| t.bot == Some(bot) && (self.prefs.show_hidden || !t.leftover) && groups.contains(&t.group.as_str())).cloned().collect())
     }
 
     /// The view the side menu shows as the current one.

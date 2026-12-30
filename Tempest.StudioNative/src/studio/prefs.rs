@@ -62,6 +62,8 @@ pub struct Prefs {
     pub custom_title_bar: bool,
     /// Sounds named by what plays them (the event in words, the ability, who hears it); off: their ids.
     pub sound_names: bool,
+    /// Champions, skins and items the game does not show (unreleased, test and removed ones) are listed too.
+    pub show_hidden: bool,
     /// The side menu as icons only, or always whole; not set: by the room there is.
     pub nav_small: Option<bool>,
 }
@@ -80,7 +82,7 @@ fn movie_panes() -> [f32; 3] {
 
 impl Default for Prefs {
     fn default() -> Prefs {
-        Prefs { theme: "dark".into(), ask_in_place: true, restore: true, folders: BTreeMap::new(), projects: Vec::new(), git_trusted: Vec::new(), outside_files: BTreeMap::new(), clone_folder: String::new(), zoom: 1.0, check_updates: true, movie_panes: movie_panes(), map_hidden: map_hidden(), map_panes: map_panes(), panes: BTreeMap::new(), id_range: None, sm3: false, custom_title_bar: true, sound_names: true, nav_small: None }
+        Prefs { theme: "dark".into(), ask_in_place: true, restore: true, folders: BTreeMap::new(), projects: Vec::new(), git_trusted: Vec::new(), outside_files: BTreeMap::new(), clone_folder: String::new(), zoom: 1.0, check_updates: true, movie_panes: movie_panes(), map_hidden: map_hidden(), map_panes: map_panes(), panes: BTreeMap::new(), id_range: None, sm3: false, custom_title_bar: true, sound_names: true, show_hidden: false, nav_small: None }
     }
 }
 

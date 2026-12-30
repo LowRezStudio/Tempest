@@ -38,8 +38,6 @@
 
 	type StepId = "language" | "username" | "steam" | "download" | "epic" | "proton" | "done";
 
-	const multiplayerVersion = versions.find((version) => version.version === "0.57");
-
 	const isLinux = getPlatform() === "linux";
 	// Derived so the step labels re-translate when the locale is committed on Next.
 	const steps: { id: StepId; label: string }[] = $derived.by(() => {
@@ -63,7 +61,7 @@
 	let importedPaths = $state<string[]>([]);
 	let downloadBusy = $state(false);
 	let queuedVersions = $state<string[]>([]);
-	let downloadId = $state(multiplayerVersion?.id ?? "");
+	let downloadId = $state(downloadablePatches.at(-1)?.id ?? "");
 	let downloadLogin = $state<LoginMethod>();
 	let installError = $state("");
 
@@ -239,8 +237,7 @@
 			} else {
 				const instance: Instance = {
 					id: crypto.randomUUID(),
-					label:
-						entry === multiplayerVersion ? `${entry.name} (Multiplayer)` : entry.name,
+					label: entry.name,
 					version: entry.version,
 					manifestId: entry.id,
 					appId: entry.appId,
@@ -399,24 +396,10 @@
 								</div>
 							{:else if currentStep.id === "download"}
 								<div class="flex flex-col gap-4">
-									<div class="flex flex-col gap-2">
-										<PatchPicker
-											patches={downloadablePatches}
-											bind:value={downloadId}
-											highlight={multiplayerVersion?.id}
-										/>
-										{#if multiplayerVersion}
-											<p
-												class="text-base-content/60 flex items-center gap-1.5 text-xs"
-											>
-												<span class="bg-warning h-3 w-1 shrink-0 rounded-xs"
-												></span>
-												{m.onboarding_multiplayer_legend({
-													version: multiplayerVersion.version,
-												})}
-											</p>
-										{/if}
-									</div>
+									<PatchPicker
+										patches={downloadablePatches}
+										bind:value={downloadId}
+									/>
 
 									{#if downloadNeedsLogin}
 										<LoginMethodPicker bind:value={downloadLogin} />
