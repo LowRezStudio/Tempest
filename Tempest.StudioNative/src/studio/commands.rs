@@ -68,6 +68,7 @@ pub enum Cmd {
     StopMaterialPreview,
     ShaderModel,
     SoundNames,
+    ShowHidden,
     ShowAudio,
     Rewrite,
     ModFolder,
@@ -184,6 +185,7 @@ impl Cmd {
         Cmd::StopMaterialPreview,
         Cmd::ShowAudio,
         Cmd::SoundNames,
+        Cmd::ShowHidden,
         Cmd::Rewrite,
         Cmd::ModFolder,
         Cmd::UpgradeMod,
@@ -291,6 +293,7 @@ impl Cmd {
             Cmd::ShaderModel => i("Switch game shaders between shader model 5 and 3", "View", "", "the Direct3D 11 shaders the game runs by default, or its Direct3D 9 ones"),
             Cmd::ShowAudio => i("Show the sounds", "View", "⌘4", "every sound bank (.pck), or a champion's or item's sounds: listen, edit, export, replace voice lines, music and effects"),
             Cmd::SoundNames => i("Name sounds by what plays them, or by their ids", "View", "", "events in words with their ability, sounds by role (heard by enemies, variant 2 of 5); off: the game's names and ids"),
+            Cmd::ShowHidden => i("Show or hide hidden and unreleased content", "View", "", "champions, skins, cards and items the game does not show: unreleased, test and removed ones"),
             Cmd::Rewrite => i("Rewrite this package compressed / uncompressed…", "Package", "", "a copy of the file on disk in the other storage"),
             Cmd::ModFolder => i("Prepare a mod folder from packages (advanced)…", "Package", "", "manifest.toml and chosen files, as deltas where a base is recorded"),
             Cmd::UpgradeMod => i("Upgrade a mod to deltas…", "Package", "", "a .tempest (or a .upk, .pck, .dat mod) rewritten with every game file it changes as a delta of today's format: smaller, and it combines with other mods"),
@@ -529,6 +532,7 @@ impl Studio {
                 let on = if self.prefs.sound_names { "by what plays them" } else { "by their ids" };
                 self.toast(Tone::Info, format!("Sounds are named {on}"), cx);
             }
+            Cmd::ShowHidden => self.set_show_hidden(!self.prefs.show_hidden, cx),
             Cmd::StopMaterialPreview => self.stop_material_preview(None, cx),
             Cmd::ShowAudio => self.set_view(View::Audio, window, cx),
             Cmd::Rewrite => self.rewrite_dialog(window, cx),
@@ -544,7 +548,7 @@ impl Studio {
                 self.set_status("Checking for updates…", cx);
                 cx.defer(|cx| super::updates::check(false, cx));
             }
-            Cmd::McpServer => self.show_settings(window, cx),
+            Cmd::McpServer => self.show_settings(super::settings::Section::Agents, window, cx),
             Cmd::ProjectFolder => self.show_project_folder(cx),
             Cmd::DiscardAll => self.discard_all(window, cx),
             Cmd::NewPackage => self.open_wizard(Some(wizard::Kind::Package), None, window, cx),
@@ -588,7 +592,7 @@ impl Studio {
                 }
             }
             Cmd::QuickGuide => self.show_quick_guide(window, cx),
-            Cmd::Settings => self.show_settings(window, cx),
+            Cmd::Settings => self.show_settings(super::settings::Section::Look, window, cx),
             Cmd::Shortcuts => self.show_shortcuts(window, cx),
         }
     }

@@ -13,8 +13,9 @@
 //! from the assembly and groups its entries per champion
 //! (`m_PerChampionCollections`), and resolves a collection item to its skin
 //! through the entry's sub loot table, picking the item of type 10230
-//! (`sub_141595550`, `sub_1414c6770`). Default skins are not in 1076 (they
-//! sit in "SLT - Collection/Bundle - <champion> - Default" tables).
+//! (`sub_141595550`, `sub_1414c6770`). Default skins are not in 1076 but
+//! Androxus' (they sit in "SLT - Collection/Bundle - <champion> - Default"
+//! tables): the bot names its own (`DEFAULT_SKIN_ITEM_ID`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -188,8 +189,9 @@ impl Workspace {
     }
 
     /// `mcts.collections {bot?}`: the collections of loot table 1076 (all, or
-    /// one champion's) with their parts, and the champion skins (type 10230)
-    /// no collection holds.
+    /// one champion's) with their parts, the champion skins (type 10230) no
+    /// collection holds, and what each champion wears by default (`defaults`,
+    /// in a collection or not) with the head and weapon it is made of.
     pub fn collections(&self, p: &J) -> Result<J> {
         let only = p.get("bot").and_then(|v| v.as_u64());
         let (ti, entries) = self.collection_vendor()?;
@@ -203,6 +205,11 @@ impl Workspace {
             let n = name_of(r);
             if n.is_empty() { ref_name_t.and_then(|t| r.str(t)).unwrap_or("").to_string() } else { n }
         }).unwrap_or_default();
+        let part_json = |id: u64| {
+            let row = lk.items.get(&id).map(|(_, r)| *r);
+            let ty = row.and_then(|r| r.num(type_t)).unwrap_or(0);
+            json!({ "item": id, "type": ty, "kind": part_kind(ty), "name": row.map(name_of).unwrap_or_default(), "exists": row.is_some() })
+        };
         let mut held: HashSet<u64> = HashSet::new();
         let mut list = Vec::new();
         let mut bots: HashMap<u64, String> = HashMap::new();
@@ -216,9 +223,7 @@ impl Workspace {
             for pe in sub.and_then(|(_, r)| r.rows(entries_t)).map(|v| v.as_slice()).unwrap_or(&[]) {
                 let Some(id) = pe.num(item_t) else { continue };
                 held.insert(id);
-                let pr = lk.items.get(&id);
-                let ty = pr.and_then(|(_, r)| r.num(type_t)).unwrap_or(0);
-                parts.push(json!({ "item": id, "type": ty, "kind": part_kind(ty), "name": pr.map(|(_, r)| name_of(r)).unwrap_or_default(), "exists": pr.is_some() }));
+                parts.push(part_json(id));
             }
             if only.is_some() && bot != only {
                 continue;
@@ -257,6 +262,15 @@ impl Workspace {
             }
             loose.push(json!({ "item": id, "bot": bot, "name": name_of(r), "obtainability": obt_t.and_then(|t| r.num(t)), "path": [["DATA_SET_ITEMS", i]] }));
         }
+        let default_t = t("DEFAULT_SKIN_ITEM_ID")?;
+        let mut worn: Vec<(u64, u64)> = lk.bots.iter().filter(|(b, _)| only.is_none_or(|o| o == **b)).filter_map(|(b, (_, r))| Some((*b, r.num(default_t)?))).collect();
+        worn.sort_unstable();
+        let mut defaults = Vec::new();
+        for (bot, id) in worn {
+            let Some((i, row)) = lk.items.get(&id) else { continue };
+            let parts: Vec<J> = std::iter::once(id).chain(self.part_props(row)?.into_iter().map(|(_, id)| id)).map(part_json).collect();
+            defaults.push(json!({ "item": id, "bot": bot, "name": name_of(row), "itemPath": [["DATA_SET_ITEMS", i]], "parts": parts }));
+        }
         let bots: serde_json::Map<String, J> = bots.into_iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
         Ok(json!({
             "table": COLLECTION_VENDOR,
@@ -265,6 +279,7 @@ impl Workspace {
             "active": entries.iter().filter(|e| e.str(active_t) == Some("y")).count(),
             "collections": list,
             "loose": loose,
+            "defaults": defaults,
             "bots": bots,
         }))
     }

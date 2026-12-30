@@ -470,7 +470,8 @@ impl Studio {
         let (recent, pinned) = (self.recent_packages(), self.pinned());
         let things: Vec<super::items::Thing> = self.items.as_ref().map(|i| i.all().to_vec()).unwrap_or_default();
         let champs: Vec<super::champions::Champion> = self.champions.as_ref().map(|c| c.all().to_vec()).unwrap_or_default();
-        let champ_by_prefix: HashMap<String, String> = champs.iter().map(|c| (super::champions::prefix(&c.reference), c.name.clone())).collect();
+        let champ_by_prefix: HashMap<String, String> = champs.iter().rev().map(|c| (super::champions::prefix(&c.reference), c.name.clone())).collect();
+        let hidden = self.prefs.show_hidden;
         let live_tables = self.assembly.as_ref().map(|a| a.read(cx).tables()).unwrap_or_default();
         let tables = if !live_tables.is_empty() { live_tables } else if has_dir { fallback_tables() } else { Vec::new() };
         let asm_table = if self.view == View::Assembly { self.assembly.as_ref().and_then(|a| a.read(cx).table_name()) } else { None };
@@ -728,6 +729,7 @@ impl Studio {
         if scope == Scope::All {
             let mut champ_hits: Vec<&super::champions::Champion> = champs
                 .iter()
+                .filter(|c| hidden || !c.hidden)
                 .filter(|c| has(&c.name, &f) || has(&c.reference, &f) || (!squeezed.is_empty() && (super::champions::prefix(&c.name).contains(&squeezed) || super::champions::prefix(&c.reference).contains(&squeezed))))
                 .collect();
             champ_hits.sort_by_key(|c| (!c.name.eq_ignore_ascii_case(&f), !c.name.to_ascii_lowercase().starts_with(&f)));
@@ -738,7 +740,7 @@ impl Studio {
 
         // Cards, abilities and cosmetics by name: the whole name, then its start, then a part of it.
         if scope == Scope::All && f.len() >= 2 {
-            let mut hits: Vec<&super::items::Thing> = things.iter().filter(|t| !t.leftover && t.group != "other" && has(&t.name, &f)).collect();
+            let mut hits: Vec<&super::items::Thing> = things.iter().filter(|t| (hidden || !t.leftover) && t.group != "other" && has(&t.name, &f)).collect();
             hits.sort_by_key(|t| (!t.name.eq_ignore_ascii_case(&f), !t.name.to_lowercase().starts_with(&f), t.name.len()));
             for t in hits.into_iter().take(12) {
                 let about = [t.champion.as_str(), t.kind.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");

@@ -1506,7 +1506,7 @@ impl Studio {
                     })
                     .child(div().flex_1())
                     // Without a game there is no side menu to hold it.
-                    .when(self.dir.is_none(), |d| d.child(Button::new("settings").small().ghost().icon(Icon::new(IconName::Settings)).tooltip(format!("Settings ({})", commands::key_hint("⌘,"))).on_click(cx.listener(|this, _, window, cx| this.show_settings(window, cx)))))
+                    .when(self.dir.is_none(), |d| d.child(Button::new("settings").small().ghost().icon(Icon::new(IconName::Settings)).tooltip(format!("Settings ({})", commands::key_hint("⌘,"))).on_click(cx.listener(|this, _, window, cx| this.run(commands::Cmd::Settings, window, cx)))))
                     .when(self.dir.is_some(), |d| d.child(div().flex_none().relative().child(create).child(crate::driver::probe("create")))),
             );
         if wrap && cfg!(target_os = "windows") {

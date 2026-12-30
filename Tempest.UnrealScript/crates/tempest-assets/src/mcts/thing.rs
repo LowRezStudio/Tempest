@@ -64,11 +64,15 @@ fn slot_words(slot: &str) -> String {
     slot.to_string()
 }
 
-/// Leftovers of the makers (`(TEST) Hit Device`, `*BR2* Blast Shields Epic`, `(Deprecated) …`):
-/// listed only when asked for.
+/// Leftovers of the makers (`(TEST) Hit Device`, `*BR2* Blast Shields Epic`, `(Deprecated) …`,
+/// `z--Unused--Screech`, `zBROld Emitter`): listed only when asked for.
 fn leftover(name: &str, slot: &str) -> bool {
+    const STARTS: [&str; 17] = ["*", "test ", "copy of ", "(test", "(deprecated", "(old", "(unused", "(removed", "(wip", "[old", "[test", "[wip", "wip ", "do not use", "zz", "z-", "zdelete"];
+    const HAS: [&str; 4] = ["deprecated", "--unused--", "not used", "[test]"];
     let n = name.to_ascii_lowercase();
-    slot == "Test Device" || n.starts_with('*') || n.starts_with("test ") || n.starts_with("copy of ") || (n.starts_with('[') && n.contains("deprecated")) || ["(test", "(deprecated", "(old", "(unused", "(removed", "(wip", "[old", "[test", "do not use", "zz"].iter().any(|p| n.starts_with(p))
+    // `zBROld …`, `zOld …`: put last in the makers' lists.
+    let last = name.strip_prefix('z').is_some_and(|r| r.starts_with(|c: char| c.is_ascii_uppercase()));
+    slot == "Test Device" || last || STARTS.iter().any(|p| n.starts_with(p)) || HAS.iter().any(|p| n.contains(p)) || name.split(' ').any(|w| w == "TEST")
 }
 
 /// `RowPath` as `mcts.set` takes it.
@@ -325,6 +329,7 @@ mod tests {
         assert_eq!(device_group("Ability1 Card", "Spray"), "cosmetic");
         assert_eq!(device_group("", "Device"), "other");
         assert!(leftover("(TEST) Hit Device", "") && leftover("*BR2* Blast Shields", "Armor Card") && leftover("Dummy", "Test Device"));
-        assert!(!leftover("Testify", "") && !leftover("Blast Shower", "Ability1 Card"));
+        assert!(leftover("z--Unused--Screech", "") && leftover("zBROld Emitter", "") && leftover("Gauntlet DEPRECATED", "") && leftover("Viktor TEST", ""));
+        assert!(!leftover("Testify", "") && !leftover("Blast Shower", "Ability1 Card") && !leftover("Final Test", "") && !leftover("Zhin", "") && !leftover("Zap", ""));
     }
 }
