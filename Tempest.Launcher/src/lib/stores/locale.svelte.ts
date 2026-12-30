@@ -9,6 +9,7 @@ export const localeLabels: Record<string, { flag: string; label: string }> = {
 	tr: { flag: "🇹🇷", label: "Türkçe" },
 	ja: { flag: "🇯🇵", label: "日本語" },
 	cn: { flag: "🇨🇳", label: "中文" },
+	"pt-BR": { flag: "🇧🇷", label: "Português (Brasil)" },
 };
 
 class LocaleState {
