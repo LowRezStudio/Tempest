@@ -388,7 +388,9 @@ public class ModV3Installer : IModInstaller
             {
                 installedAt = existingSameId.InstalledAt;
                 loadOrder = existingSameId.LoadOrder;
-                await ModCommands.CreateInstaller(existingSameId).RemoveAsync(gamePath, existingSameId);
+                // The same package again shares the store entry; removing the old record would delete it.
+                if (!existingSameId.IsV3 || !string.Equals(existingSameId.StoreKey, stored.StoreKey, StringComparison.OrdinalIgnoreCase))
+                    await ModCommands.CreateInstaller(existingSameId).RemoveAsync(gamePath, existingSameId);
                 metadataMods.Remove(existingSameId);
             }
             if (conflicts.Count > 0 && replace && !resolveByPriority)

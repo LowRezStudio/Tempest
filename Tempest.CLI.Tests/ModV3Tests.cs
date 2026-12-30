@@ -172,6 +172,37 @@ public class ModV3Tests : IDisposable
     }
 
     [Fact]
+    public async Task V3Reinstall_SamePackage_KeepsStoreEntry()
+    {
+        var game = CreateGameDir("reinstall");
+        Dictionary<string, byte[]> Ini(int fps) => new()
+        {
+            ["files/ChaosGame/Config/DefaultEngine.ini"] = Encoding.UTF8.GetBytes($"[Engine.Engine]\nMaxFPS={fps}\n"),
+        };
+        var pkg = CreateModPackage("again.tempest", "again-mod", "Again Mod", "1.0.0", Ini(144));
+        var update = CreateModPackage("again2.tempest", "again-mod", "Again Mod", "1.1.0", Ini(240));
+
+        using var lk = new ModLock(game);
+        var first = await ModCommands.InstallOneAsync(game, pkg, false, false, false, lk, installer: new ModV3Installer());
+        Assert.True(first.Success, first.Message);
+
+        var again = await ModCommands.InstallOneAsync(game, pkg, replace: true, false, false, lk, installer: new ModV3Installer());
+        Assert.True(again.Success, again.Message);
+        Assert.True(Directory.Exists(again.Mod!.StorePath));
+
+        // A record whose store entry is gone gets it back from a reinstall.
+        Directory.Delete(again.Mod.StorePath, recursive: true);
+        var repaired = await ModCommands.InstallOneAsync(game, pkg, replace: true, false, false, lk, installer: new ModV3Installer());
+        Assert.True(repaired.Success, repaired.Message);
+        Assert.True(Directory.Exists(repaired.Mod!.StorePath));
+
+        var updated = await ModCommands.InstallOneAsync(game, update, replace: true, false, false, lk, installer: new ModV3Installer());
+        Assert.True(updated.Success, updated.Message);
+        Assert.True(Directory.Exists(updated.Mod!.StorePath));
+        Assert.False(Directory.Exists(repaired.Mod.StorePath));
+    }
+
+    [Fact]
     public async Task V3Conflicts_MergeableFormatsCompose_WholeFilesConflict()
     {
         var game = CreateGameDir("conflicts");
