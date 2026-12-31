@@ -26,6 +26,8 @@ internal static class WineExtensions
         // You obviously don't need wine on Windows
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return process;
 
+        process.StartInfo.EnvironmentVariables[LaunchMarkerVariable] = LaunchMarker;
+
         var protonDir = forceSystemWine ? null : ResolveProtonDirectory();
 
         // A server launch should stick to plain Wine (Proton is overkill for it) unless
@@ -119,7 +121,6 @@ internal static class WineExtensions
         }
 
         SetCommonWineEnvironment(process);
-        process.StartInfo.EnvironmentVariables[LaunchMarkerVariable] = LaunchMarker;
 
         // waitforexitandrun first waits for the prefix's wineserver to exit, so with another window
         // of the game open (or starting) it would wait for that one to close.
@@ -312,7 +313,7 @@ internal static class WineExtensions
     }
 
     /// <summary>
-    /// Every process a Proton launch starts carries this, naming the CLI that launched it.
+    /// Every process a launch starts under Wine carries this, naming the CLI that launched it.
     /// </summary>
     private const string LaunchMarkerVariable = "TEMPEST_LAUNCH";
 
@@ -423,25 +424,59 @@ internal static class WineExtensions
     }
 
     /// <summary>
-    /// Whether a process of this exe may run under some Wine, answered without starting one: a helper
+    /// Whether this launch's process of this exe may run, answered without starting a Wine: a helper
     /// run before Proton has the prefix up holds back the launch. Always true without a /proc.
     /// </summary>
-    public static bool IsStarted(string exeName)
-    {
-        if (!OperatingSystem.IsLinux()) return true;
-        foreach (var procDir in Directory.EnumerateDirectories("/proc"))
+    public static bool IsStarted(string exeName) =>
+        !OperatingSystem.IsLinux() || WindowsProcesses(exeName).Any(IsOfThisLaunch);
+
+    /// <summary>The /proc entries of the processes of this exe, under any Wine.</summary>
+    private static IEnumerable<string> WindowsProcesses(string exeName) =>
+        Directory.EnumerateDirectories("/proc").Where(procDir =>
         {
-            if (!int.TryParse(Path.GetFileName(procDir), out _)) continue;
+            if (!int.TryParse(Path.GetFileName(procDir), out _)) return false;
             try
             {
-                if (IsWindowsProcess(procDir, exeName)) return true;
+                return IsWindowsProcess(procDir, exeName);
             }
             catch
             {
                 // process already gone or not ours to read
+                return false;
             }
+        });
+
+    private static bool IsOfThisLaunch(string procDir)
+    {
+        try
+        {
+            return GetVariable(File.ReadAllText(Path.Combine(procDir, "environ")).Split('\0'), LaunchMarkerVariable) == LaunchMarker;
         }
-        return false;
+        catch (UnauthorizedAccessException)
+        {
+            // The kernel hides the environment of a Wine that was given capabilities.
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Wine PIDs of the windows of the game that were open before this launch.</summary>
+    private static HashSet<int> _otherWindows = [];
+
+    /// <summary>Wine PID of this launch's game, once found.</summary>
+    private static int _gamePid;
+
+    /// <summary>
+    /// To be called right before the game is started: tasklist can't tell its windows apart, and Wine
+    /// reuses PIDs, so a new window's need not be the highest.
+    /// </summary>
+    public static async Task RememberOpenWindowsAsync(string exeName)
+    {
+        if (OperatingSystem.IsLinux() && WindowsProcesses(exeName).Any())
+            _otherWindows = await GetProcessIds(exeName);
     }
 
     public static async Task<int> GetProcessId(this Process process)
@@ -519,14 +554,21 @@ internal static class WineExtensions
         }
     }
 
+    /// <returns>The Wine PID of this launch's game, or 0 while it isn't up.</returns>
     public static async Task<int> GetProcessId(string processName)
     {
+        if (_gamePid != 0) return _gamePid;
         // Any earlier, tasklist would start a wineserver without the sync mode Proton gives the game's.
         if (!IsStarted(processName)) return 0;
-        var output = await RunWineHelper("tasklist.exe", "/fo csv");
-        if (output == null) return 0;
+        // Should another launch have started its window meanwhile, the highest is almost always the newest.
+        return _gamePid = (await GetProcessIds(processName)).Except(_otherWindows).DefaultIfEmpty().Max();
+    }
 
-        var pids = new List<int>();
+    private static async Task<HashSet<int>> GetProcessIds(string processName)
+    {
+        var pids = new HashSet<int>();
+        var output = await RunWineHelper("tasklist.exe", "/fo csv");
+        if (output == null) return pids;
 
         foreach (var line in output.Split('\n'))
         {
@@ -548,11 +590,7 @@ internal static class WineExtensions
             }
         }
 
-        if (pids.Count == 0) return 0;
-
-        // Several instances can run at once (one per prefix); the highest PID is almost always
-        // the newest. (wmic could confirm, but it's gone in modern Wine.)
-        return pids.Max();
+        return pids;
     }
 
     public static async Task<bool> IsWinePidAlive(int pid)

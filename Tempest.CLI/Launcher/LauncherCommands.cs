@@ -211,14 +211,10 @@ internal class LauncherCommands
                 foreach (var ga in gameArgs) process.StartInfo.ArgumentList.Add(ga);
             }
 
-            if (gamescope)
-            {
-                process.UseWine(isServer, !isServer && steamRuntime).UseGamescope(gamescopeArgs).Start();
-            }
-            else
-            {
-                process.UseWine(isServer, !isServer && steamRuntime).Start();
-            }
+            process.UseWine(isServer, !isServer && steamRuntime);
+            if (gamescope) process.UseGamescope(gamescopeArgs);
+            await WineExtensions.RememberOpenWindowsAsync(Path.GetFileName(exePath));
+            process.Start();
             if (OperatingSystem.IsWindows())
                 PackageHashes.Apply(process, hashPatches);
             else
