@@ -10,8 +10,6 @@
 		label?: string;
 		/** Muted line beside the heading; absent leaves it out. */
 		note?: string;
-		/** One line per sign-in; absent cards show only their name. */
-		hints?: Partial<Record<LoginMethod, () => string>>;
 		/** Disable provider choices while the selected server cannot use them. */
 		disabled?: boolean;
 	}
@@ -20,7 +18,6 @@
 		value = $bindable(),
 		label = m.wizard_login_prompt_title(),
 		note = m.wizard_login_prompt_desc(),
-		hints = {},
 		disabled = false,
 	}: Props = $props();
 
@@ -50,7 +47,6 @@
 	<div role="radiogroup" class="grid grid-cols-1 gap-2 sm:grid-cols-3">
 		{#each logins as login (login.method)}
 			{@const picked = value === login.method}
-			{@const hint = hints[login.method]?.()}
 			<button
 				type="button"
 				role="radio"
@@ -73,9 +69,6 @@
 				</span>
 				<span class="min-w-0 flex-1">
 					<span class="block text-sm font-medium">{login.title()}</span>
-					{#if hint}
-						<span class="text-base-content/60 block text-xs">{hint}</span>
-					{/if}
 				</span>
 				<Check size={14} class={["shrink-0", picked ? "text-primary" : "invisible"]} />
 			</button>

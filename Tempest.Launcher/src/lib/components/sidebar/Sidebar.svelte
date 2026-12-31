@@ -11,6 +11,7 @@
 		Settings,
 	} from "@lucide/svelte";
 	import { flip } from "svelte/animate";
+	import InstanceMenu from "$lib/components/library/InstanceMenu.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { instanceMap, preparedInstances, setInstanceOrder } from "$lib/stores/instance.svelte";
 	import { modDeveloper } from "$lib/stores/settings.svelte";
@@ -124,12 +125,19 @@
 					style:transform={reorder.shiftFor(i)}
 					class:is-ghost={reorder.drag?.id === instance.id}
 				>
-					<SidebarInstanceItem
-						{instance}
-						href={`/instance/${instance.id}`}
-						active={page.route.id == "/instance/[id]" && page.params.id == instance.id}
-						onpointerdown={reorder.pointerdown(instance.id, i, instance)}
-					/>
+					<InstanceMenu {instance}>
+						{#snippet target(props)}
+							<div {...props}>
+								<SidebarInstanceItem
+									{instance}
+									href={`/instance/${instance.id}`}
+									active={page.route.id == "/instance/[id]" &&
+										page.params.id == instance.id}
+									onpointerdown={reorder.pointerdown(instance.id, i, instance)}
+								/>
+							</div>
+						{/snippet}
+					</InstanceMenu>
 				</div>
 			{/each}
 

@@ -2,6 +2,7 @@ import maps from "$lib/data/maps.json";
 import versions from "$lib/data/versions.json";
 import { m } from "$lib/paraglide/messages";
 import { getLocale } from "$lib/paraglide/runtime";
+import { WIKI_BASE_URL } from "$lib/rigby/constants";
 import type { Instance } from "$lib/types/instance";
 
 export type Patch = (typeof versions)[number];
@@ -11,6 +12,16 @@ export const downloadablePatches = versions.filter((v) => v.version !== "8.2");
 
 export const patchOf = (version: string | undefined): Patch | undefined =>
 	version ? versions.find((v) => v.version === version) : undefined;
+
+/**
+ * The wiki's notes on a patch.
+ * @param version - The game version.
+ * @returns The page's URL, or undefined for a version without one.
+ */
+export function wikiUrlOf(version: string | undefined): string | undefined {
+	const page = patchOf(version)?.wikiReference;
+	return page && `${WIKI_BASE_URL}${encodeURIComponent(page)}?fandom=allow`;
+}
 
 /**
  * An instance's patch in one line: version, name and release month.

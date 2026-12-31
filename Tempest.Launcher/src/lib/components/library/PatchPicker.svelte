@@ -1,8 +1,7 @@
 <script lang="ts">
 	import { ExternalLink } from "@lucide/svelte";
 	import { m } from "$lib/paraglide/messages";
-	import { openUrl } from "$lib/platform/api";
-	import { WIKI_BASE_URL } from "$lib/rigby/constants";
+	import { wikiUrlOf } from "$lib/utils/versions";
 	import PatchTimeline from "./PatchTimeline.svelte";
 	import type { Patch } from "$lib/utils/versions";
 
@@ -17,16 +16,7 @@
 
 	const patch = $derived(patches.find((p) => p.id === value));
 
-	async function openPatchNotes(target: Patch) {
-		if (!target.wikiReference) return;
-		try {
-			await openUrl(
-				`${WIKI_BASE_URL}${encodeURIComponent(target.wikiReference)}?fandom=allow`,
-			);
-		} catch (error) {
-			console.error("Failed to open wiki:", error);
-		}
-	}
+	const wikiUrl = $derived(wikiUrlOf(patch?.version));
 </script>
 
 <div class="flex flex-col gap-2">
@@ -39,15 +29,11 @@
 				</span>
 			{/if}
 		</span>
-		{#if patch?.wikiReference}
-			<button
-				type="button"
-				class="link flex items-center gap-1 text-xs"
-				onclick={() => openPatchNotes(patch)}
-			>
+		{#if wikiUrl}
+			<a href={wikiUrl} class="link flex items-center gap-1 text-xs">
 				{m.wizard_open_wiki()}
 				<ExternalLink size={10} />
-			</button>
+			</a>
 		{/if}
 	</div>
 	<PatchTimeline {patches} bind:value label={m.wizard_game_version()} />

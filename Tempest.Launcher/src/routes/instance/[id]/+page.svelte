@@ -1,14 +1,14 @@
 <script lang="ts">
 	import { goto } from "$app/navigation";
 	import { page } from "$app/state";
-	import { Download } from "@lucide/svelte";
+	import { CircleArrowUp, Download } from "@lucide/svelte";
 	import { fade } from "svelte/transition";
 	import InstanceHeader from "$lib/components/library/InstanceHeader.svelte";
 	import InstancePresetsTab from "$lib/components/library/InstancePresetsTab.svelte";
-	import InstanceSettings from "$lib/components/library/InstanceSettings.svelte";
 	import InstanceModActions from "$lib/components/mods/InstanceModActions.svelte";
 	import InstanceModList from "$lib/components/mods/InstanceModList.svelte";
 	import ModDetailsModal from "$lib/components/mods/ModDetailsModal.svelte";
+	import ModStorageMenu from "$lib/components/mods/ModStorageMenu.svelte";
 	import RepoBrowser from "$lib/components/mods/RepoBrowser.svelte";
 	import RepoModModal from "$lib/components/mods/RepoModModal.svelte";
 	import { browseFilter } from "$lib/mods/browse.svelte";
@@ -23,13 +23,13 @@
 	import { addToast } from "$lib/stores/ui.svelte";
 	import type { ModRecord } from "$lib/core/mods";
 
-	type Tab = "content" | "browse" | "presets" | "settings";
+	type Tab = "content" | "browse" | "presets";
 	let activeTab = $state<Tab>("content");
 
-	// Deep-link support: /instance/<id>?tab=settings (or browse/presets) opens directly there.
+	// Deep-link support: /instance/<id>?tab=browse (or presets) opens directly there.
 	$effect(() => {
 		const tab = page.url.searchParams.get("tab");
-		activeTab = tab === "settings" || tab === "browse" || tab === "presets" ? tab : "content";
+		activeTab = tab === "browse" || tab === "presets" ? tab : "content";
 	});
 
 	const instance = $derived(instanceMap.value[page.params.id!]);
@@ -106,7 +106,21 @@
 </script>
 
 {#snippet modActions()}
-	<InstanceModActions bind:query={modSearch} />
+	{#if instance}
+		{#if updateCount > 0}
+			<button
+				class="text-primary flex cursor-pointer items-center gap-1 text-xs whitespace-nowrap hover:underline"
+				onclick={() => openModUpdates(instance.path)}
+			>
+				<CircleArrowUp size={12} />
+				{m.home_updates({ count: updateCount })}
+			</button>
+		{/if}
+		<ModStorageMenu {instance} {isRunning} />
+		{#if modsList.length > 0}
+			<InstanceModActions bind:query={modSearch} />
+		{/if}
+	{/if}
 {/snippet}
 
 <!-- On the Mods tab the whole page takes dropped mod files -->
@@ -138,12 +152,9 @@
 					onprefetch: () => prefetchRepoDiscover(browseFilter.sort),
 				},
 				{ name: m.instance_presets(), value: "presets" },
-				{ name: m.settings_title(), value: "settings" },
 			]}
 			bind:activeTab
-			{updateCount}
-			onShowUpdates={() => openModUpdates(instance.path)}
-			actions={activeTab === "content" && modsList.length > 0 ? modActions : undefined}
+			actions={activeTab === "content" ? modActions : undefined}
 		/>
 	{/if}
 
@@ -204,10 +215,6 @@
 			{#if instance}
 				<InstancePresetsTab {instance} />
 			{/if}
-		{:else if activeTab === "settings" && instance}
-			{#key instance.id}
-				<InstanceSettings {instance} {isRunning} />
-			{/key}
 		{/if}
 	</div>
 </div>
