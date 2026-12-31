@@ -1,27 +1,41 @@
 <script lang="ts">
-	import { Download, Power, PowerOff, RefreshCw, Server, Trash2 } from "@lucide/svelte";
+	import { Copy, Download, Power, PowerOff, RefreshCw, Server, Trash2 } from "@lucide/svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
+	import SwitchRow from "$lib/components/ui/SwitchRow.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { compareSemver } from "$lib/utils/deps";
 	import { isRefused } from "$lib/utils/serverMods";
+	import type { ServerModsChoice, ServerModsQuestion } from "$lib/mods/ui.svelte";
 	import type { ServerModStep } from "$lib/utils/serverMods";
 
-	interface Props {
+	interface Props extends ServerModsQuestion {
 		open: boolean;
-		serverName: string;
-		steps: ServerModStep[];
-		onconfirm: (steps: ServerModStep[]) => void;
+		onconfirm: (choice: ServerModsChoice) => void;
 		oncancel: () => void;
 	}
 
-	let { open = $bindable(false), serverName, steps, onconfirm, oncancel }: Props = $props();
+	let {
+		open = $bindable(false),
+		serverName,
+		steps,
+		separable,
+		otherName,
+		onconfirm,
+		oncancel,
+	}: Props = $props();
 
 	/** Refused mods to delete rather than turn off */
 	let deleted = $state<string[]>([]);
+	let separate = $state(false);
 
 	$effect(() => {
-		if (open) deleted = [];
+		if (!open) return;
+		deleted = [];
+		separate = separable;
 	});
+
+	// An instance that is already there has mods of its own; these changes are not made.
+	const unused = $derived(separate && !!otherName);
 
 	const icons = {
 		install: Download,
@@ -60,7 +74,7 @@
 	class="max-w-lg"
 	onclose={oncancel}
 >
-	<ul class="flex flex-col gap-1.5">
+	<ul class={["flex flex-col gap-1.5 transition-opacity", unused && "opacity-50"]} inert={unused}>
 		{#each steps as step (step.id)}
 			{@const Icon = icons[step.action]}
 			<li class="bg-base-200 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm">
@@ -107,6 +121,19 @@
 		{/each}
 	</ul>
 
+	{#if separable}
+		<div class="mt-3">
+			<SwitchRow
+				bind:checked={separate}
+				icon={Copy}
+				title={m.server_mods_separate()}
+				hint={otherName
+					? m.server_mods_separate_existing({ server: serverName, name: otherName })
+					: m.server_mods_separate_new({ server: serverName })}
+			/>
+		</div>
+	{/if}
+
 	{#snippet actions()}
 		<button
 			class="btn btn-ghost"
@@ -122,17 +149,22 @@
 			class="btn btn-primary"
 			type="button"
 			onclick={() => {
-				onconfirm(
-					steps.map((step) =>
+				onconfirm({
+					steps: steps.map((step) =>
 						isRefused(step) && deleted.includes(step.id)
 							? { ...step, action: "remove" }
 							: step,
 					),
-				);
+					separate,
+				});
 				open = false;
 			}}
 		>
-			{downloads ? m.server_mods_install_and_play() : m.server_mods_change_and_play()}
+			{#if unused}
+				{m.common_play()}
+			{:else}
+				{downloads ? m.server_mods_install_and_play() : m.server_mods_change_and_play()}
+			{/if}
 		</button>
 	{/snippet}
 </Modal>

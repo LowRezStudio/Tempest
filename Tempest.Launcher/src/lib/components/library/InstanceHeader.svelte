@@ -23,6 +23,7 @@
 	import { processesList } from "$lib/stores/processes.svelte";
 	import { addToast } from "$lib/stores/ui.svelte";
 	import { getInstanceColor } from "$lib/utils/color";
+	import { gameFolderOf } from "$lib/utils/gameFolder";
 	import { loadingScreensOf, patchSummary } from "$lib/utils/versions";
 	import InstanceMenu from "./InstanceMenu.svelte";
 	import InstanceSessionControls from "./InstanceSessionControls.svelte";
@@ -238,7 +239,7 @@
 				title={m.instancemenu_browse_folder()}
 				aria-label={m.instancemenu_browse_folder()}
 				disabled={!instance.path}
-				onclick={() => void openPath(instance.path)}
+				onclick={() => void openPath(gameFolderOf(instance.path))}
 			>
 				<FolderOpen size={16} />
 			</button>

@@ -1,3 +1,4 @@
+import { gameFolderOf, isAddedInstance, normalizePath } from "$lib/utils/gameFolder";
 import { compareVersions } from "$lib/utils/version";
 import { persistedState, persistedJSON, persistedMapState } from "./persisted.svelte";
 import type { Instance } from "$lib/types/instance";
@@ -68,6 +69,43 @@ export const orderedInstances = {
 		return applyOrder(all, instanceOrder.value);
 	},
 };
+
+/**
+ * Every instance that plays from a game folder.
+ * @param path - The folder, or the path of any instance of it.
+ * @returns The instances, one that is only that folder included.
+ */
+export const instancesSharing = (path: string): Instance[] => {
+	const folder = normalizePath(gameFolderOf(path));
+	return orderedInstances.value.filter((i) => normalizePath(gameFolderOf(i.path)) === folder);
+};
+
+/**
+ * Whether an instance has to leave its game folder's files alone, because others use them too.
+ * That rules out V2 mods, which change them.
+ * @param path - The instance's path.
+ * @returns True when it is one of several, or was added next to another one.
+ */
+export const sharesGameFolder = (path: string): boolean =>
+	isAddedInstance(path) || instancesSharing(path).length > 1;
+
+/**
+ * The instance a path belongs to.
+ * @param path - Its path, or a game folder.
+ * @returns The one with exactly that path, else the first that plays from it.
+ */
+export const instanceAt = (path: string): Instance | undefined => {
+	const sharing = instancesSharing(path);
+	return sharing.find((i) => normalizePath(i.path) === normalizePath(path)) ?? sharing[0];
+};
+
+// Another copy gets its own name too, and with it its own color.
+export function freeLabel(label: string) {
+	const taken = new Set(Object.values(instanceMap.value).map((i) => i?.label));
+	let candidate = label;
+	for (let n = 2; taken.has(candidate); n++) candidate = `${label} (${n})`;
+	return candidate;
+}
 
 export const arrangements = ["patch", "patch-desc", "name"] as const;
 export type Arrangement = (typeof arrangements)[number];

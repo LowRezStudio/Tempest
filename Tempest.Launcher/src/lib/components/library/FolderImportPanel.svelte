@@ -83,14 +83,13 @@
 				)}
 				{@const contrast = getContrastColor(color)}
 				{@const source = folder.source ? sources[folder.source] : undefined}
-				{@const usable = !folder.error && !existing}
+				{@const usable = !folder.error}
 				<li>
 					<label
 						class={[
 							"flex items-center gap-3 p-2.5 transition-colors",
 							usable ? "hover:bg-base-200/60 cursor-pointer" : "cursor-default",
 							usable && folder.selected && "bg-primary/5",
-							existing && "opacity-60",
 						]}
 					>
 						<input
@@ -142,7 +141,9 @@
 										{source.label()} ·
 									{/if}
 									{#if existing}
-										{m.wizard_already_in_library({ name: existing.label })}
+										{folder.selected
+											? m.wizard_adds_instance({ name: existing.label })
+											: m.wizard_already_in_library({ name: existing.label })}
 									{:else if folder.loading}
 										{m.common_identifying()}
 									{:else}

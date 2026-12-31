@@ -149,29 +149,43 @@ export const resolveDependencies = (value: DependenciesChoice) => {
 	resolve?.(value);
 };
 
-export const serverModsDialogStore = $state({
-	value: { open: false, serverName: "", steps: [] as ServerModStep[] },
+export type ServerModsQuestion = {
+	serverName: string;
+	steps: ServerModStep[];
+	/** The server can be played from another instance, so this one keeps its mods. */
+	separable: boolean;
+	/** That instance, when there already is one. */
+	otherName?: string;
+};
+
+export type ServerModsChoice = {
+	/** The changes to make, where the player may have chosen to delete a mod. */
+	steps: ServerModStep[];
+	separate: boolean;
+};
+
+const noServerMods = { open: false, serverName: "", steps: [], separable: false };
+
+export const serverModsDialogStore = $state<{ value: ServerModsQuestion & { open: boolean } }>({
+	value: noServerMods,
 });
 
-let activeServerModsResolver: ((value: ServerModStep[] | null) => void) | undefined = undefined;
+let activeServerModsResolver: ((value: ServerModsChoice | null) => void) | undefined = undefined;
 
-// Resolves to the changes to make, where the player may have chosen to delete a mod; null when cancelled.
-export const confirmServerMods = (
-	serverName: string,
-	steps: ServerModStep[],
-): Promise<ServerModStep[] | null> =>
+// Resolves to null when cancelled.
+export const confirmServerMods = (question: ServerModsQuestion): Promise<ServerModsChoice | null> =>
 	nextDialog(
 		() =>
-			new Promise<ServerModStep[] | null>((resolve) => {
-				serverModsDialogStore.value = { open: true, serverName, steps };
+			new Promise<ServerModsChoice | null>((resolve) => {
+				serverModsDialogStore.value = { open: true, ...question };
 				activeServerModsResolver = resolve;
 			}),
 	);
 
-export const resolveServerMods = (value: ServerModStep[] | null) => {
+export const resolveServerMods = (value: ServerModsChoice | null) => {
 	const resolve = activeServerModsResolver;
 	activeServerModsResolver = undefined;
-	serverModsDialogStore.value = { open: false, serverName: "", steps: [] };
+	serverModsDialogStore.value = noServerMods;
 	resolve?.(value);
 };
 

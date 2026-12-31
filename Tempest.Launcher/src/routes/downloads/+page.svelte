@@ -12,7 +12,7 @@
 	import { formatBytes } from "$lib/rigby/format";
 	import { restoreQueue } from "$lib/rigby/restore-queue";
 	import { queueItems, queueRunning } from "$lib/rigby/stores.svelte";
-	import { instanceMap, updateInstance } from "$lib/stores/instance.svelte";
+	import { instanceAt, instancesSharing, updateInstance } from "$lib/stores/instance.svelte";
 	import { persistedState } from "$lib/stores/persisted.svelte";
 	import type { QueueItem } from "$lib/rigby/stores.svelte";
 	import type { Instance } from "$lib/types/instance";
@@ -55,9 +55,6 @@
 	const finishedList = $derived(finished.filter((item) => item !== featured));
 	const currentPercent = $derived(Math.round(current?.progress?.percent ?? 0));
 
-	const instanceAt = (path: string) =>
-		Object.values(instanceMap.value).find((instance) => instance?.path === path);
-
 	const repoMods = createRepoModsQuery(() => [
 		...new Set(items.flatMap((item) => item.mod?.modId ?? [])),
 	]);
@@ -80,14 +77,16 @@
 			return;
 		}
 		restoreQueue.remove(item.id);
-		if (instance) updateInstance(instance.id, { state: { type: "prepared" } });
+		for (const { id } of instancesSharing(item.outDir)) {
+			updateInstance(id, { state: { type: "prepared" } });
+		}
 	}
 
 	async function confirmCancel(mode: DeleteMode) {
 		if (!cancelling) return;
 		await deleteInstance(cancelling.instance, mode);
-		// A failed download already left the instance "prepared", which deleteInstance doesn't cancel.
-		restoreQueue.remove(cancelling.item.id);
+		// deleteInstance leaves a failed download, and one that other instances use too.
+		await restoreQueue.cancel(cancelling.item.outDir);
 		cancelling = undefined;
 	}
 </script>
@@ -253,6 +252,6 @@
 
 <DeleteInstanceDialog
 	bind:open={confirmOpen}
-	instanceName={cancelling?.instance.label ?? ""}
+	instance={cancelling?.instance}
 	onconfirm={confirmCancel}
 />

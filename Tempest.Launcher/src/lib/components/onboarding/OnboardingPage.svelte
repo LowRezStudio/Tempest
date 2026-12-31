@@ -200,7 +200,8 @@
 	}
 
 	function importFolders() {
-		importedPaths.push(...folderImport.import().map((instance) => instance.path));
+		importedPaths.push(...folderImport.chosen.map((folder) => folder.path));
+		folderImport.import();
 	}
 
 	function getDownloadBasePath(): Promise<string> {

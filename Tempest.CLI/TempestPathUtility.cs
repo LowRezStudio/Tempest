@@ -56,8 +56,9 @@ public static class TempestPathUtility
     public static string GetLocalKeysDirectory(string resolvedGame) =>
         Path.Combine(resolvedGame, ".tempest", "keys");
 
-    public static string GetLocalModsDirectory(string resolvedGame) =>
-        Path.Combine(resolvedGame, ".tempest", "mods");
+    /// <param name="modsRoot">See <see cref="Mods.GameInstances.ModsRoot"/></param>
+    public static string GetLocalModsDirectory(string modsRoot) =>
+        Path.Combine(modsRoot, ".tempest", "mods");
 
     public static string GetLocalV2ModDirectory(string resolvedGame, string modId) =>
         Path.Combine(resolvedGame, ".tempest", "v2", "mods", modId);
@@ -83,14 +84,17 @@ public static class TempestPathUtility
     public static string GetLocalV1BackupPath(string resolvedGame, string fileName) =>
         Path.Combine(resolvedGame, ".tempest", "v1", "backup", fileName);
 
-    public static string GetLocalV3Directory(string resolvedGame) =>
-        Path.Combine(resolvedGame, ".tempest", "v3");
+    /// <param name="modsRoot">See <see cref="Mods.GameInstances.ModsRoot"/></param>
+    public static string GetLocalV3Directory(string modsRoot) =>
+        Path.Combine(modsRoot, ".tempest", "v3");
 
-    public static string GetLocalV3ManifestPath(string resolvedGame) =>
-        Path.Combine(resolvedGame, ".tempest", "v3", "manifest.json");
+    /// <inheritdoc cref="GetLocalV3Directory"/>
+    public static string GetLocalV3ManifestPath(string modsRoot) =>
+        Path.Combine(modsRoot, ".tempest", "v3", "manifest.json");
 
-    public static string GetLocalV3PlanPath(string resolvedGame) =>
-        Path.Combine(resolvedGame, ".tempest", "v3", "plan.json");
+    /// <inheritdoc cref="GetLocalV3Directory"/>
+    public static string GetLocalV3PlanPath(string modsRoot) =>
+        Path.Combine(modsRoot, ".tempest", "v3", "plan.json");
 
     /// <summary>Directory holding a mod's extracted package contents: shared store for V3,
     /// <c>.tempest/v2/mods/&lt;id&gt;</c> for V2, <c>.tempest/v1/mods/&lt;id&gt;</c> for V1.</summary>

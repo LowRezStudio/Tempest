@@ -1,7 +1,7 @@
 import { beginModCommand } from "$lib/mods/pendingInstalls.svelte";
 import { fetch as httpFetch, invoke, listen } from "$lib/platform/api";
 import { getQueryClient } from "$lib/queries/client";
-import { instanceMap, updateInstance } from "$lib/stores/instance.svelte";
+import { instanceAt, updateInstance } from "$lib/stores/instance.svelte";
 import { appendProcessLogs } from "$lib/stores/processes.svelte";
 import { modRepositoryURL } from "$lib/stores/settings.svelte";
 import { reportAntivirusBlocks } from "./antivirus.svelte";
@@ -348,15 +348,6 @@ async function executeModCommand(
 	}
 }
 
-const normalizePath = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
-
-const instanceForGamePath = (gamePath: string) => {
-	const target = normalizePath(gamePath);
-	return Object.values(instanceMap.value).find(
-		(i) => i?.path && normalizePath(i.path) === target,
-	);
-};
-
 export const installMod = (
 	gamePath: string,
 	modFile: string,
@@ -368,7 +359,7 @@ export const installMod = (
 	priority?: "above" | "below",
 ): Promise<ModInstallResult> => {
 	const args = ["mod", "install", gamePath, modFile];
-	if (instanceForGamePath(gamePath)?.modStorageFormat === "v2") args.push("--loader", "v2");
+	if (instanceAt(gamePath)?.modStorageFormat === "v2") args.push("--loader", "v2");
 	if (replace) args.push("--replace");
 	if (priority) args.push("--priority", priority);
 	if (defer) args.push("--defer");
@@ -458,7 +449,7 @@ export const migrateMods = async (
 			const parsed = JSON.parse(res.stdout) as ModMigrationResult;
 			successful = parsed.Success;
 			// Later installs follow the instance's format, so it has to move along with its mods.
-			const instance = instanceForGamePath(gamePath);
+			const instance = instanceAt(gamePath);
 			if (successful && instance) updateInstance(instance.id, { modStorageFormat: to });
 			return parsed;
 		} catch (error) {

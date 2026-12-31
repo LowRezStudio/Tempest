@@ -73,11 +73,11 @@ public static class V3Resolver
     }
 
     /// <summary>True when <c>.tempest/v3/manifest.json</c> exists and lists at least one redirected file.</summary>
-    public static bool HasActiveManifest(string resolvedGame)
+    public static bool HasActiveManifest(string modsRoot)
     {
         try
         {
-            var path = TempestPathUtility.GetLocalV3ManifestPath(resolvedGame);
+            var path = TempestPathUtility.GetLocalV3ManifestPath(modsRoot);
             if (!File.Exists(path)) return false;
             using var doc = JsonDocument.Parse(File.ReadAllText(path));
             return doc.RootElement.TryGetProperty("files", out var files)
@@ -91,12 +91,12 @@ public static class V3Resolver
     }
 
     /// <summary>Read <c>.tempest/v3/manifest.json</c> as a case-insensitive map of game-relative path -> absolute target file path.</summary>
-    public static Dictionary<string, string> ReadManifestTargets(string resolvedGame)
+    public static Dictionary<string, string> ReadManifestTargets(string modsRoot)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            var path = TempestPathUtility.GetLocalV3ManifestPath(resolvedGame);
+            var path = TempestPathUtility.GetLocalV3ManifestPath(modsRoot);
             if (!File.Exists(path)) return result;
             using var doc = JsonDocument.Parse(File.ReadAllText(path));
             if (!doc.RootElement.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array)
@@ -127,10 +127,11 @@ public static class V3Resolver
         try
         {
             var resolvedGame = GameFolderResolver.Resolve(gamePath);
-            var v3Dir = TempestPathUtility.GetLocalV3Directory(resolvedGame);
-            var planPath = TempestPathUtility.GetLocalV3PlanPath(resolvedGame);
+            var modsRoot = GameInstances.ModsRoot(gamePath);
+            var v3Dir = TempestPathUtility.GetLocalV3Directory(modsRoot);
+            var planPath = TempestPathUtility.GetLocalV3PlanPath(modsRoot);
             var cacheDir = TempestPathUtility.GetGlobalV3CacheDirectory();
-            var previousTargets = ReadManifestTargets(resolvedGame).Values.ToList();
+            var previousTargets = ReadManifestTargets(modsRoot).Values.ToList();
             Directory.CreateDirectory(v3Dir);
 
             var mods = installedMods ?? (File.Exists(ModCommands.GetMetadataPath(gamePath)) ? ModCommands.LoadMetadata(gamePath) : []);
@@ -163,6 +164,10 @@ public static class V3Resolver
             }
 
             if (report.Errors.Count > 0) return report;
+
+            // Tempest Scripting reads the mod list from the game folder: redirect it to this instance's.
+            if (modsRoot != resolvedGame && planMods.Count > 0)
+                planMods.Add(new PlanMod("tempest", "Tempest", "", modsRoot, [new PlanEntry("file", ".tempest/mods/mods.json", ModCommands.GetMetadataPath(gamePath))]));
 
             var ram = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
             const long GiB = 1L << 30;
@@ -254,13 +259,13 @@ public static class V3Resolver
             }
             if (report.Errors.Count == 0 && previousTargets.Count > 0)
             {
-                var currentTargets = new HashSet<string>(ReadManifestTargets(resolvedGame).Values, StringComparer.OrdinalIgnoreCase);
+                var currentTargets = new HashSet<string>(ReadManifestTargets(modsRoot).Values, StringComparer.OrdinalIgnoreCase);
                 var cachePrefix = Path.EndsInDirectorySeparator(cacheDir) ? cacheDir : cacheDir + Path.DirectorySeparatorChar;
                 var dropped = previousTargets
                     .Where(p => p.StartsWith(cachePrefix, StringComparison.OrdinalIgnoreCase) && !currentTargets.Contains(p))
                     .ToList();
                 if (dropped.Count > 0)
-                    await ModStore.PruneUnreferencedCachePathsAsync(dropped, resolvedGame);
+                    await ModStore.PruneUnreferencedCachePathsAsync(dropped, modsRoot);
             }
         }
         catch (Exception ex)

@@ -30,6 +30,7 @@
 	import { deleteInstance } from "$lib/core/instance-delete";
 	import { manifestIdOf, runSetup, verifyFiles } from "$lib/core/instance-maintenance";
 	import versions from "$lib/data/versions.json";
+	import { isGameRunning } from "$lib/mods/installQueue.svelte";
 	import { relativeDate } from "$lib/mods/listing";
 	import { pendingInstalls } from "$lib/mods/pendingInstalls.svelte";
 	import { m } from "$lib/paraglide/messages";
@@ -40,7 +41,11 @@
 	import { createMigrateModsMutation, createModsQuery } from "$lib/queries/mods";
 	import { WIKI_BASE_URL } from "$lib/rigby/constants";
 	import { openEpicLogin } from "$lib/stores/epic.svelte";
-	import { updateInstance } from "$lib/stores/instance.svelte";
+	import {
+		instancesSharing,
+		sharesGameFolder,
+		updateInstance,
+	} from "$lib/stores/instance.svelte";
 	import { loginServers } from "$lib/stores/login-servers.svelte";
 	import { addToast } from "$lib/stores/ui.svelte";
 	import {
@@ -54,6 +59,7 @@
 	} from "$lib/types/instance";
 	import { parseArgs } from "$lib/utils/args";
 	import { getContrastColor, getInstanceColor } from "$lib/utils/color";
+	import { gameFolderOf } from "$lib/utils/gameFolder";
 	import { patchOf } from "$lib/utils/versions";
 
 	interface Props {
@@ -141,7 +147,7 @@
 	function syncFromInstance() {
 		editName = instance.label;
 		editVersion = instance.version || "";
-		editPath = instance.path;
+		editPath = gameFolderOf(instance.path);
 		editPlatform = instance.launchOptions?.platform ?? "Win64";
 		editArgsText = (instance.launchOptions?.args ?? []).join(" ");
 		editLoginServerId = instance.launchOptions?.loginServerId ?? "";
@@ -168,13 +174,17 @@
 			: { provider: editAuth };
 	}
 
+	// The field shows the game folder; an added instance keeps its own folder inside it.
+	const pathIn = (gameFolder: string) =>
+		gameFolder && gameFolder + instance.path.slice(gameFolderOf(instance.path).length);
+
 	function buildUpdates() {
 		const auth = instanceAuth();
 		const args = parseArgs(editArgsText);
 		return {
 			label: editName.trim() || instance.label,
 			version: editVersion.trim(),
-			path: editPath,
+			path: pathIn(editPath),
 			color: editColor,
 			launchOptions: {
 				...instance.launchOptions,
@@ -258,7 +268,7 @@
 		}
 	});
 
-	const modsQuery = createModsQuery(() => editPath);
+	const modsQuery = createModsQuery(() => pathIn(editPath));
 	const mods = $derived(modsQuery.data ?? []);
 	const enabledMods = $derived(mods.filter((mod) => mod.Enabled).length);
 	const unmigratedV2Count = $derived(
@@ -343,7 +353,9 @@
 
 	const phase = $derived(instance.state.type);
 	// Both write into the game folder, so neither while it is in use.
-	const maintenanceBlocked = $derived(isRunning || phase !== "prepared");
+	const maintenanceBlocked = $derived(
+		instancesSharing(instance.path).some((i) => isGameRunning(i.path)) || phase !== "prepared",
+	);
 	const canVerify = $derived(!!(instance.path && manifestIdOf(instance)));
 
 	function handleSetup() {
@@ -791,7 +803,9 @@
 					>
 						{#each modStorageFormats as format (format)}
 							{@const active = activeModStorage === format}
-							{@const disabled = isMigrating || isRunning || phase !== "prepared"}
+							{@const blocked = format === "v2" && sharesGameFolder(instance.path)}
+							{@const disabled =
+								isMigrating || isRunning || phase !== "prepared" || blocked}
 							<button
 								type="button"
 								role="radio"
@@ -822,7 +836,9 @@
 										{modStorageLabels[format].title()}
 									</span>
 									<span class="text-base-content/60 block text-xs">
-										{modStorageLabels[format].hint()}
+										{blocked
+											? m.instance_mod_storage_v2_shared()
+											: modStorageLabels[format].hint()}
 									</span>
 								</span>
 								<Check
@@ -956,6 +972,6 @@
 
 <DeleteInstanceDialog
 	bind:open={removeOpen}
-	instanceName={instance.label}
+	{instance}
 	onconfirm={(mode) => deleteInstance(instance, mode)}
 />

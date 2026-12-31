@@ -72,7 +72,9 @@
 	bind:open={serverModsDialogStore.value.open}
 	serverName={serverModsDialogStore.value.serverName}
 	steps={serverModsDialogStore.value.steps}
-	onconfirm={(steps) => resolveServerMods(steps)}
+	separable={serverModsDialogStore.value.separable}
+	otherName={serverModsDialogStore.value.otherName}
+	onconfirm={(choice) => resolveServerMods(choice)}
 	oncancel={() => resolveServerMods(null)}
 />
 <UpdateDialog />

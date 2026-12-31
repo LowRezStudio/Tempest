@@ -16,6 +16,7 @@ namespace Tempest.CLI.Mods;
 [JsonSerializable(typeof(ModMigrationResult))]
 [JsonSerializable(typeof(ModV3StatusResult))]
 [JsonSerializable(typeof(ModStorePruneResult))]
+[JsonSerializable(typeof(InstanceResult))]
 [JsonSerializable(typeof(List<ModRecord>))]
 [JsonSerializable(typeof(ModDependency))]
 [JsonSerializable(typeof(List<ModDependency>))]

@@ -27,6 +27,7 @@ import { fastStartupDisableList, fastStartupEnableList } from "./faststart";
 import { watchModsNotLoaded } from "./modsNotLoaded";
 import { launchArgs } from "./presets";
 import type { GameLogFolders } from "$ipc/contract";
+import type { PlayInstead } from "$lib/mods/serverMods.svelte";
 import type { Instance } from "$lib/types/instance";
 import type { LoginServer } from "$lib/types/login-server";
 import type { Process } from "$lib/types/process";
@@ -192,14 +193,16 @@ export const restoreRunningGames = async () => {
  * Gets a game ticket, once the instance has the mods the server asks for.
  * @param instance - Instance being launched.
  * @param server - Its login server.
+ * @param playInstead - Starts another instance when the player plays from that one instead.
  * @returns The game's arguments for the sign-in, or null when the launch cannot go on.
  */
 const riftTicketArgs = async (
 	instance: Instance,
 	server: LoginServer,
+	playInstead: PlayInstead,
 ): Promise<string[] | null> => {
 	for (;;) {
-		const prepared = await prepareServerMods(instance, server);
+		const prepared = await prepareServerMods(instance, server, playInstead);
 		if (!prepared.ready) return null;
 		const answer = await invoke("rift-auth:launch-args", {
 			serverUrl: server.baseUrl,
@@ -214,7 +217,9 @@ const riftTicketArgs = async (
 			return null;
 		}
 		if (!("modsRefused" in answer)) return answer;
-		if (!(await settleModsRefusal(instance, server, answer.modsRefused))) return null;
+		if (!(await settleModsRefusal(instance, server, answer.modsRefused, playInstead))) {
+			return null;
+		}
 	}
 };
 
@@ -234,14 +239,15 @@ const startGame = async (instance: Instance, noDlls: boolean, wait: () => Promis
 	// A Steam launch just tells the client to use its Steam session; Epic gets a
 	// one-time exchange code; Rift ticket servers get a one-time game ticket.
 	let authArgs: string[] = [];
+	const playInstead: PlayInstead = (other) => launchGame(other, { noDlls });
 	do {
 		await wait();
 		if (usesRiftTicket && loginServer) {
-			const ticketArgs = await riftTicketArgs(instance, loginServer);
+			const ticketArgs = await riftTicketArgs(instance, loginServer, playInstead);
 			if (!ticketArgs) return;
 			authArgs = ticketArgs;
 		} else if (loginServerSelected && loginServer?.rift) {
-			if (!(await prepareServerMods(instance, loginServer)).ready) return;
+			if (!(await prepareServerMods(instance, loginServer, playInstead)).ready) return;
 		} else if (!loginServerSelected && options.auth?.provider === "steam") {
 			authArgs = ["-steam"];
 		} else if (!loginServerSelected && options.auth?.provider === "epic") {

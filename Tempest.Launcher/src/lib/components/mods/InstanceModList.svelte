@@ -39,6 +39,7 @@
 		createRepoVersionCountsQuery,
 		prefetchRepoDiscover,
 	} from "$lib/queries/repo";
+	import { sharesGameFolder } from "$lib/stores/instance.svelte";
 	import { addToast } from "$lib/stores/ui.svelte";
 	import { createReorderable } from "$lib/utils/reorder.svelte";
 	import InstalledModRow from "./InstalledModRow.svelte";
@@ -442,14 +443,16 @@
 			</p>
 			<p class="text-base-content/40 mt-2 text-center text-xs">
 				{m.mods_downgrade_hint()}
-				<button
-					class="link hover:text-base-content disabled:no-underline disabled:opacity-60"
-					title={m.mods_downgrade_tooltip()}
-					disabled={isMigrating || isRunning}
-					onclick={() => runMigration("v2")}
-				>
-					{m.mods_downgrade_action()}
-				</button>
+				{#if !sharesGameFolder(gamePath)}
+					<button
+						class="link hover:text-base-content disabled:no-underline disabled:opacity-60"
+						title={m.mods_downgrade_tooltip()}
+						disabled={isMigrating || isRunning}
+						onclick={() => runMigration("v2")}
+					>
+						{m.mods_downgrade_action()}
+					</button>
+				{/if}
 			</p>
 		{/if}
 		{#if isReady}

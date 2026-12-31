@@ -23,6 +23,7 @@
 	import { processesList } from "$lib/stores/processes.svelte";
 	import { addToast } from "$lib/stores/ui.svelte";
 	import { getContrastColor, getInstanceColor } from "$lib/utils/color";
+	import { gameFolderOf } from "$lib/utils/gameFolder";
 	import { patchSummary } from "$lib/utils/versions";
 	import InstanceMenu from "./InstanceMenu.svelte";
 	import InstanceSessionControls from "./InstanceSessionControls.svelte";
@@ -45,10 +46,10 @@
 	const contrast = $derived(getContrastColor(color));
 	const summary = $derived(patchSummary(instance));
 
+	const gameFolder = $derived(gameFolderOf(instance.path));
+
 	const download = $derived(
-		queueItems.value.find(
-			(item) => item.outDir === instance.path && item.status !== "complete",
-		),
+		queueItems.value.find((item) => item.outDir === gameFolder && item.status !== "complete"),
 	);
 	const percent = $derived(Math.round(download?.progress?.percent ?? 0));
 
@@ -187,9 +188,9 @@
 					>{download.error}</span
 				>
 			{/if}
-			<span class="hidden min-w-0 items-center gap-1 @2xl:flex" title={instance.path}>
+			<span class="hidden min-w-0 items-center gap-1 @2xl:flex" title={gameFolder}>
 				<FolderOpen size={12} class="shrink-0" />
-				<span class="truncate">{instance.path}</span>
+				<span class="truncate">{gameFolder}</span>
 			</span>
 		</div>
 	</div>

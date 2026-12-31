@@ -5,6 +5,7 @@
 	import { queueItems } from "$lib/rigby/stores.svelte";
 	import { processesList } from "$lib/stores/processes.svelte";
 	import { getContrastColor, getInstanceColor } from "$lib/utils/color";
+	import { gameFolderOf } from "$lib/utils/gameFolder";
 	import type { Instance } from "$lib/types/instance";
 
 	interface Props {
@@ -21,7 +22,7 @@
 	const running = $derived(processesList.value.some((p) => p.instance.id === instance.id));
 	const download = $derived(
 		queueItems.value.find(
-			(item) => item.outDir === instance.path && item.status !== "complete",
+			(item) => item.outDir === gameFolderOf(instance.path) && item.status !== "complete",
 		),
 	);
 

@@ -14,7 +14,6 @@ public static class ModV3Migrator
 {
     public static ModV3StatusResult GetStatus(string gamePath)
     {
-        var resolvedGame = GameFolderResolver.Resolve(gamePath);
         var mods = File.Exists(ModCommands.GetMetadataPath(gamePath))
             ? ModCommands.LoadMetadata(gamePath)
             : [];
@@ -35,7 +34,7 @@ public static class ModV3Migrator
             V2Count = v2,
             V3Count = v3,
             CanMigrate = v2 > 0,
-            ManifestFiles = V3Resolver.ReadManifestTargets(resolvedGame).Count,
+            ManifestFiles = V3Resolver.ReadManifestTargets(GameInstances.ModsRoot(gamePath)).Count,
             StoreDirectory = TempestPathUtility.GetGlobalModStoreDirectory(),
         };
     }

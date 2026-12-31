@@ -16,18 +16,17 @@
 	import { open as openDialog, join, platform } from "$lib/platform/api";
 	import { RIGBY_BASE_URL, RIGBY_MANIFEST_URL_TEMPLATE } from "$lib/rigby/constants";
 	import { restoreQueue } from "$lib/rigby/restore-queue";
-	import { addInstance } from "$lib/stores/instance.svelte";
+	import {
+		addInstance,
+		freeLabel,
+		instanceAt,
+		preparedInstances,
+	} from "$lib/stores/instance.svelte";
 	import { defaultInstancePath } from "$lib/stores/settings.svelte";
 	import { instanceWizardTab } from "$lib/stores/ui.svelte";
+	import { gameFolderOf } from "$lib/utils/gameFolder";
 	import { downloadablePatches } from "$lib/utils/versions";
-	import {
-		authFor,
-		findExistingInstance,
-		FolderImport,
-		freeLabel,
-		newInstance,
-		type LoginMethod,
-	} from "./folder-import.svelte";
+	import { authFor, FolderImport, newInstance, type LoginMethod } from "./folder-import.svelte";
 	import FolderImportPanel from "./FolderImportPanel.svelte";
 	import LoginMethodPicker from "./LoginMethodPicker.svelte";
 	import PatchPicker from "./PatchPicker.svelte";
@@ -70,6 +69,12 @@
 
 	const downloadPatch = $derived(versions.find((v) => v.id === downloadId));
 	const patch = $derived(mode === "download" ? downloadPatch : importer.patch);
+	const defaultName = $derived.by(() => {
+		if (mode === "folder" && importer.single && importer.again) {
+			return importer.label(importer.single, patch);
+		}
+		return patch ? freeLabel(patch.name) : m.wizard_name_placeholder();
+	});
 
 	const appId = $derived(patch?.appId ?? 444090);
 	const isPts = $derived(
@@ -97,7 +102,7 @@
 		for (let n = 1; ; n++) {
 			const folder = n === 1 ? version : `${version} (${n})`;
 			const path = base ? await join(base, folder) : `/instances/${folder}`;
-			if (!findExistingInstance(path)) return { path, copy: n > 1 };
+			if (!instanceAt(path)) return { path, copy: n > 1 };
 		}
 	}
 
@@ -115,6 +120,16 @@
 			stale = true;
 		};
 	});
+
+	const owned = $derived(
+		downloadPatch && preparedInstances.value.find((i) => i.version === downloadPatch.version),
+	);
+
+	function useOwnedFiles() {
+		if (!owned) return;
+		importer.add([{ path: gameFolderOf(owned.path) }]);
+		mode = "folder";
+	}
 
 	async function browseInstallFolder() {
 		const path = await openDialog({
@@ -247,7 +262,7 @@
 				<input
 					type="text"
 					class="input input-sm w-full"
-					placeholder={patch ? freeLabel(patch.name) : m.wizard_name_placeholder()}
+					placeholder={defaultName}
 					bind:value={name}
 				/>
 			</label>
@@ -285,6 +300,12 @@
 						{installTarget.copy
 							? m.wizard_installs_copy_to({ path: installTarget.path })
 							: m.wizard_installs_to({ path: installTarget.path })}
+						{#if owned}
+							·
+							<button type="button" class="link" onclick={useOwnedFiles}>
+								{m.wizard_use_same_files({ name: owned.label })}
+							</button>
+						{/if}
 					</p>
 				{/if}
 			{/if}

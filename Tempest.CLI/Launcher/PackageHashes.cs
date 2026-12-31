@@ -35,7 +35,7 @@ internal static class PackageHashes
         if (modFiles.Count == 0) return [];
 
         var resolvedGame = GameFolderResolver.Resolve(gamePath);
-        var v3Targets = V3Resolver.ReadManifestTargets(resolvedGame);
+        var v3Targets = V3Resolver.ReadManifestTargets(GameInstances.ModsRoot(gamePath));
         var table = ReadTable(exePath);
         var patches = new List<Patch>();
         foreach (var file in modFiles)
@@ -137,7 +137,8 @@ internal static class PackageHashes
     /// </summary>
     public static void ApplyToRunning(string gamePath, IEnumerable<string> files)
     {
-        if (!OperatingSystem.IsWindows()) return;
+        // The running game may be another instance, whose files these are not.
+        if (!OperatingSystem.IsWindows() || GameInstances.IsShared(gamePath)) return;
         var existing = files.Distinct(StringComparer.OrdinalIgnoreCase).Where(File.Exists).ToList();
         if (existing.Count == 0) return;
         var resolvedGame = GameFolderResolver.Resolve(gamePath);

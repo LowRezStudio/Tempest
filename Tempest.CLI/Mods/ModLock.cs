@@ -1,7 +1,7 @@
 namespace Tempest.CLI.Mods;
 
 /// <summary>
-/// Serialises changes to one game folder's mods across CLI processes: the launcher runs several
+/// Serialises changes to one instance's mods across CLI processes: the launcher runs several
 /// installs at once, and each reads and rewrites mods.json, game files and INIs. Held as an
 /// exclusive handle on <c>.tempest/mods/mods.lock</c>, which the OS releases if the process dies.
 /// Not re-entrant across instances: one process takes it through a single <see cref="ModLock"/>.
@@ -26,7 +26,7 @@ public sealed class ModLock(string gamePath, bool readOnly = false) : IDisposabl
     public async Task EnterAsync()
     {
         if (_handle != null) return;
-        var path = Path.Combine(TempestPathUtility.GetLocalModsDirectory(GameFolderResolver.Resolve(gamePath)), "mods.lock");
+        var path = Path.Combine(TempestPathUtility.GetLocalModsDirectory(GameInstances.ModsRoot(gamePath)), "mods.lock");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var deadline = DateTime.UtcNow + Timeout;
         while (true)

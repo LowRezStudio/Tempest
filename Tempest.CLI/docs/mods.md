@@ -32,6 +32,16 @@ localization files and JSON patches (`.jsonpatch`, `deltas/<path>.json`).
 
 `mod v3-status`, `mod v3-resolve` and `mod store-prune` report, rebuild and clean up.
 
+**Several instances of one game folder** (`Mods/GameInstances.cs`): the first keeps its mods in the game
+folder's `.tempest`. `tempest instance add <game> [--empty]` makes another one in
+`<game>/.tempest/instances/<id>`, with a `.tempest` of its own (`mods.json`, `mods.lock`, `v3/`), and
+prints that path; every command takes it as the instance's path. `GameInstances.ModsRoot` gives the folder
+with the instance's mods, `GameFolderResolver.Resolve` the game folder. They all load by V3 only, because
+V2 changes files they share: V2 and V1 installs, `migrate --to v2` and `instance add` next to such mods are
+refused. The manifest of an added instance also redirects `.tempest/mods/mods.json` to its own, which is
+where Tempest Scripting looks for its mods. Mod settings (`ChaosGame/Config/mods/`) and trusted keys belong
+to the game folder, so all its instances use the same.
+
 More than one Tempest can change a game's mods: the launcher's, a standalone CLI, the one in the Studio.
 One that does not know a field of `mods.json` drops it when it saves. Raise
 `ModRecord.CurrentMetadataVersion` when that would break mods: a CLI with a lower one only lists them

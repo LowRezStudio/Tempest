@@ -14,6 +14,7 @@ app.Add<MarshalCommands>("marshal");
 app.Add<BuildCommands>("build");
 app.Add<RigbyCommands>("rigby");
 app.Add<ModCommands>("mod");
+app.Add<InstanceCommands>("instance");
 app.Add<ServerCommands>("server");
 
 if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))

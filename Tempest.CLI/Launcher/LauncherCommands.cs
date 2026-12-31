@@ -78,13 +78,14 @@ internal class LauncherCommands
         // Files mods change through deltas are rebuilt from the enabled set when it changed
         // (a mod disabled just now, a game file replaced since); a size and write-time check otherwise.
         var resolvedGameForLaunch = GameFolderResolver.Resolve(path);
+        var modsRoot = GameInstances.ModsRoot(path);
         var launchMods = File.Exists(ModCommands.GetMetadataPath(path)) ? ModCommands.LoadMetadata(path) : [];
         if (launchMods.Any(m => string.Equals(m.Kind, "V2", StringComparison.OrdinalIgnoreCase) && !m.IsV3))
         {
             using var modLock = await ModLock.AcquireAsync(path);
             await DeltaResolver.ResolveAndReportAsync(path);
         }
-        if (launchMods.Any(m => m.IsV3) || File.Exists(TempestPathUtility.GetLocalV3ManifestPath(resolvedGameForLaunch)))
+        if (launchMods.Any(m => m.IsV3) || File.Exists(TempestPathUtility.GetLocalV3ManifestPath(modsRoot)))
         {
             using var modLock = await ModLock.AcquireAsync(path);
             await V3Resolver.ResolveAndReportAsync(path, installedMods: launchMods);
@@ -164,13 +165,13 @@ internal class LauncherCommands
         // V3 runtime modloader: inject before the executable's entry point runs so
         // Win32 filesystem redirection is active for the very first file open.
         var modLoaderPath = ModLoader.GetDllPath(ModLoader.SidecarDirectory, is64Bit);
-        var hasV3Files = !isServer && V3Resolver.HasActiveManifest(resolvedGameForLaunch);
+        var hasV3Files = !isServer && V3Resolver.HasActiveManifest(modsRoot);
         var notLoaded = ModLoader.NotLoadedReason(hasV3Files, noDlls, File.Exists(modLoaderPath));
         if (notLoaded != null) ModLoader.ReportNotLoaded(notLoaded);
         var useModLoader = hasV3Files && notLoaded == null;
         if (useModLoader)
         {
-            var manifestPath = TempestPathUtility.GetLocalV3ManifestPath(resolvedGameForLaunch);
+            var manifestPath = TempestPathUtility.GetLocalV3ManifestPath(modsRoot);
             process.StartInfo.Environment["TEMPEST_V3_GAME_ROOT"] = OperatingSystem.IsWindows()
                 ? resolvedGameForLaunch
                 : ToWinePath(resolvedGameForLaunch);
@@ -180,7 +181,7 @@ internal class LauncherCommands
         }
 
         var modDlls = useModLoader
-            ? ModLoader.DllsNextTo(exePath, resolvedGameForLaunch, V3Resolver.ReadManifestTargets(resolvedGameForLaunch))
+            ? ModLoader.DllsNextTo(exePath, resolvedGameForLaunch, V3Resolver.ReadManifestTargets(modsRoot))
             : [];
         if (useModLoader && OperatingSystem.IsWindows())
         {

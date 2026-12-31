@@ -9,6 +9,7 @@ import { pipeline } from "node:stream/promises";
 import { app, BrowserWindow, dialog, net, shell } from "electron";
 import { handle } from "./ipc/handle.js";
 import { parseManifest, readPackageManifest } from "./modPackage.js";
+import { resolveGameFolder } from "./platforms.js";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 
 function toBuffer(data: Uint8Array): Buffer {
@@ -251,9 +252,15 @@ handle("mods:has-dlls", async (_event, { gamePath, modId, storePath }) => {
 	}
 });
 
+// In the game folder, so every instance of it reads the same file.
+async function modConfigFile(gamePath: string, modId: string): Promise<string> {
+	const game = (await resolveGameFolder(gamePath)) ?? gamePath;
+	return path.join(game, "ChaosGame", "Config", "mods", `${modId}.toml`);
+}
+
 handle("mods:read-config", async (_event, { gamePath, modId }) => {
 	if (!safeSegment.test(modId)) return null;
-	const configFile = path.join(gamePath, "ChaosGame", "Config", "mods", `${modId}.toml`);
+	const configFile = await modConfigFile(gamePath, modId);
 	const info = await fs.promises.stat(configFile).catch(() => null);
 	if (!info?.isFile()) return null;
 	return fs.promises.readFile(configFile, "utf8");
@@ -264,7 +271,7 @@ handle("mods:write-config", async (_event, { gamePath, modId, text }) => {
 	if (Buffer.byteLength(text, "utf8") > 1024 * 1024) {
 		throw new Error("Config files must be smaller than 1 MB");
 	}
-	const configFile = path.join(gamePath, "ChaosGame", "Config", "mods", `${modId}.toml`);
+	const configFile = await modConfigFile(gamePath, modId);
 	const info = await fs.promises.lstat(configFile).catch(() => null);
 	if (!info?.isFile()) throw new Error("This mod config file no longer exists");
 	await fs.promises.writeFile(configFile, text, "utf8");

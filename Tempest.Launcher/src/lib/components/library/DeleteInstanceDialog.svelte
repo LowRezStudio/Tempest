@@ -2,37 +2,60 @@
 	import { ListX, PackageX, Trash } from "@lucide/svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import { m } from "$lib/paraglide/messages";
+	import { instancesSharing } from "$lib/stores/instance.svelte";
+	import { isAddedInstance } from "$lib/utils/gameFolder";
+	import type { Instance } from "$lib/types/instance";
 
 	export type DeleteMode = "library" | "library_mods" | "delete";
 
 	interface Props {
 		open: boolean;
-		instanceName: string;
+		instance?: Instance;
 		onconfirm: (mode: DeleteMode) => Promise<void> | void;
 	}
 
-	let { open = $bindable(), instanceName, onconfirm }: Props = $props();
+	let { open = $bindable(), instance, onconfirm }: Props = $props();
 
-	const options = [
+	const instanceName = $derived(instance?.label ?? "");
+	const others = $derived(
+		instance ? instancesSharing(instance.path).filter((i) => i.id !== instance.id) : [],
+	);
+	// Nothing would lead back to the mods of an added instance, so they always go with it.
+	const added = $derived(!!instance && isAddedInstance(instance.path));
+
+	const options = $derived([
+		...(added
+			? []
+			: [
+					{
+						mode: "library" as const,
+						icon: ListX,
+						title: m.delete_option_library(),
+						hint: m.delete_option_library_hint(),
+					},
+				]),
 		{
-			mode: "library",
-			icon: ListX,
-			title: m.delete_option_library,
-			hint: m.delete_option_library_hint,
-		},
-		{
-			mode: "library_mods",
+			mode: "library_mods" as const,
 			icon: PackageX,
-			title: m.delete_option_library_mods,
-			hint: m.delete_option_library_mods_hint,
+			title: m.delete_option_library_mods(),
+			hint:
+				others.length > 0
+					? m.delete_option_library_mods_shared()
+					: m.delete_option_library_mods_hint(),
 		},
 		{
-			mode: "delete",
+			mode: "delete" as const,
 			icon: Trash,
-			title: m.delete_option_delete,
-			hint: m.delete_option_delete_hint,
+			title: m.delete_option_delete(),
+			hint:
+				others.length > 0
+					? m.delete_option_delete_shared({
+							names: others.map((i) => i.label).join(", "),
+						})
+					: m.delete_option_delete_hint(),
+			disabled: others.length > 0,
 		},
-	] as const;
+	]);
 
 	let selected = $state<DeleteMode>("library");
 	let typed = $state("");
@@ -52,8 +75,8 @@
 	}
 
 	$effect(() => {
-		if (!open) {
-			selected = "library";
+		if (open) {
+			selected = added ? "library_mods" : "library";
 			typed = "";
 			isDeleting = false;
 		}
@@ -73,12 +96,13 @@
 			{@const danger = o.mode === "delete"}
 			<label
 				class={[
-					"bg-base-100 rounded-field flex cursor-pointer items-center gap-3 border p-3 transition-colors",
+					"bg-base-100 rounded-field flex items-center gap-3 border p-3 transition-colors",
+					o.disabled ? "opacity-60" : "cursor-pointer",
 					active
 						? danger
 							? "border-error ring-error/20 ring-2"
 							: "border-primary ring-primary/20 ring-2"
-						: "border-base-300 hover:border-primary/50",
+						: ["border-base-300", !o.disabled && "hover:border-primary/50"],
 				]}
 			>
 				<span
@@ -93,9 +117,9 @@
 				>
 				<span class="min-w-0 flex-1">
 					<span class={["block text-sm font-medium", danger && "text-error"]}
-						>{o.title()}</span
+						>{o.title}</span
 					>
-					<span class="text-base-content/60 block text-xs">{o.hint()}</span>
+					<span class="text-base-content/60 block text-xs">{o.hint}</span>
 				</span>
 				<input
 					type="radio"
@@ -103,7 +127,7 @@
 					class={["radio radio-sm shrink-0", danger ? "radio-error" : "radio-primary"]}
 					bind:group={selected}
 					value={o.mode}
-					disabled={isDeleting}
+					disabled={isDeleting || o.disabled}
 				/>
 			</label>
 		{/each}

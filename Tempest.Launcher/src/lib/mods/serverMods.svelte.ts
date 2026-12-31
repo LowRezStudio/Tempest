@@ -1,3 +1,6 @@
+import { goto } from "$app/navigation";
+import { page } from "$app/state";
+import { duplicateInstance } from "$lib/core/instance-duplicate";
 import { disableMod, listMods, removeMod } from "$lib/core/mods";
 import { enableModAsking, ModChangeCancelledError } from "$lib/mods/enable";
 import { isGameRunning } from "$lib/mods/installQueue.svelte";
@@ -7,7 +10,12 @@ import { m } from "$lib/paraglide/messages";
 import { invoke } from "$lib/platform/api";
 import { getQueryClient } from "$lib/queries/client";
 import { fetchRepoVersions } from "$lib/queries/repo";
-import { instanceMap } from "$lib/stores/instance.svelte";
+import {
+	freeLabel,
+	instanceMap,
+	instancesSharing,
+	updateInstance,
+} from "$lib/stores/instance.svelte";
 import { persistedJSON } from "$lib/stores/persisted.svelte";
 import { addToast } from "$lib/stores/ui.svelte";
 import { isServerCopy, planServerMods } from "$lib/utils/serverMods";
@@ -83,11 +91,24 @@ async function applyStep(gamePath: string, step: ServerModStep): Promise<boolean
 	}
 }
 
-// Asks once for all the changes, then makes them; false when the launch cannot go on.
+async function applySteps(gamePath: string, steps: ServerModStep[]): Promise<boolean> {
+	for (const step of steps) {
+		if (!(await applyStep(gamePath, step))) return false;
+	}
+	return true;
+}
+
+/** Starts another instance in place of the one being launched. */
+export type PlayInstead = (other: Instance) => Promise<void>;
+
+// Asks once for all the changes, then makes them; false when the launch cannot go on, also because
+// the server is played from another instance instead.
 async function changeMods(
 	instance: Instance,
 	server: LoginServer,
+	installed: ModRecord[],
 	steps: ServerModStep[],
+	playInstead: PlayInstead,
 ): Promise<boolean> {
 	if (isGameRunning(instance.path)) {
 		addToast({
@@ -97,12 +118,30 @@ async function changeMods(
 		});
 		return false;
 	}
-	const chosen = await confirmServerMods(server.name, steps);
+	const other = instancesSharing(instance.path).find(
+		(i) => i.id !== instance.id && i.launchOptions.loginServerId === server.id,
+	);
+	const chosen = await confirmServerMods({
+		serverName: server.name,
+		steps,
+		separable:
+			steps.some((step) => step.action === "disable" || step.action === "update") &&
+			(!!other || installed.every((mod) => mod.Loader === "V3")),
+		otherName: other?.label,
+	});
 	if (!chosen) return false;
-	for (const step of chosen) {
-		if (!(await applyStep(instance.path, step))) return false;
-	}
-	return true;
+	if (!chosen.separate) return applySteps(instance.path, chosen.steps);
+
+	const target =
+		other ??
+		(await duplicateInstance(instance, freeLabel(`${instance.label} (${server.name})`)));
+	updateInstance(instance.id, {
+		launchOptions: { ...instance.launchOptions, loginServerId: undefined },
+	});
+	if (page.url.pathname === `/instance/${instance.id}`) void goto(`/instance/${target.id}`);
+	// An instance that was already there asks for its own changes when it starts.
+	if (other || (await applySteps(target.path, chosen.steps))) await playInstead(target);
+	return false;
 }
 
 /**
@@ -110,11 +149,13 @@ async function changeMods(
  * or switch the ones that differ.
  * @param instance - The instance about to launch.
  * @param server - Its login server.
+ * @param playInstead - Called when the player leaves its mods alone and plays from another one.
  * @returns Whether the launch can go on, and the mods to report to the server.
  */
 export async function prepareServerMods(
 	instance: Instance,
 	server: LoginServer,
+	playInstead: PlayInstead,
 ): Promise<ServerModsOutcome> {
 	let required: ServerMod[] | null;
 	try {
@@ -133,7 +174,9 @@ export async function prepareServerMods(
 	let installed = await listMods(instance.path);
 	const steps = await plan(required, installed);
 	if (steps.length > 0) {
-		if (!(await changeMods(instance, server, steps))) return { ready: false };
+		if (!(await changeMods(instance, server, installed, steps, playInstead))) {
+			return { ready: false };
+		}
 		installed = await listMods(instance.path);
 		const left = await plan(required, installed);
 		if (left.length > 0) {
@@ -154,12 +197,14 @@ export async function prepareServerMods(
  * @param instance - The instance about to launch.
  * @param server - The login server that refused.
  * @param refusal - Its answer.
+ * @param playInstead - Called when the player leaves its mods alone and plays from another one.
  * @returns Whether asking for a ticket again makes sense.
  */
 export async function settleModsRefusal(
 	instance: Instance,
 	server: LoginServer,
 	refusal: RiftModsRefusal,
+	playInstead: PlayInstead,
 ): Promise<boolean> {
 	const ids = new Set(refusal.ids.map((id) => id.toLowerCase()));
 	const installed = refusal.kind === "not-allowed" ? await listMods(instance.path) : [];
@@ -171,7 +216,7 @@ export async function settleModsRefusal(
 			name: mod.Name,
 			version: mod.Version,
 		}));
-	if (steps.length > 0) return changeMods(instance, server, steps);
+	if (steps.length > 0) return changeMods(instance, server, installed, steps, playInstead);
 	addToast({
 		title: m.server_mods_title({ name: server.name }),
 		message: refusal.message,

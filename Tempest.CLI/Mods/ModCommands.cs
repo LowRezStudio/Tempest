@@ -12,8 +12,7 @@ internal class ModCommands
 {
     internal static string GetMetadataPath(string gamePath)
     {
-        var resolvedGame = GameFolderResolver.Resolve(gamePath);
-        var metadataDir = TempestPathUtility.GetLocalModsDirectory(resolvedGame);
+        var metadataDir = TempestPathUtility.GetLocalModsDirectory(GameInstances.ModsRoot(gamePath));
         Directory.CreateDirectory(metadataDir);
         return Path.Combine(metadataDir, "mods.json");
     }
@@ -346,13 +345,15 @@ internal class ModCommands
 
         var existing = File.Exists(GetMetadataPath(gamePath)) ? LoadMetadata(gamePath) : [];
         var hasUnmigratedV2 = existing.Any(m => string.Equals(m.Kind, "V2", StringComparison.OrdinalIgnoreCase) && !m.IsV3);
-        return InstallsAsV3(loader, hasUnmigratedV2, existing.Any(m => m.IsV3), Launcher.ModLoader.IsAvailable) ? new ModV3Installer() : new ModV2Installer();
+        var hasV3 = existing.Any(m => m.IsV3) || GameInstances.IsShared(gamePath);
+        return InstallsAsV3(loader, hasUnmigratedV2, hasV3, Launcher.ModLoader.IsAvailable) ? new ModV3Installer() : new ModV2Installer();
     }
 
     /// <summary>Installs one package under <paramref name="modLock"/> and records it; the install result is returned as is.</summary>
     internal static async Task<ModInstallResult> InstallOneAsync(string path, string modFile, bool replace, bool allowUntrusted, bool ignoreTempestVersion, ModLock modLock, bool defer = false, IModInstaller? installer = null, string? priority = null)
     {
-        installer ??= ModInstallerFactory.CreateForFile(modFile);
+        installer ??= ChooseInstallerForInstall(path, modFile, loader: null);
+        GameInstances.EnsureLeavesGameFilesAlone(path, installer);
         // Legacy packages have no checks to run ahead; deferring them only reports so.
         if (defer && installer is not (ModV2Installer or ModV3Installer))
             return new ModInstallResult { Success = false, Deferred = true, Message = $"'{Path.GetFileName(modFile)}' was not installed (--defer)." };
@@ -1143,6 +1144,7 @@ internal class ModCommands
                 }
 
                 var installer = ModInstallerFactory.CreateForFile(file);
+                GameInstances.EnsureLeavesGameFilesAlone(path, installer);
                 var result = await installer.InstallAsync(path, file, replace, allowUntrusted, modLock);
 
                 if (result.Success && result.Mod != null) RecordInstall(path, result.Mod);

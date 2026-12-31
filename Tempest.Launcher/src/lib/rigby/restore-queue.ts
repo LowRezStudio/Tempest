@@ -2,7 +2,7 @@ import { createCommand } from "$lib/core/command";
 import { m } from "$lib/paraglide/messages";
 import { Command, invoke, type Child } from "$lib/platform/api";
 import { setupInstance } from "$lib/platforms/setup";
-import { instanceMap, updateInstance } from "$lib/stores/instance.svelte";
+import { instanceAt, instancesSharing, updateInstance } from "$lib/stores/instance.svelte";
 import { appendProcessLog, logCommandOutput } from "$lib/stores/processes.svelte";
 import { addToast } from "$lib/stores/ui.svelte";
 import {
@@ -202,14 +202,7 @@ export class RestoreQueue {
 		const newItems = items.filter((item) => item.outDir !== outDir);
 		queueItems.value = newItems;
 
-		const instance = Object.values(instanceMap.get()).find((inst) => inst?.path === outDir) as
-			| Instance
-			| undefined;
-		if (instance?.id) {
-			updateInstance(instance.id, {
-				state: { type: "prepared" },
-			});
-		}
+		this.updateInstanceState(outDir, "prepared");
 	}
 
 	retry(id: string): void {
@@ -493,41 +486,28 @@ export class RestoreQueue {
 	}
 
 	private updateInstanceState(outDir: string, stateType: Instance["state"]["type"]): void {
-		const instances = instanceMap.get();
-		const instance = Object.values(instances).find((inst) => inst?.path === outDir) as
-			| Instance
-			| undefined;
-		if (instance?.id) {
-			updateInstance(instance.id, {
-				state: { type: stateType },
-			});
+		for (const instance of instancesSharing(outDir)) {
+			updateInstance(instance.id, { state: { type: stateType } });
 		}
 	}
 
 	private setupOutDir(outDir: string): void {
-		const instances = instanceMap.get();
-		const instance = Object.values(instances).find((inst) => inst?.path === outDir) as
-			| Instance
-			| undefined;
-		if (!instance?.id) return;
-		void (async () => {
-			updateInstance(instance.id, { state: { type: "setup" } });
-			try {
-				await setupInstance(instance);
-			} catch (error) {
-				console.error("Instance setup failed:", error);
-			} finally {
-				updateInstance(instance.id, { state: { type: "prepared" } });
-			}
-		})();
+		for (const instance of instancesSharing(outDir)) {
+			void (async () => {
+				updateInstance(instance.id, { state: { type: "setup" } });
+				try {
+					await setupInstance(instance);
+				} catch (error) {
+					console.error("Instance setup failed:", error);
+				} finally {
+					updateInstance(instance.id, { state: { type: "prepared" } });
+				}
+			})();
+		}
 	}
 
 	private instanceName(outDir: string): string {
-		const instances = instanceMap.get();
-		const instance = Object.values(instances).find((inst) => inst?.path === outDir) as
-			| Instance
-			| undefined;
-		return instance?.label ?? outDir.split(/[/\\]/).pop() ?? outDir;
+		return instanceAt(outDir)?.label ?? outDir.split(/[/\\]/).pop() ?? outDir;
 	}
 
 	private notifyStatusChange(item: QueueItem): void {

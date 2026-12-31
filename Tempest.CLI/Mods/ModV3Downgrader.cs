@@ -15,6 +15,8 @@ public static class ModV3Downgrader
 
     public static async Task<ModMigrationResult> DowngradeAsync(string gamePath, Action<double, string>? progress = null)
     {
+        if (GameInstances.IsShared(gamePath))
+            return new ModMigrationResult { Message = "Several instances use this game folder, and V2 would give the mods of this one to all of them." };
         var resolvedGame = GameFolderResolver.Resolve(gamePath);
         using var modLock = await ModLock.AcquireAsync(gamePath);
         var mods = ModCommands.LoadMetadata(gamePath);

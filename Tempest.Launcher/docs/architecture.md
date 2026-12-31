@@ -69,6 +69,14 @@ current sources.
   CPU and RAM only, without DxDiag or device/driver scans. Both send/save use the same attachments.
   Focused tests: `node --test Tempest.Launcher/electron/tests/*.test.mjs` (Node 22.18+).
 
+- **Several instances of one game folder** (`src/lib/core/instance-duplicate.ts`, **Duplicate** in the
+  instance menu, or importing a folder that is already in the library): `tempest instance add` makes
+  the new one a folder in the game folder, and that is its `path`
+  ([layout](../../Tempest.CLI/docs/mods.md#loaders-v2-and-v3)). So anything keyed by path is per
+  instance, and what needs the game itself (opening the folder, the download queue, deleting the game)
+  goes through `gameFolderOf`. `instancesSharing` lists the instances of a folder: a download or
+  verify changes the state of all of them, and the game files can only be deleted from the last one.
+  Importing a folder also brings back its instances that the library no longer knows.
 - **Server mods** (`src/lib/mods/serverMods.svelte.ts`, planned by `src/lib/utils/serverMods.ts`):
   a login server with a `mods_endpoint` in `/.well-known/rift` lists the mods its players need.
   Each launch reads that list before the ticket request, and one dialog offers every change:
@@ -77,6 +85,9 @@ current sources.
   with the usual signature questions. The ticket request reports the enabled mods; a
   `mods_not_allowed` refusal offers to turn those off and asks again. Automatic updates skip the
   mods of the instance's selected server. Nothing changes while the instance's game runs.
+  When mods would be turned off or replaced, the dialog offers (on by default) to leave the instance
+  alone and play from another one of the same folder that has this server, made on the spot when
+  there is none; the first one goes back to Hi-Rez. Not with V2 mods, which can't be kept apart.
 - **Deprecated mods** (`src/lib/mods/replacement.ts`): the repository's `deprecated` wins over the
   installed manifest's. Switching turns the old mod off, installs the replacement, then removes the
   old one, or turns it back on when the install did not happen.

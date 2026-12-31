@@ -3,6 +3,7 @@
 	import { page } from "$app/state";
 	import {
 		BookOpen,
+		Copy,
 		EllipsisVertical,
 		FolderOpen,
 		PackageOpen,
@@ -12,6 +13,7 @@
 		Trash,
 	} from "@lucide/svelte";
 	import DeleteInstanceDialog from "$lib/components/library/DeleteInstanceDialog.svelte";
+	import DuplicateInstanceDialog from "$lib/components/library/DuplicateInstanceDialog.svelte";
 	import PopoverMenu from "$lib/components/ui/PopoverMenu.svelte";
 	import PopoverMenuItem from "$lib/components/ui/PopoverMenuItem.svelte";
 	import { deleteInstance } from "$lib/core/instance-delete";
@@ -20,6 +22,7 @@
 	import { m } from "$lib/paraglide/messages";
 	import { openPath, openUrl } from "$lib/platform/api";
 	import { WIKI_BASE_URL } from "$lib/rigby/constants";
+	import { gameFolderOf } from "$lib/utils/gameFolder";
 	import { patchOf } from "$lib/utils/versions";
 	import type { Instance } from "$lib/types/instance";
 
@@ -43,6 +46,7 @@
 
 	const { installMods: handleInstallMod } = useInstallMods(() => instance.path);
 
+	let showDuplicate = $state(false);
 	let showDeleteConfirm = $state(false);
 
 	let isSettingUp = $derived(instance.state.type === "setup");
@@ -52,7 +56,7 @@
 
 	async function openFolder() {
 		if (!instance?.path) return;
-		await openPath(instance.path);
+		await openPath(gameFolderOf(instance.path));
 	}
 
 	async function handleDeleteConfirm(mode: "library" | "library_mods" | "delete") {
@@ -108,6 +112,10 @@
 		{/if}
 
 		{#if isReady}
+			<PopoverMenuItem onclick={() => (showDuplicate = true)}>
+				<Copy size={16} />
+				{m.instancemenu_duplicate()}
+			</PopoverMenuItem>
 			<PopoverMenuItem onclick={handleRunSetup} disabled={isSettingUp}>
 				<RefreshCw size={16} />
 				{m.instancemenu_run_setup()}
@@ -127,8 +135,5 @@
 	{/snippet}
 </PopoverMenu>
 
-<DeleteInstanceDialog
-	bind:open={showDeleteConfirm}
-	instanceName={instance.label}
-	onconfirm={handleDeleteConfirm}
-/>
+<DuplicateInstanceDialog bind:open={showDuplicate} {instance} />
+<DeleteInstanceDialog bind:open={showDeleteConfirm} {instance} onconfirm={handleDeleteConfirm} />

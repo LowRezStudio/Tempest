@@ -1,13 +1,16 @@
 import { useQueryClient } from "@tanstack/svelte-query";
 import { untrack } from "svelte";
-import { listMods, type ModRecord } from "$lib/core/mods";
+import { addDuplicate, duplicateInstance, listDuplicates } from "$lib/core/instance-duplicate";
+import { describeError, listMods, type ModRecord } from "$lib/core/mods";
 import versions from "$lib/data/versions.json";
 import { m } from "$lib/paraglide/messages";
 import { buildQueryOptions } from "$lib/queries/core";
 import { createFoundInstallationsQuery, createSetupInstanceMutation } from "$lib/queries/instance";
 import { folderName } from "$lib/rigby/format";
-import { addInstance, instanceMap, updateInstance } from "$lib/stores/instance.svelte";
+import { addInstance, freeLabel, instanceMap, updateInstance } from "$lib/stores/instance.svelte";
 import { defaultInstancePath } from "$lib/stores/settings.svelte";
+import { addToast } from "$lib/stores/ui.svelte";
+import { normalizePath } from "$lib/utils/gameFolder";
 import type { InstallationSource } from "$lib/platforms/discovery";
 import type { Instance, InstanceAuth, AuthProvider } from "$lib/types/instance";
 import type { Patch } from "$lib/utils/versions";
@@ -26,31 +29,19 @@ export type Folder = Detection & {
 	path: string;
 	/** Where the scan found it; unset for folders added by hand */
 	source?: InstallationSource;
+	/** Added by hand, whether the scan finds it too or not */
+	byHand: boolean;
 	selected: boolean;
 	loading: boolean;
 	mods: ModRecord[];
 	modsLoading: boolean;
 };
 
-const normalizePath = (p: string) =>
-	p
-		.trim()
-		.replace(/[\\/]+$/, "")
-		.toLowerCase();
-
 export function findExistingInstance(targetPath: string) {
 	const target = normalizePath(targetPath);
 	return Object.values(instanceMap.value).find(
 		(i) => !!i?.path && normalizePath(i.path) === target,
 	);
-}
-
-// Another copy gets its own name too, and with it its own color.
-export function freeLabel(label: string) {
-	const taken = new Set(Object.values(instanceMap.value).map((i) => i?.label));
-	let candidate = label;
-	for (let n = 2; taken.has(candidate); n++) candidate = `${label} (${n})`;
-	return candidate;
 }
 
 export function loginOf(source: InstallationSource | undefined): LoginMethod | undefined {
@@ -93,25 +84,25 @@ export class FolderImport {
 	readonly found: ReturnType<typeof createFoundInstallationsQuery>;
 
 	/** Ticked folders that can become instances */
-	chosen = $derived(
-		this.folders.filter((f) => f.selected && !f.error && !findExistingInstance(f.path)),
-	);
+	chosen = $derived(this.folders.filter((f) => f.selected && !f.error));
 	single = $derived(this.chosen.length === 1 ? this.chosen[0] : undefined);
 	bulk = $derived(this.chosen.length > 1);
 	detecting = $derived(this.chosen.some((f) => f.loading));
 	patch = $derived(this.single ? this.patchOf(this.single) : undefined);
-	needsLogin = $derived(this.patch?.version === "8.1");
+	// Another instance of a folder in the library takes over the settings of the first.
+	again = $derived(!!this.single && !!findExistingInstance(this.single.path));
+	needsLogin = $derived(this.patch?.version === "8.1" && !this.again);
 	ready = $derived(
 		this.chosen.length > 0 &&
 			!this.detecting &&
-			(this.bulk || (!!this.patch && (!this.needsLogin || !!this.loginMethod))),
+			(this.bulk || this.again || (!!this.patch && (!this.needsLogin || !!this.loginMethod))),
 	);
-	// Folders already in the library sink to the bottom, the rest keep the order they came in.
-	listed = $derived(
-		[...this.folders].sort(
-			(a, b) => +!!findExistingInstance(a.path) - +!!findExistingInstance(b.path),
-		),
-	);
+	// Folders added by hand come first and those already in the library last, else in the order
+	// they came in.
+	listed = $derived.by(() => {
+		const rank = (f: Folder) => (f.byHand ? 0 : findExistingInstance(f.path) ? 2 : 1);
+		return [...this.folders].sort((a, b) => rank(a) - rank(b));
+	});
 
 	readonly #name: () => string;
 	readonly #queryClient = useQueryClient();
@@ -153,34 +144,36 @@ export class FolderImport {
 	label(folder: Folder, found: Patch | undefined, several = this.bulk) {
 		const name = this.#name().trim();
 		const dir = folderName(folder.path);
+		const known = findExistingInstance(folder.path)?.label ?? found?.name;
 		if (several) {
-			return name ? `${name} - ${dir}` : freeLabel(found?.name ?? dir);
+			return name ? `${name} - ${dir}` : freeLabel(known ?? dir);
 		}
-		return name || freeLabel(found?.name ?? m.wizard_paladins_instance());
+		return name || freeLabel(known ?? m.wizard_paladins_instance());
 	}
 
 	/**
 	 * Lists folders and identifies the new ones; one already listed is only ticked.
 	 * @param entries - The folders, with where the scan found them.
-	 * @param selected - Whether they start ticked: folders added by hand do, scan results don't.
+	 * @param byHand - Whether they were added by hand; those start ticked, scan results don't.
 	 */
-	add(entries: { path: string; source?: InstallationSource }[], selected = true) {
+	add(entries: { path: string; source?: InstallationSource }[], byHand = true) {
 		const added: Folder[] = [];
 		for (const { path, source } of entries) {
 			const key = normalizePath(path);
 			const listed =
 				this.folders.find((f) => f.key === key) ?? added.find((f) => f.key === key);
 			if (listed) {
-				if (selected) listed.selected = true;
+				if (byHand) Object.assign(listed, { byHand, selected: true });
 				continue;
 			}
-			// A folder already in the library is only listed, under the patch it was set up with.
+			// A folder already in the library goes by the patch it was set up with.
 			const instance = findExistingInstance(path);
 			added.push({
 				key,
 				path,
 				source,
-				selected,
+				byHand,
+				selected: byHand,
 				versionId: instance
 					? (instance.manifestId ??
 						versions.find((v) => v.version === instance.version)?.id ??
@@ -201,16 +194,26 @@ export class FolderImport {
 		this.folders = this.folders.filter((f) => f.key !== key);
 	}
 
-	/**
-	 * Adds the ticked folders to the library and sets each up.
-	 * @returns The new instances.
-	 */
-	import(): Instance[] {
-		// Each instance added leaves `chosen`, so take the list as it was clicked.
+	/** Adds the ticked folders to the library and sets each up. */
+	import() {
 		const picks = [...this.chosen];
 		const several = picks.length > 1;
-		return picks.map((folder) => {
+		for (const folder of picks) {
+			folder.selected = false;
 			const found = this.patchOf(folder);
+			const existing = findExistingInstance(folder.path);
+			if (existing) {
+				const label = this.label(folder, found, several);
+				duplicateInstance(existing, label, { copyMods: false }).catch((error: unknown) =>
+					addToast({
+						title: m.instance_duplicate_failed({ name: existing.label }),
+						message: describeError(error),
+						tone: "error",
+						duration: 0,
+					}),
+				);
+				continue;
+			}
 			// With several at once there is no sign-in question; each goes by where it was found.
 			const method = several ? loginOf(folder.source) : this.loginMethod;
 			const instance = newInstance(
@@ -226,8 +229,7 @@ export class FolderImport {
 			);
 			addInstance(instance);
 			void this.#runSetup(instance);
-			return instance;
-		});
+		}
 	}
 
 	reset() {
@@ -242,6 +244,15 @@ export class FolderImport {
 			console.error("Instance setup failed:", error);
 		} finally {
 			updateInstance(instance.id, { state: { type: "prepared" } });
+		}
+		// Resetting the launcher leaves the folder's other instances on disk; bring them back too.
+		for (const path of await listDuplicates(instance.path)) {
+			if (findExistingInstance(path)) continue;
+			addDuplicate(
+				instanceMap.value[instance.id] ?? instance,
+				freeLabel(instance.label),
+				path,
+			);
 		}
 	}
 

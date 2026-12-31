@@ -436,7 +436,7 @@ public class ModV3Installer : IModInstaller
                 metadataMods = display;
             }
             ModCommands.SaveMetadata(gamePath, metadataMods);
-            await ModStore.AddReferenceAsync(stored.StoreKey, resolvedGame);
+            await ModStore.AddReferenceAsync(stored.StoreKey, GameInstances.ModsRoot(gamePath));
 
             var authorString = string.Join(", ", manifest.Authors.Select(a => a.Name));
             if (string.IsNullOrEmpty(authorString)) authorString = "Unknown";
@@ -503,9 +503,8 @@ public class ModV3Installer : IModInstaller
 
     public async Task RemoveAsync(string gamePath, ModRecord mod)
     {
-        var resolvedGame = GameFolderResolver.Resolve(gamePath);
         if (!string.IsNullOrEmpty(mod.StoreKey))
-            await ModStore.RemoveReferenceAndMaybePruneAsync(mod.StoreKey, resolvedGame);
+            await ModStore.RemoveReferenceAndMaybePruneAsync(mod.StoreKey, GameInstances.ModsRoot(gamePath));
     }
 
     public Task DisableAsync(string gamePath, ModRecord mod)

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Tempest.CLI;
+using Tempest.CLI.Launcher;
 using Tempest.CLI.Mods;
 using Xunit;
 
@@ -911,5 +912,85 @@ public class ModV3Tests : IDisposable
         Assert.Equal("next", Assert.Single(ModCommands.LoadMetadata(game)).Id);
         // The refused change let go of the lock.
         using (await ModLock.AcquireAsync(game, readOnly: true)) { }
+    }
+
+    private const string SampleUpk = "ChaosGame/CookedPCConsole/Sample.upk";
+
+    private string SampleMod(string id, string content) =>
+        CreateModPackage($"{id}.tempest", id, id, "1.0.0", new() { [$"files/{SampleUpk}"] = Encoding.UTF8.GetBytes(content) });
+
+    [Fact]
+    public async Task Instances_OfOneGameFolder_KeepTheirOwnMods()
+    {
+        var game = CreateGameDir("shared");
+        var shared = await InstallV3(game, SampleMod("shared-mod", "SHARED"));
+
+        var other = await GameInstances.AddAsync(game);
+        Assert.Equal([other], GameInstances.List(game));
+        Assert.Equal("shared-mod", Assert.Single(ModCommands.LoadMetadata(other)).Id);
+        await new ModCommands().Disable(other, "shared-mod", json: true);
+        await InstallV3(other, SampleMod("other-mod", "OTHER"), priority: "above");
+
+        Assert.True(Assert.Single(ModCommands.LoadMetadata(game)).Enabled);
+        Assert.Equal("SHARED", File.ReadAllText(V3Resolver.ReadManifestTargets(game)[SampleUpk]));
+        Assert.Equal("OTHER", File.ReadAllText(V3Resolver.ReadManifestTargets(other)[SampleUpk]));
+        Assert.Equal("PRISTINE-SAMPLE-UPK", GameText(game, SampleUpk));
+
+        // The first instance no longer needs the mod, the other one still does.
+        await new ModCommands().Remove(game, "shared-mod", json: true);
+        Assert.True(Directory.Exists(shared.StorePath));
+        await GameInstances.RemoveAsync(other);
+        Assert.False(Directory.Exists(shared.StorePath));
+        Assert.False(Directory.Exists(other));
+        Assert.True(File.Exists(Path.Combine(game, SampleUpk)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => GameInstances.RemoveAsync(game));
+    }
+
+    [Fact]
+    public async Task Instances_OfOneGameFolder_RefuseWhatWouldChangeItsFiles()
+    {
+        var game = CreateGameDir("v3-only");
+        var package = SampleMod("some-mod", "MODDED");
+        using (var modLock = new ModLock(game))
+            Assert.True((await ModCommands.InstallOneAsync(game, package, false, false, false, modLock, installer: new ModV2Installer())).Success);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => GameInstances.AddAsync(game));
+
+        Assert.True((await ModV3Migrator.MigrateAsync(game)).Success);
+        var other = await GameInstances.AddAsync(game, empty: true);
+        Assert.Empty(ModCommands.LoadMetadata(other));
+        foreach (var instance in new[] { game, other })
+        {
+            using (var modLock = new ModLock(instance))
+                await Assert.ThrowsAsync<InvalidOperationException>(() => ModCommands.InstallOneAsync(instance, package, true, false, false, modLock, installer: new ModV2Installer()));
+            Assert.False((await ModV3Downgrader.DowngradeAsync(instance)).Success);
+        }
+        Assert.Equal("PRISTINE-SAMPLE-UPK", GameText(game, SampleUpk));
+
+        await GameInstances.RemoveAsync(other);
+        Assert.True((await ModV3Downgrader.DowngradeAsync(game)).Success);
+    }
+
+    [Fact]
+    public async Task Launch_GivesTheGameTheModsOfItsInstance()
+    {
+        if (!OperatingSystem.IsWindows() || !ModLoader.IsAvailable) return;
+        var game = CreateGameDir("launch");
+        // Prints files instead of running the game.
+        File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), Path.Combine(game, "Binaries", "Win64", "Paladins.exe"));
+        await InstallV3(game, SampleMod("first-mod", "FIRST"));
+        var other = await GameInstances.AddAsync(game, empty: true);
+        await InstallV3(other, SampleMod("second-mod", "SECOND"));
+
+        foreach (var (instance, id, content) in new[] { (game, "first-mod", "FIRST"), (other, "second-mod", "SECOND") })
+        {
+            var output = Path.Combine(_root, $"{id}.txt");
+            string[] args = ["/c", "type", Path.Combine(game, ".tempest", "mods", "mods.json"), Path.Combine(game, SampleUpk).Replace('/', '\\'), ">", output];
+            using var process = await LauncherCommands.LaunchGame(instance, args, noDefaultArgs: true, noFastStartup: true);
+            await process.WaitForExitAsync();
+
+            var seen = File.ReadAllText(output);
+            Assert.EndsWith(content, seen.TrimEnd());
+            Assert.Contains($"\"Id\":\"{id}\"", seen);
+        }
     }
 }

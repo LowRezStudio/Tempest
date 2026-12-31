@@ -5,6 +5,7 @@
 	import { m } from "$lib/paraglide/messages";
 	import { instanceMap } from "$lib/stores/instance.svelte";
 	import { getContrastColor, getInstanceColor } from "$lib/utils/color";
+	import { gameFolderOf } from "$lib/utils/gameFolder";
 	import { isCompatible } from "$lib/utils/version";
 	import type { RepoCompat } from "$lib/queries/repo";
 	import type { Instance } from "$lib/types/instance";
@@ -80,7 +81,9 @@
 											{m.repo_incompatible({ patch: inst.version ?? "" })}
 										</span>
 									{/if}
-									<span class="truncate opacity-50">{inst.path}</span>
+									<span class="truncate opacity-50"
+										>{gameFolderOf(inst.path)}</span
+									>
 								</div>
 							</div>
 						</button>

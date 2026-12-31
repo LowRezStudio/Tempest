@@ -1,7 +1,9 @@
+import { removeDuplicate } from "$lib/core/instance-duplicate";
 import { listMods, removeMod } from "$lib/core/mods";
 import { invoke } from "$lib/platform/api";
 import { restoreQueue } from "$lib/rigby/restore-queue";
-import { removeInstance } from "$lib/stores/instance.svelte";
+import { instancesSharing, removeInstance } from "$lib/stores/instance.svelte";
+import { gameFolderOf, isAddedInstance } from "$lib/utils/gameFolder";
 import type { Instance } from "$lib/types/instance";
 
 export type DeleteMode = "library" | "library_mods" | "delete";
@@ -24,12 +26,19 @@ export async function deleteInstance(
 
 	const isActive = instance.state.type === "downloading" || instance.state.type === "paused";
 
-	if (isActive && instance.path) {
+	// The other instances of the folder still want its download.
+	if (isActive && instance.path && instancesSharing(instance.path).length === 1) {
 		// Await so the restore process is actually killed before we delete files.
-		await restoreQueue.cancel(instance.path);
+		await restoreQueue.cancel(gameFolderOf(instance.path));
 	}
 
-	if (mode === "library_mods" && instance.path) {
+	if (mode === "library_mods" && isAddedInstance(instance.path)) {
+		try {
+			await removeDuplicate(instance);
+		} catch (error) {
+			console.error("Failed to delete the instance's folder:", error);
+		}
+	} else if (mode === "library_mods" && instance.path) {
 		try {
 			const mods = await listMods(instance.path);
 			for (const mod of mods) {
@@ -46,7 +55,7 @@ export async function deleteInstance(
 
 	if (mode === "delete" && instance.path) {
 		try {
-			await invoke("instance:delete-data", { instancePath: instance.path });
+			await invoke("instance:delete-data", { instancePath: gameFolderOf(instance.path) });
 		} catch (error) {
 			console.error("Failed to delete instance data:", error);
 		}
