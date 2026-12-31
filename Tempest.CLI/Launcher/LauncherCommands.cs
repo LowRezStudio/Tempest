@@ -233,8 +233,10 @@ internal class LauncherCommands
             while (!process.HasExited)
             {
                 var input = await reader.ReadLineAsync();
-
-                if (input == null || !input.Trim().Equals("kill", StringComparison.OrdinalIgnoreCase)) continue;
+				
+				// stdin closed (e.g. /dev/null): stop reading instead of spinning on EOF
+				if (input == null) break;
+                if (!input.Trim().Equals("kill", StringComparison.OrdinalIgnoreCase)) continue;
 
                 // Kill the wrapper; the launch path stops its process tree once it exits.
                 try
