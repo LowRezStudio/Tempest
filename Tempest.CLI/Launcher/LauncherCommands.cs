@@ -25,7 +25,7 @@ internal class LauncherCommands
             {
                 int gamePid = 0;
                 // Wait for the game process to start and obtain its PID
-                for (int i = 0; i < 15 && !process.HasExited; i++)
+                for (int i = 0; i < 90 && !process.HasExited; i++)
                 {
                     gamePid = await WineExtensions.GetProcessId(nativeFilename);
                     if (gamePid > 0) break;

@@ -163,8 +163,7 @@ internal static class WineExtensions
 
     private static Process UseProtonWine(Process process, string protonDir)
     {
-        var prefix = GetPrefix();
-        var dataPath = prefix;
+        var dataPath = EnsureProtonCompatDataPath(GetPrefix());
         var winePrefix = Path.Combine(dataPath, "pfx");
         var filename = process.StartInfo.FileName;
 
@@ -176,6 +175,7 @@ internal static class WineExtensions
         process.StartInfo.EnvironmentVariables["WINEPREFIX"] = winePrefix;
 
         SetCommonWineEnvironment(process);
+        MatchWineserverSync(process, dataPath);
 
         var wineBinary = GetProtonWineBinary(protonDir);
         if (wineBinary == null)
@@ -201,6 +201,18 @@ internal static class WineExtensions
         InsertExecutableFirst(process, filename);
 
         return process;
+    }
+
+    /// <summary>
+    /// Proton's script picks the sync mode the game's wineserver starts with. A Wine process set to
+    /// another one exits at once, and with WINEDEBUG=-all doesn't say why.
+    /// </summary>
+    private static void MatchWineserverSync(Process process, string dataPath)
+    {
+        var server = ProtonPrefixProcesses(dataPath, "wineserver").FirstOrDefault(p => p.IsExe).Environment;
+        if (server == null) return;
+        foreach (var name in new[] { "WINENTSYNC", "WINEFSYNC", "WINEESYNC" })
+            process.StartInfo.Environment[name] = GetVariable(server, name);
     }
 
     public static Process UseGamescope(this Process process, string? gamescopeArgs = "-f --force-grab-cursor")
@@ -332,7 +344,7 @@ internal static class WineExtensions
     private static bool ClearIdleProtonPrefix(string dataPath, string exeName)
     {
         var processes = ProtonPrefixProcesses(dataPath, exeName);
-        if (processes.Any(p => p.IsGame || IsOtherLaunchAlive(p.Launch))) return true;
+        if (processes.Any(p => p.IsExe || IsOtherLaunchAlive(GetVariable(p.Environment, LaunchMarkerVariable)))) return true;
         if (processes.Count == 0) return false;
 
         Console.Error.WriteLine($"Stopping {processes.Count} process(es) left in the Proton prefix");
@@ -369,11 +381,11 @@ internal static class WineExtensions
     /// rather than by asking Wine, so a wedged wineserver can't hide them.
     /// </summary>
     /// <param name="dataPath">The prefix's STEAM_COMPAT_DATA_PATH.</param>
-    /// <param name="exeName">The game's exe, e.g. Paladins.exe.</param>
-    /// <returns>Each process, whether it is a window of the game, and the launch that started it.</returns>
-    private static List<(int Pid, bool IsGame, string? Launch)> ProtonPrefixProcesses(string dataPath, string exeName)
+    /// <param name="exeName">The exe to tell apart, e.g. Paladins.exe.</param>
+    /// <returns>Each process, whether it runs <paramref name="exeName"/>, and its environment.</returns>
+    private static List<(int Pid, bool IsExe, string[] Environment)> ProtonPrefixProcesses(string dataPath, string exeName)
     {
-        var found = new List<(int, bool, string?)>();
+        var found = new List<(int, bool, string[])>();
         if (!OperatingSystem.IsLinux()) return found;
 
         string[] markers = [$"STEAM_COMPAT_DATA_PATH={dataPath}", $"WINEPREFIX={Path.Combine(dataPath, "pfx")}"];
@@ -384,9 +396,7 @@ internal static class WineExtensions
             {
                 var env = File.ReadAllText(Path.Combine(procDir, "environ")).Split('\0');
                 if (!env.Any(markers.Contains)) continue;
-                var isGame = IsWindowsProcess(procDir, exeName);
-                var launch = env.FirstOrDefault(e => e.StartsWith($"{LaunchMarkerVariable}=", StringComparison.Ordinal));
-                found.Add((pid, isGame, launch?[(LaunchMarkerVariable.Length + 1)..]));
+                found.Add((pid, IsWindowsProcess(procDir, exeName), env));
             }
             catch
             {
@@ -395,6 +405,9 @@ internal static class WineExtensions
         }
         return found;
     }
+
+    private static string? GetVariable(string[] environment, string name) =>
+        environment.FirstOrDefault(e => e.StartsWith($"{name}=", StringComparison.Ordinal))?[(name.Length + 1)..];
 
     /// <summary>
     /// Whether a /proc entry is a Windows process of this exe. Wine names a process after its exe and
@@ -471,7 +484,7 @@ internal static class WineExtensions
     /// <summary>
     /// Runs a Windows helper in the game's prefix.
     /// </summary>
-    /// <returns>Its output, or null when it didn't answer in time: a wedged wineserver would
+    /// <returns>Its output, or null when it failed or didn't answer in time: a wedged wineserver would
     /// otherwise hang the launch along with it.</returns>
     private static async Task<string?> RunWineHelper(string fileName, string arguments)
     {
@@ -489,7 +502,7 @@ internal static class WineExtensions
         {
             var output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
             await process.WaitForExitAsync(timeout.Token);
-            return output;
+            return process.ExitCode == 0 ? output : null;
         }
         catch (OperationCanceledException)
         {
@@ -508,6 +521,8 @@ internal static class WineExtensions
 
     public static async Task<int> GetProcessId(string processName)
     {
+        // Any earlier, tasklist would start a wineserver without the sync mode Proton gives the game's.
+        if (!IsStarted(processName)) return 0;
         var output = await RunWineHelper("tasklist.exe", "/fo csv");
         if (output == null) return 0;
 
