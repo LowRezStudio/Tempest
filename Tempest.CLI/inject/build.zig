@@ -29,7 +29,8 @@ fn buildForTarget(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std
         }),
     });
 
-    exe.subsystem = .Console;
+    // A console program gets a console window when Proton's steam.exe starts it (--launch).
+    exe.subsystem = .Windows;
 
     if (optimize != .Debug) {
         // exe.lto = .full;
