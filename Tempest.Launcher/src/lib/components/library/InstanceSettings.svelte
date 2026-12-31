@@ -302,7 +302,6 @@
 				count: countToMigrate,
 				to: target,
 			});
-			updateInstance(instance.id, { modStorageFormat: target });
 			addToast({ message: res.Message, tone: "success" });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
