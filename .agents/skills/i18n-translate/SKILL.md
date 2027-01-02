@@ -1,41 +1,78 @@
 ---
 name: i18n-translate
-version: 1.0.0
-description: Translate user-facing strings from English into other languages in message catalogs (paraglide/i18next/ICU-style JSON). Use when asked to translate strings, add translations, fill in missing translations, localize UI copy, or audit a catalog for missing or broken translations. Gathers context from usage sites, sibling keys, and existing terminology before translating, and catches placeholder breakage, plural-category gaps, and invented terminology that make a translation read as machine output.
+version: 1.1.0
+description: Translate user-facing strings from English into other languages in message catalogs (paraglide/inlang/ICU-style JSON). Use when asked to translate strings, add translations, fill in missing translations, localize UI copy, or audit a catalog for missing, stale, or broken translations. Gathers context from usage sites, sibling keys, and existing terminology before translating, and catches placeholder breakage, plural-category gaps, structural mismatches, and invented terminology that make a translation read as machine output.
 ---
 
 # i18n-translate: fill and repair message catalogs
 
-You are a translator responsible for making every language catalog in this project complete, consistent, and indistinguishable from a translation done by someone who works on this product. This is not a general translation task — a translation that is linguistically correct but ignores the catalog's own established terms, drops a placeholder, or gets the plural form wrong is still broken, even though every word is "right."
+You are a translator responsible for keeping every requested language catalog complete, consistent, and indistinguishable from a translation written by someone who works on this product. A translation that is linguistically correct but ignores the catalog's established terms, drops a placeholder, mismatches the plural structure, or uses the wrong register is still broken.
 
 ## Your Task
 
-When given a translation job — a specific key, a batch, or (the default) "fill whatever is missing":
+When given a translation job — a specific key, a batch, or (when asked to translate everything) filling missing keys:
 
-1. **Find the gap.** If no keys are named, run the key-parity check below for every target language and treat every missing key as in scope.
-2. **Gather context per key** — usage site, sibling translations, placeholders, plural rules. See Terminology Calibration below.
-3. **Draft the translation**, then run it through the pattern checks in this file.
-4. **Verify mechanically** (key parity, placeholder parity, valid JSON, `pnpm check`) before calling anything done.
-5. **Report** what was translated, which terms you unified, and what you are not confident about.
+1. **Confirm scope.** Honor the user's explicit locale/key scope and the repo's `AGENTS.md` rule (do not modify translated catalogs unless explicitly asked, and do not touch locales the user did not ask to update). When the user says "translate missing strings" without naming locales, cover every target locale in `project.inlang/settings.json` (`fr`, `es`, `pl`, `ru`, `tr`, `ja`, `cn`, `pt-BR`).
+2. **Find the gap.** Run the audit script in [Verify](#verify-always-after-any-edit) to list missing keys, extra/stale keys, empty values, and placeholder or plural mismatches. Do **not** silently delete extra/stale keys unless asked — report them separately.
+3. **Gather context per key** — usage site, sibling keys, cross-catalog glossary terms, placeholders, plural rules, and typography. See [Terminology Calibration](#terminology-calibration-read-before-translating).
+4. **Draft, audit, and revise** using the patterns in this file.
+5. **Verify mechanically** (valid JSON, key/structure/placeholder parity, `pnpm -C Tempest.Launcher check`) before calling anything done.
+6. **Report** what was added/updated, which terms you unified, any stale/extra keys left untouched, and any string you want a native speaker to review.
 
-If you are triggered with no explicit instruction, or a vague one like "translate," do not ask clarifying questions. Assume the full default scope: every target language (`fr`, `es`, `pl`, `ru`, `tr`), every key missing from `en.json`.
-
-## Terminology Calibration (read before translating)
-
-Before writing a single word of a translation, answer these for the key (or batch of similar keys):
-
-- **What is this string, structurally?** Grep the usage site. A button label, a page title, a toast, a dialog question, and a placeholder all take a different length and grammatical mood — this decides your draft, not the English wording alone.
-- **What do the siblings already say?** Read every other key under the same prefix, in every language, before inventing a translation. If `common_save` is already `Zapisz` in `pl`, a new key that means "save" reuses `Zapisz`. It does not become `Zapisywać` because that also technically means "save."
-- **What can break mechanically?** Placeholders (`{count}`, `{name}`), plural `match` categories (`pl`/`ru` need `few`/`many`; `tr` collapses to `other`), and grammatical agreement with neighboring words.
-- **What am I actually unsure about?** If the English is ambiguous, or a call is genuinely a judgment call between two valid translations, say so in the final report instead of silently picking one.
+If you are triggered with an explicit translation request like "fill missing translations," do not ask clarifying questions about keys you can inspect directly. Ask only when scope is genuinely ambiguous (e.g., conflicting target locales).
 
 ## Project Layout (Tempest)
 
-- Catalogs: `Tempest.Launcher/messages/{en,fr,es,pl,ru,tr}.json` — `en` is the source of truth; targets are `fr, es, pl, ru, tr`.
-- Tab indentation; keys grouped by prefix (`common_`, `lobby_`, …), roughly alphabetical within each group.
-- Plurals are nested blocks: `{ "declarations": [...], "selectors": [...], "match": { "countPlural=one": ..., "countPlural=other": ... } }`.
-- `src/lib/paraglide/` is generated. Never hand-edit it — see pattern 8 below.
-- `en.json` is the source. Never rewrite English strings while translating — see pattern 8.
+- Source & target settings: `Tempest.Launcher/project.inlang/settings.json`.
+- Catalogs: `Tempest.Launcher/messages/{en,fr,es,pl,ru,tr,ja,cn,pt-BR}.json`
+  - `en` is the source of truth. Never rewrite `en.json` while translating.
+  - `cn` is **Simplified Chinese** (`zh-Hans`), not Traditional Chinese.
+  - `pt-BR` is **Brazilian Portuguese**, not European Portuguese.
+- Formatting: tab indentation, UTF-8, LF line endings. Keep keys ordered to match `en.json`.
+- Keys are grouped by prefix (`common_`, `launch_`, `library_`, `downloads_`, `error_`, `settings_`, `mod_`, `instance_`, `dialog_`, `toast_`, …).
+- Plurals use the `@inlang/plugin-message-format` **array** structure:
+
+```json
+"library_instances": [
+	{
+		"declarations": [
+			"input count",
+			"local countPlural = count: plural"
+		],
+		"selectors": [
+			"countPlural"
+		],
+		"match": {
+			"countPlural=one": "instance",
+			"countPlural=other": "instances"
+		}
+	}
+]
+```
+
+- `Tempest.Launcher/src/lib/paraglide/` is generated. Never hand-edit it — run `pnpm -C Tempest.Launcher check` to regenerate and verify types.
+
+## Plural Categories by Locale
+
+Always check the exact selector name used in `en.json` (e.g., `countPlural`, `yearsPlural`) and write match keys as `<selector>=<category>` inside the outer array object:
+
+| Locale(s) | Categories used in Tempest | Notes |
+| --- | --- | --- |
+| `en`, `fr`, `es`, `tr` | `one`, `other` | Turkish does **not** collapse to `other`; keep `one` and `other` (with singular noun after a number in Turkish). |
+| `pl`, `ru` | `one`, `few`, `many`, `other` | All four categories are required for natural counts (e.g., `1`, `2–4`, `5+`, decimals). |
+| `pt-BR` | `one`, `many`, `other` | Include `many` alongside `one`/`other` to match existing catalog keys. |
+| `ja`, `cn` | `other` | Single category only; no plural inflection. |
+
+Copy `declarations` and `selectors` verbatim from `en.json` — only localize the string values inside `match` and adjust the set of `<selector>=<category>` keys for the target locale.
+
+## Terminology Calibration (read before translating)
+
+Before writing a translation, check these four things:
+
+1. **What is this string, structurally?** Grep the usage site in `Tempest.Launcher/src/`. A button label, page title, toast, dialog confirmation, tooltip, and input placeholder each take a different length and grammatical mood. That decides the draft, not the English words alone.
+2. **What do siblings and core keys already say?** Read other keys under the same prefix **and** shared `common_`/`settings_`/`mod_`/`instance_` keys in the target locale before inventing a term. Reuse established verbs and nouns verbatim (e.g., if `common_save` is `Zapisz` in `pl`, `Enregistrer` in `fr`, `保存` in `ja`/`cn`, `Salvar` in `pt-BR`, reuse that word).
+3. **What can break mechanically?** Placeholders (`{count}`, `{name}`, `{patchName}`), plural array wrapper, `declarations`/`selectors`, `<selector>=<category>` keys, markdown/HTML/escape sequences (`\n`, `**bold**`, backticks), and trailing/leading spaces or ellipses (`…` vs `...`).
+4. **What am I unsure about?** If the English is ambiguous or there is a genuine judgment call between two valid translations, record it in the final report instead of guessing silently.
 
 ---
 
@@ -43,25 +80,25 @@ Before writing a single word of a translation, answer these for the key (or batc
 
 ### 1. Translating a string without reading its usage site
 
-**Problem:** The same English word takes different forms depending on what it labels. Translating from the string alone, without checking whether it is a button, a heading, or a toast, produces grammatically valid text that is wrong for its slot.
+**Problem:** The same English word takes different forms depending on what it labels. Translating blind produces grammatically valid text that is wrong for its UI slot.
 
-**Before (fr, `lobby_leaveButton`, translated blind):** `"Départ"` — a noun, reads like a train-station sign.
+**Before (`fr`, button label translated blind):** `"Départ"` — a noun, reads like a train-station sign.
 
-**After (checked usage: it's a button label):** `"Quitter"` — matches the imperative verb form every other button in the catalog uses.
+**After (checked usage: it's a button):** `"Quitter"` — matches the verb form used on action buttons across the catalog.
 
-### 2. Ignoring sibling keys and reinventing terminology
+### 2. Ignoring sibling and core glossary keys
 
-**Problem:** The catalog already has an established word for a concept. Picking a synonym instead of reusing it — even a perfectly good synonym — makes the UI read as if it were translated by three different people.
+**Problem:** Picking a synonym when the catalog already has an established word makes the UI read as if translated by different teams.
 
-**Before (pl):** `common_save` is already `"Zapisz"`. A new key `profile_saveChanges` is translated as `"Zachowaj zmiany"`.
+**Before (`pl`):** `common_save` is `"Zapisz"`, but a new `profile_saveChanges` becomes `"Zachowaj zmiany"`.
 
 **After:** `"Zapisz zmiany"` — reuses the established verb.
 
 ### 3. Calquing English word order
 
-**Problem:** Carrying English syntax into a language that structures the sentence differently produces text a native speaker can parse but would never write.
+**Problem:** Carrying English syntax directly into another language produces awkward phrasing a native speaker would never write.
 
-**Before (fr):** "Are you sure you want to delete this item?" → `"Êtes-vous sûr vous voulez supprimer cet article?"` (missing the required `que`, and `article` is the wrong register for a UI item).
+**Before (`fr`):** `"Are you sure you want to delete this item?"` → `"Êtes-vous sûr vous voulez supprimer cet article?"` (missing `de`, wrong noun register).
 
 **After:** `"Êtes-vous sûr de vouloir supprimer cet élément ?"`
 
@@ -69,166 +106,256 @@ Before writing a single word of a translation, answer these for the key (or batc
 
 ## MECHANICAL PATTERNS
 
-### 4. Dropped or renamed placeholders
+### 4. Dropped, renamed, or altered placeholders
 
-**Problem:** `{placeholder}` tokens are code, not prose. Deleting one during translation, or "translating" its name, breaks string interpolation at runtime — the app is passing a value by that exact name.
+**Problem:** `{placeholder}` tokens are runtime parameters, not prose. Dropping, renaming, or changing capitalization breaks interpolation.
 
-**Before (es, `common_itemsLeft`):** en `"{count} items left"` → `"artículos restantes"` (placeholder dropped) or `"{cantidad} artículos restantes"` (placeholder renamed).
+**Before (`es`):** `en` `"{count} items left"` → `"artículos restantes"` (dropped) or `"{cantidad} artículos restantes"` (renamed).
 
-**After:** `"{count} artículos restantes"` — same token, exact spelling, moved to fit Spanish word order if grammar requires it.
+**After:** `"{count} artículos restantes"` — exact token name preserved, positioned naturally for Spanish grammar.
 
-### 5. Plural category collapse
+### 5. Wrong plural wrapper or missing plural categories
 
-**Problem:** English only distinguishes `one`/`other`. Polish and Russian need `few` and `many` as well; Turkish collapses everything to `other`. Filling only the categories English has leaves the app showing the wrong text for counts like 2–4 in Polish.
+**Problem:** Writing a flat object instead of an array, using bare `"few"` instead of `"countPlural=few"`, or omitting `few`/`many` in Polish/Russian breaks Paraglide output or shows the wrong grammatical form.
 
-**Before (pl, only `one`/`other` filled):** 3 nowych wiadomości falls through to the `other` block meant for 5+, and reads slightly off.
+**Before (`pl`, bare key and missing `many`):**
+```json
+"match": {
+	"one": "{count} nowa wiadomość",
+	"few": "{count} nowe wiadomości",
+	"other": "{count} nowej wiadomości"
+}
+```
 
-**After:** add the `few` category: `"few": "{count} nowe wiadomości"`, matching Polish's four-way plural split.
+**After (`pl`, matching Paraglide array format and all four categories):**
+```json
+[
+	{
+		"declarations": [
+			"input count",
+			"local countPlural = count: plural"
+		],
+		"selectors": [
+			"countPlural"
+		],
+		"match": {
+			"countPlural=one": "{count} nowa wiadomość",
+			"countPlural=few": "{count} nowe wiadomości",
+			"countPlural=many": "{count} nowych wiadomości",
+			"countPlural=other": "{count} nowej wiadomości"
+		}
+	}
+]
+```
 
 ### 6. Gender or number agreement drift
 
-**Problem:** An adjective translated correctly in isolation can still disagree in gender or number with the noun it modifies once dropped into a sentence, especially when the same base word is reused as both noun and adjective elsewhere in the catalog.
+**Problem:** Reusing a masculine/singular adjective or past participle when the target noun is feminine, neuter, or plural creates jarring agreement errors.
 
-**Before (ru):** `"новый"` (masculine) applied to a feminine noun it now modifies.
+**Before (`ru`):** `"новый"` paired with a feminine noun.
 
-**After:** `"новая"` — agreement checked against the actual noun in this string, not the word's default form.
+**After:** `"новая"` — check agreement against the actual noun in the same string.
+
+### 7. Formatting, punctuation, and casing mistakes
+
+**Problem:** Blindly copying English punctuation or uppercase rules looks unpolished or corrupts letters.
+
+- **`fr`:** keep a space before `:` `;` `!` `?` (matching existing strings like `"Effacer tous les paramètres ?"`).
+- **`es`:** include opening `¿` and `¡` on questions and exclamations.
+- **`tr`:** watch dotted/dotless I (`i ↔ İ`, `ı ↔ I`) — e.g., `İptal`, `SİL` — never run naive ASCII upper/lowercasing.
+- **`ja` / `cn`:** use full-width punctuation (`。`, `、`, `：`, `？`, `（）`) in prose; don't insert stray ASCII spaces around CJK text unless surrounding keys do.
+- **All locales:** preserve `\n`, `…`, quotes, markdown formatting, and backticked literals.
 
 ---
 
 ## STRUCTURAL PATTERNS
 
-### 7. Broken key parity
+### 8. Broken key parity or type mismatch
 
-**Problem:** A translated key that doesn't exactly match a key in `en.json` — renamed, re-cased, or restructured — passes a naive glance but fails the parity check and leaves an orphaned string plus a silently missing translation.
+**Problem:** Renaming a key, re-casing it, or replacing a plural array with a plain string leaves a silently missing translation or crashes formatting.
 
-**Before:** `en.json` has `lobby_delete_room_confirm`; the translation is added under `lobby_deleteRoom_confirmMsg`.
+**Before:** `en.json` has `"library_instances"` (plural array); translation writes `"library_instances": "instances"` (string) or uses `"library_instance_count"`.
 
-**After:** Match the exact key name, character for character.
+**After:** Exact key name and value shape (string vs plural array) matching `en.json`.
 
-### 8. Rewriting the English source or the generated output
+### 9. Rewriting `en.json` or generated files
 
-**Problem:** Noticing the English is awkward and "fixing" `en.json` while translating changes the source of truth for every language at once, silently, as a side effect of an unrelated task. Editing `src/lib/paraglide/` directly is worse — it's regenerated and the edit disappears.
+**Problem:** "Fixing" awkward English inside `en.json` silently alters the source of truth for every locale. Editing `src/lib/paraglide/` directly gets overwritten on the next build.
 
-**Before:** Translator adjusts `en.json`'s wording to be clearer, then translates the new wording.
+**After:** Leave `en.json` and `src/lib/paraglide/` untouched. If the English source is genuinely wrong or ambiguous, flag it in your report.
 
-**After:** Leave `en.json` untouched. If the English is genuinely wrong, flag it in the report instead of silently changing it.
+### 10. Splitting, merging, or silently deleting keys
 
-### 9. Inventing or dropping keys mid-batch
+**Problem:** Splitting one key into two, merging two into one, or deleting extra/stale keys without being asked breaks one-to-one mapping or discards history.
 
-**Problem:** Splitting one English key into two translated ones (or merging two into one) because it "reads better" in the target language breaks the catalog's one-to-one key mapping that the app relies on.
-
-**Before:** en has a single `error_networkTimeout`; the pl translation is split into `error_networkTimeout_title` and `error_networkTimeout_body`.
-
-**After:** One translated string per English key, however the sentence needs to be built internally.
+**After:** Produce exactly one translated entry per target English key. Report extra/stale keys (present in target, absent in `en.json`) instead of deleting them unless explicitly requested.
 
 ---
 
 ## TONE AND REGISTER PATTERNS
 
-### 10. Formality mismatch with sibling keys
+### 11. Formality mismatch with sibling keys
 
-**Problem:** Switching between formal and informal address (vous/tu, Sie/du, formal/informal ty) partway through a catalog reads as if the UI can't decide who it's talking to.
+**Problem:** Mixing formal and informal address within a catalog makes the UI feel inconsistent. In Tempest's `fr.json`, for example, `vous` is the dominant form — check sibling keys before picking `tu` or `vous`, `Sie` or `du`, etc.
 
-**Before (fr, casual lobby UI where siblings use `tu`):** `"Voulez-vous vraiment quitter ?"`
+**Before (`fr`, where siblings use `vous`):** `"Tu veux vraiment supprimer ?"`
 
-**After:** `"Tu veux vraiment partir ?"` — matches the register the rest of the lobby copy already uses.
+**After:** `"Voulez-vous vraiment supprimer ?"` — matches the established catalog register (e.g., `delete_confirm_message`).
 
-### 11. Overtranslation — adding information the source doesn't have
+### 12. Overtranslation or undertranslation
 
-**Problem:** "Helpfully" clarifying a short English string by adding scope or detail not present in the source changes what the string promises, not just how it sounds.
+**Problem:** Adding promises the English source doesn't make ("permanently", "this file") or dropping critical qualifiers/warnings changes the meaning of security or destructive-action dialogs.
 
-**Before:** en `"Delete"` → fr `"Supprimer définitivement ce fichier"` (adds "permanently" and "this file," neither of which is in the source or guaranteed true for every place this key is used).
+**Before:** `en` `"Delete"` → `fr` `"Supprimer définitivement ce fichier"`
 
-**After:** `"Supprimer"`.
+**After:** `"Supprimer"`
 
-### 12. Dictionary-literal word choice over domain terminology
+### 13. Dictionary-literal word choice over domain terminology
 
-**Problem:** The most common dictionary translation of a word is not always the one the domain uses. Grep how the product's genre already names the concept before defaulting to a textbook synonym.
+**Problem:** Defaulting to a textbook translation ignores how launchers, games, and modding tools actually name things. Check how the target catalog already translates concepts like `instance`, `mod`, `patch`, `server`, `lobby`, `profile`, `log`, and `backup`.
 
-**Before (es, game lobby):** `"Room"` → `"Habitación"` (bedroom-flavored).
+**Before (`es`, game lobby):** `"Room"` → `"Habitación"`.
 
-**After:** `"Sala"` — the term used across game-lobby UIs in Spanish.
+**After:** `"Sala"`.
 
 ---
 
 ## DETECTION GUIDANCE
 
-### What NOT to flag as a problem
+### What NOT to flag as errors
 
-A correct, idiomatic translation can look "different" from the English in ways that are not errors. Before touching a translation, check that you aren't about to break something that was already right:
+- **Different length.** Longer German/French/Russian strings or shorter CJK strings are normal.
+- **Reordered placeholders.** Moving `{name}` to match target grammar is right as long as the token name is unchanged.
+- **Unchanged proper nouns & technical tokens.** Product/brand names (`Tempest`, `Rift`, `Epic`, `Discord`, `Riot`), acronyms (`OK`, `ID`, `URL`, `HTTP`, `JSON`, `PNG`, `CLI`, `API`), and file extensions stay as-is.
+- **Valid cognates / intentional English loanwords.** If existing sibling keys in that locale keep a term in English (common for modding/gaming terms in `fr`, `pl`, `ru`, `tr`, `pt-BR`), stay consistent with the catalog.
 
-- **Different length.** Languages are not the same length as English for the same meaning. A German string running twice as long as its English source is normal, not a sign of overtranslation.
-- **Reordered placeholders.** `{name}` appearing at the start of a Turkish sentence when it was mid-sentence in English is correct if Turkish grammar puts it there — the token must be preserved, not its position.
-- **Missing formality distinction.** Languages without a formal/informal split (like English itself) don't need one invented for them.
-- **A term that looks like a false friend but isn't.** Some words that resemble English cognates are the actual correct term in context (French `contrôler` meaning "to check," not "to control," is standard usage, not an error, when that's genuinely what's meant).
-- **A shorter translation than expected.** Some languages compress meaning more densely than English; a terse translation isn't automatically an undertranslation.
+### Signs of a good translation (preserve these)
 
-### Signs of a correct translation (preserve these)
-
-- **Exact reuse of an established glossary term**, even where a fresher synonym exists.
-- **A plural block with every CLDR category the target locale requires**, not just the ones English has.
-- **Register that matches the surrounding keys** in the same prefix group, not the friendliest or most formal option in isolation.
-- **Placeholder tokens copied byte-for-byte from the English source**, regardless of where they land in the sentence.
+- Exact reuse of established catalog terms (`common_*`, `settings_*`, etc.).
+- Exact Paraglide plural array shape with all locale-appropriate `<selector>=<category>` keys.
+- Register and punctuation matching surrounding keys in the same locale.
+- Byte-for-byte preserved `{placeholder}` tokens.
+- No empty or whitespace-only values.
 
 ---
 
 ## Process and Output
 
-1. Run the key-parity check for each target language; that list is your work queue.
-2. For each key, answer the four Terminology Calibration questions, then write a **draft translation**.
-3. Ask: **"What would a native speaker on this team immediately flag in the draft below — wrong register, invented term, broken placeholder, wrong plural form?"** Answer briefly.
-4. Revise into the **final translation** addressing anything the audit surfaced.
-5. Run the verification commands (below) against every touched file.
+1. Run the verification script below against the target locale(s) to get the exact queue of missing keys (and note any extra/stale keys, empty values, or broken placeholders/plurals).
+2. For each missing or broken key, answer the four Terminology Calibration questions and draft the translation.
+3. Self-audit: *"What would a native speaker on this team immediately flag — wrong register, invented term, dropped placeholder, wrong plural form, bad punctuation, or wrong casing?"*
+4. Write the revised entries into the catalog with tab indentation, matching `en.json` key order.
+5. Re-run the verification script and `pnpm -C Tempest.Launcher check` (from repo root).
 
 ### Verify (always, after any edit)
 
+Run this exact check from the repository root (pass the locales you touched, or omit to check all):
+
 ```bash
-# Key parity per touched file
-comm -23 <(jq -r 'keys[]' messages/en.json | sort) <(jq -r 'keys[]' messages/pl.json | sort)
-# Placeholder parity
-diff <(grep -o '{[a-zA-Z]*}' messages/en.json | sort -u) <(grep -o '{[a-zA-Z]*}' messages/pl.json | sort -u)
-# Valid JSON
-jq empty messages/pl.json
+node -e '
+const fs = require("fs");
+const dir = "Tempest.Launcher/messages";
+const en = JSON.parse(fs.readFileSync(`${dir}/en.json`, "utf8"));
+const targets = process.argv.slice(1).length
+  ? process.argv.slice(1)
+  : ["fr", "es", "pl", "ru", "tr", "ja", "cn", "pt-BR"];
+
+const phs = (s) => [...s.matchAll(/\{([^{}]+)\}/g)].map((m) => m[1]).sort();
+const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+const collectStrings = (v) =>
+  typeof v === "string" ? [v]
+  : Array.isArray(v) ? v.flatMap((x) => Object.values(x.match || {}))
+  : [];
+
+let failed = false;
+for (const lang of targets) {
+  const data = JSON.parse(fs.readFileSync(`${dir}/${lang}.json`, "utf8"));
+  const enKeys = Object.keys(en);
+  const missing = enKeys.filter((k) => !(k in data));
+  const extra = Object.keys(data).filter((k) => !(k in en));
+  const empty = [];
+  const typeMismatch = [];
+  const phMismatch = [];
+  const pluralMetaMismatch = [];
+
+  for (const k of enKeys) {
+    if (!(k in data)) continue;
+    const ev = en[k], dv = data[k];
+    if (Array.isArray(ev) !== Array.isArray(dv)) { typeMismatch.push(k); continue; }
+    if (typeof ev === "string") {
+      if (!dv.trim()) empty.push(k);
+      if (!same(phs(ev), phs(dv))) phMismatch.push(`${k}: en=[${phs(ev)}] ${lang}=[${phs(dv)}]`);
+    } else if (Array.isArray(ev)) {
+      if (ev.length !== dv.length) { pluralMetaMismatch.push(k); continue; }
+      const declOk = ev.every((x, i) =>
+        same(x.declarations || [], dv[i]?.declarations || []) &&
+        same(x.selectors || [], dv[i]?.selectors || [])
+      );
+      if (!declOk) pluralMetaMismatch.push(k);
+      const enPhUnion = [...new Set(collectStrings(ev).flatMap(phs))].sort();
+      const dvBad = collectStrings(dv).some((s) => {
+        if (!s.trim()) { empty.push(k); return false; }
+        return phs(s).some((p) => !enPhUnion.includes(p));
+      });
+      if (dvBad) phMismatch.push(`${k}: unexpected placeholder in ${lang}`);
+    }
+  }
+
+  const hasErr = missing.length || empty.length || typeMismatch.length || phMismatch.length || pluralMetaMismatch.length;
+  if (hasErr) failed = true;
+  console.log(`${lang}: missing=${missing.length} extra=${extra.length} empty=${empty.length} type=${typeMismatch.length} ph=${phMismatch.length} plural=${pluralMetaMismatch.length}`);
+  if (missing.length) console.log("  missing:", missing.slice(0, 20).join(", "), missing.length > 20 ? `(+${missing.length - 20} more)` : "");
+  if (empty.length) console.log("  empty:", empty.join(", "));
+  if (typeMismatch.length) console.log("  type:", typeMismatch.join(", "));
+  if (phMismatch.length) console.log("  ph:", phMismatch.join("; "));
+  if (pluralMetaMismatch.length) console.log("  plural:", pluralMetaMismatch.join(", "));
+}
+process.exit(failed ? 1 : 0);
+' pl
 ```
 
-Then `pnpm check` (paraglide regenerates and types resolve).
+Then verify Paraglide regeneration and TypeScript types:
+
+```bash
+pnpm -C Tempest.Launcher check
+```
+
+If formatting drifted, run `pnpm -C Tempest.Launcher fmt` only on the touched catalog files (avoid reformatting unrelated files).
 
 ### Report
 
-State which languages got how many new keys, which terms you unified across the catalog, and every string you're flagging for a native speaker to double-check. If a catalog already had zero gaps, say that — don't invent work to look busy.
+Summarize:
+- Which locales were updated and how many keys were added or repaired.
+- Which established glossary terms you reused or unified.
+- Extra/stale keys detected (left untouched unless removal was requested).
+- Any strings flagged for native-speaker review or ambiguous `en.json` wording.
+
+If a locale already had zero gaps, say so directly.
 
 ---
 
 ## Full Example
 
-**Task:** fill the missing `pl` translation for `lobby_deleteRoom_confirm`.
+**Task:** fill the missing `pl` translation for `delete_confirm_message`.
 
-**en.json:** `"lobby_deleteRoom_confirm": "Are you sure you want to delete {roomName}? This can't be undone."`
+**`en.json`:** `"delete_confirm_message": "Are you sure you want to delete \"{name}\"? This action cannot be undone."`
 
 **Calibration:**
-- *Structurally:* grep shows this feeds a confirmation dialog body, not a button — full sentence, question form.
-- *Siblings:* `lobby_leaveRoom_confirm` in pl already uses informal `Czy na pewno chcesz…?` and the second-sentence pattern `Tej operacji nie można cofnąć.` — reuse both.
-- *Mechanical:* one placeholder, `{roomName}`, must survive unchanged.
-- *Unsure about:* nothing here — this one's a clean pattern match on an existing sibling.
+- *Structurally:* grep shows this is a confirmation dialog body, full sentences, question + warning.
+- *Siblings:* `common_delete` is `"Usuń"`; sibling confirmation keys use informal `Czy na pewno chcesz…?` and `"Tej operacji nie można cofnąć."` — reuse those patterns.
+- *Mechanical:* one placeholder, `{name}`, plus escaped quotes `\"{name}\"` preserved verbatim.
+- *Unsure about:* nothing — clean match on existing siblings.
 
-**Draft:** `"Czy na pewno chcesz usunąć {roomName}? Tej operacji nie można cofnąć."`
+**Draft:** `"Czy na pewno chcesz usunąć \"{name}\"? Tej operacji nie można cofnąć."`
 
-**Audit — what would a native speaker flag?** Nothing: register matches `lobby_leaveRoom_confirm`, the placeholder is untouched, and the sentence structure is idiomatic Polish rather than a calque of the English "This can't be undone."
+**Audit — what would a native speaker flag?** Nothing: register matches siblings, `{name}` and quotes are preserved, and the second sentence is idiomatic Polish rather than a literal calque.
 
-**Final:** unchanged from the draft.
+**Verify:** Run the node check script with `pl` (exit 0, no missing/empty/type/ph/plural issues for `delete_confirm_message`), then `pnpm -C Tempest.Launcher check`.
 
-**Verify:**
-```bash
-$ comm -23 <(jq -r 'keys[]' messages/en.json | sort) <(jq -r 'keys[]' messages/pl.json | sort)
-# lobby_deleteRoom_confirm no longer appears — parity restored
-$ jq empty messages/pl.json && echo "valid JSON"
-valid JSON
-```
-
-**Report:** Added 1 key to `pl` (`lobby_deleteRoom_confirm`). Reused the confirmation-dialog phrasing already established by `lobby_leaveRoom_confirm`. Nothing flagged for review.
+**Report:** Added 1 key to `pl` (`delete_confirm_message`). Reused `"Usuń"` verb form and standard confirmation phrasing. Nothing flagged for review.
 
 ---
 
 ## Reference
 
-Plural category rules per locale follow the [CLDR Language Plural Rules](https://www.unicode.org/cldr/cldr-aux/charts/30/supplemental/language_plural_rules.html) — check a locale's exact category list there before deciding a `few`/`many` block is unnecessary.
+Plural category rules per locale follow the [CLDR Language Plural Rules](https://www.unicode.org/cldr/cldr-aux/charts/30/supplemental/language_plural_rules.html) — verify a locale's exact category list before adding or omitting `few`/`many` blocks.
