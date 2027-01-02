@@ -23,6 +23,7 @@ Properties/launchSettings.json
 extracted/
 output.bin
 .env
+.direnv/
 
 # Rust build artifacts
 target/
