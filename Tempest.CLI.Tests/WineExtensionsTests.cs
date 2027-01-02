@@ -77,7 +77,14 @@ public sealed class WineExtensionsTests : IDisposable
 	/// <summary>Starts a process of the prefix that shows <paramref name="name"/> as its executable.</summary>
 	private void Start(string name, params (string Name, string? Value)[] environment)
 	{
-		var start = new ProcessStartInfo("bash", ["-c", $"exec -a '{name}' sleep 60"]);
+		// bash reads its script from stdin and blocks while the pipe stays open. Unlike
+		// `exec -a ... sleep`, this does not depend on the program ignoring argv[0]
+		// (NixOS' coreutils is a multicall binary and dispatches on it).
+		var start = new ProcessStartInfo("bash")
+		{
+			ArgumentList = { "-c", $"exec -a '{name}' bash -s" },
+			RedirectStandardInput = true,
+		};
 		start.Environment["STEAM_COMPAT_DATA_PATH"] = DataPath;
 		foreach (var (variable, value) in environment) start.Environment[variable] = value;
 		var process = Process.Start(start)!;
