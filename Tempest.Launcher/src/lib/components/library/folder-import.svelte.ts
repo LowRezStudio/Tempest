@@ -1,16 +1,20 @@
 import { useQueryClient } from "@tanstack/svelte-query";
 import { untrack } from "svelte";
+import { unmarkInstancePathDismissed } from "$lib/core/auto-import.svelte";
 import { addDuplicate, duplicateInstance, listDuplicates } from "$lib/core/instance-duplicate";
 import { describeError, listMods, type ModRecord } from "$lib/core/mods";
 import versions from "$lib/data/versions.json";
 import { m } from "$lib/paraglide/messages";
+import { invoke } from "$lib/platform/api";
 import { buildQueryOptions } from "$lib/queries/core";
-import { createFoundInstallationsQuery, createSetupInstanceMutation } from "$lib/queries/instance";
+import { createFoundInstallationsQuery } from "$lib/queries/instance";
 import { folderName } from "$lib/rigby/format";
-import { addInstance, freeLabel, instanceMap, updateInstance } from "$lib/stores/instance.svelte";
+import { addInstance, freeLabel, instanceMap } from "$lib/stores/instance.svelte";
+import { DEFAULT_RIFT_SERVER_ID } from "$lib/stores/login-servers.svelte";
 import { defaultInstancePath } from "$lib/stores/settings.svelte";
 import { addToast } from "$lib/stores/ui.svelte";
 import { normalizePath } from "$lib/utils/gameFolder";
+import type { CanonicalPathEntry } from "$ipc/contract";
 import type { InstallationSource } from "$lib/platforms/discovery";
 import type { Instance, InstanceAuth, AuthProvider } from "$lib/types/instance";
 import type { Patch } from "$lib/utils/versions";
@@ -65,11 +69,22 @@ export function authFor(
 export function newInstance(
 	fields: Pick<Instance, "label" | "version" | "manifestId" | "appId" | "path" | "state">,
 	auth?: InstanceAuth,
+	loginServerId?: string,
 ): Instance {
 	return {
 		id: crypto.randomUUID(),
 		...fields,
-		launchOptions: { dllList: [], args: [], noDefaultArgs: false, log: false, auth },
+		launchOptions: {
+			dllList: [],
+			args:
+				fields.version && fields.version !== "8.1"
+					? ["Shootingrange_P?game=ShootingRange"]
+					: [],
+			noDefaultArgs: false,
+			log: false,
+			auth,
+			...(loginServerId ? { loginServerId } : {}),
+		},
 	};
 }
 
@@ -80,6 +95,7 @@ export function newInstance(
 export class FolderImport {
 	folders = $state<Folder[]>([]);
 	loginMethod = $state<LoginMethod>();
+	loginServerId = $state<string | undefined>(DEFAULT_RIFT_SERVER_ID);
 
 	readonly found: ReturnType<typeof createFoundInstallationsQuery>;
 
@@ -91,7 +107,7 @@ export class FolderImport {
 	patch = $derived(this.single ? this.patchOf(this.single) : undefined);
 	// Another instance of a folder in the library takes over the settings of the first.
 	again = $derived(!!this.single && !!findExistingInstance(this.single.path));
-	needsLogin = $derived(this.patch?.version === "8.1" && !this.again);
+	needsLogin = $derived(this.patch?.version === "8.1" && !this.again && !this.loginServerId);
 	ready = $derived(
 		this.chosen.length > 0 &&
 			!this.detecting &&
@@ -106,7 +122,6 @@ export class FolderImport {
 
 	readonly #name: () => string;
 	readonly #queryClient = useQueryClient();
-	readonly #setup = createSetupInstanceMutation();
 
 	/**
 	 * @param active - Whether to scan and list what it finds.
@@ -198,10 +213,38 @@ export class FolderImport {
 	import() {
 		const picks = [...this.chosen];
 		const several = picks.length > 1;
+		for (const folder of picks) folder.selected = false;
+		void this.#importAsync(picks, several);
+	}
+
+	async #importAsync(picks: Folder[], several: boolean) {
+		const allPaths = [
+			...picks.map((f) => f.path),
+			...Object.values(instanceMap.value)
+				.map((i) => i?.path)
+				.filter((p): p is string => !!p),
+		];
+		const canonicalMap: Record<string, CanonicalPathEntry> =
+			allPaths.length > 0
+				? await invoke("platforms:canonicalize", { paths: allPaths }).catch(() => ({}))
+				: {};
+
+		const existingByKey = new Map<string, Instance>();
+		for (const inst of Object.values(instanceMap.value)) {
+			if (!inst?.path) continue;
+			const key = canonicalMap[inst.path]?.key ?? normalizePath(inst.path);
+			existingByKey.set(key, inst);
+		}
+
 		for (const folder of picks) {
-			folder.selected = false;
 			const found = this.patchOf(folder);
-			const existing = findExistingInstance(folder.path);
+			const canonicalEntry = canonicalMap[folder.path];
+			const targetPath = canonicalEntry?.canonical ?? folder.path;
+			const targetKey = canonicalEntry?.key ?? normalizePath(folder.path);
+			const existing = existingByKey.get(targetKey) ?? findExistingInstance(targetPath);
+
+			await unmarkInstancePathDismissed(targetPath);
+
 			if (existing) {
 				const label = this.label(folder, found, several);
 				duplicateInstance(existing, label, { copyMods: false }).catch((error: unknown) =>
@@ -216,35 +259,37 @@ export class FolderImport {
 			}
 			// With several at once there is no sign-in question; each goes by where it was found.
 			const method = several ? loginOf(folder.source) : this.loginMethod;
+			const serverId =
+				found?.version === "8.1"
+					? several
+						? DEFAULT_RIFT_SERVER_ID
+						: this.loginServerId
+					: undefined;
 			const instance = newInstance(
 				{
 					label: this.label(folder, found, several),
 					version: found?.version,
 					manifestId: found?.id,
 					appId: found?.appId ?? 444090,
-					path: folder.path,
-					state: { type: "setup" },
+					path: targetPath,
+					state: { type: "prepared" },
 				},
 				authFor(found?.version, method),
+				serverId,
 			);
+			existingByKey.set(targetKey, instance);
 			addInstance(instance);
-			void this.#runSetup(instance);
+			void this.#discoverDuplicates(instance);
 		}
 	}
 
 	reset() {
 		this.folders = [];
 		this.loginMethod = undefined;
+		this.loginServerId = DEFAULT_RIFT_SERVER_ID;
 	}
 
-	async #runSetup(instance: Instance) {
-		try {
-			await this.#setup.mutateAsync(instance);
-		} catch (error) {
-			console.error("Instance setup failed:", error);
-		} finally {
-			updateInstance(instance.id, { state: { type: "prepared" } });
-		}
+	async #discoverDuplicates(instance: Instance) {
 		// Resetting the launcher leaves the folder's other instances on disk; bring them back too.
 		for (const path of await listDuplicates(instance.path)) {
 			if (findExistingInstance(path)) continue;

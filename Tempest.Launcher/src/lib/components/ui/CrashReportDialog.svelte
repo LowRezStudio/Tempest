@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Bug, Loader2 } from "@lucide/svelte";
+	import { BugIcon, Loading03Icon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { getAppVersion } from "$lib/core/appVersion";
 	import { closeCrashDialog, crashDialog } from "$lib/core/crash.svelte";
 	import { listMods } from "$lib/core/mods";
@@ -112,7 +113,7 @@
 	bind:open={crashDialog.value.open}
 	title={m.crash_title()}
 	description={m.crash_desc()}
-	icon={Bug}
+	icon={BugIcon}
 	class="max-w-xl"
 	dismissible={!busy}
 	closeOnOutsideClick={false}
@@ -195,13 +196,13 @@
 		</button>
 		<button class="btn" type="button" disabled={!!busy} onclick={save}>
 			{#if busy === "save"}
-				<Loader2 size={16} class="animate-spin" />
+				<Icon icon={Loading03Icon} size={16} class="animate-spin" />
 			{/if}
 			{m.crash_save()}
 		</button>
 		<button class="btn btn-primary" type="button" disabled={!!busy} onclick={send}>
 			{#if busy === "send"}
-				<Loader2 size={16} class="animate-spin" />
+				<Icon icon={Loading03Icon} size={16} class="animate-spin" />
 				{m.crash_sending()}
 			{:else}
 				{m.crash_report()}

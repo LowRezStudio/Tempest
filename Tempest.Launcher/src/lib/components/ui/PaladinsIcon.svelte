@@ -1,7 +1,7 @@
 <script lang="ts">
 	import iconSrc from "$lib/assets/paladins-icon.png";
 
-	// Lucide 1.61 turned IconProps into a union that demands an icon/iconNode, so declare only what this icon takes
+	// Custom icon props matching the launcher's Icon wrapper.
 	let {
 		size = 24,
 		color = "currentColor",
@@ -21,7 +21,7 @@
 	width={sizePx}
 	height={sizePx}
 	viewBox="0 0 259 264"
-	class={`paladins-icon lucide-icon lucide ${className}`}
+	class={`paladins-icon ${className}`}
 	xmlns="http://www.w3.org/2000/svg"
 	aria-hidden="true"
 >

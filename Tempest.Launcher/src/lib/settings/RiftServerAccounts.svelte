@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Trash, UserRoundPlus } from "@lucide/svelte";
+	import { TrashIcon, UserRoundPlusIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import {
 		createRiftAccountsQuery,
@@ -45,7 +46,7 @@
 		<div class="flex flex-wrap items-center justify-between gap-2">
 			<span class="badge badge-ghost badge-xs">{flowLabel(preferredFlow)}</span>
 			<button type="button" class="btn btn-xs" onclick={() => openRiftLogin(server)}>
-				<UserRoundPlus size={12} />
+				<Icon icon={UserRoundPlusIcon} size={12} />
 				{accounts.length > 0
 					? m.settings_login_servers_add_account()
 					: m.settings_login_servers_sign_in()}
@@ -91,7 +92,7 @@
 							{#if busy === account.accountId}
 								<span class="loading loading-spinner loading-xs"></span>
 							{:else}
-								<Trash size={12} />
+								<Icon icon={TrashIcon} size={12} />
 							{/if}
 							{m.settings_login_servers_remove()}
 						</button>

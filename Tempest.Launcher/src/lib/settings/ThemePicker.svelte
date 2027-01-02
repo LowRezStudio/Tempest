@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Check } from "@lucide/svelte";
+	import { CheckIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { theme, type Theme } from "$lib/stores/settings.svelte";
 	import { systemTheme } from "$lib/theme/theme.svelte";
@@ -49,7 +50,7 @@
 					<span class="block truncate text-sm font-medium">{c.label()}</span>
 					<span class="text-base-content/60 block truncate text-xs">{c.hint()}</span>
 				</span>
-				{#if active}<Check size={14} class="text-primary shrink-0" />{/if}
+				{#if active}<Icon icon={CheckIcon} size={14} class="text-primary shrink-0" />{/if}
 			</span>
 		</button>
 	{/each}

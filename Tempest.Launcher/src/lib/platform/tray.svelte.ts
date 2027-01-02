@@ -10,6 +10,7 @@ import { queueItems, queueRunning } from "$lib/rigby/stores.svelte";
 import { preparedInstances } from "$lib/stores/instance.svelte";
 import { localeState } from "$lib/stores/locale.svelte";
 import { processesList } from "$lib/stores/processes.svelte";
+import { registerSingletonEffect } from "$lib/utils/singleton-effect.svelte";
 import type { TrayEntry, TrayNavId } from "$ipc/contract";
 
 /**
@@ -39,8 +40,8 @@ function trayEntries(): TrayEntry[] {
 	const entries: TrayEntry[] = [
 		{ kind: "item", id: "open", text: m.tray_open(), enabled: true },
 		separator,
-		navEntry("/", m.sidebar_home()),
-		navEntry("/library", m.sidebar_library()),
+		navEntry("/", m.nav_instances()),
+		navEntry("/news", m.home_news()),
 		navEntry("/downloads", m.sidebar_downloads()),
 	];
 
@@ -62,7 +63,7 @@ function trayEntries(): TrayEntry[] {
 	return entries;
 }
 
-$effect.root(() => {
+const dispose = registerSingletonEffect("tray", () => {
 	// Create the host-side tray once (upserted host-side, so dev hot reloads
 	// reuse the same icon instead of stacking duplicates on Linux).
 	void invoke("tray:ensure", { tooltip: "Tempest Launcher" });
@@ -88,7 +89,21 @@ $effect.root(() => {
 
 	// Tray menu nav items are handled host-side up to "show the window"; the
 	// SPA route change comes back as an event.
+	let disposed = false;
+	let unlistenTray: (() => void) | undefined;
 	void listen("tray:navigate", ({ route }) => {
 		void goto(route);
+	}).then((fn) => {
+		if (disposed) {
+			fn();
+			return;
+		}
+		unlistenTray = fn;
 	});
+
+	return () => {
+		disposed = true;
+		unlistenTray?.();
+	};
 });
+import.meta.hot?.dispose(dispose);

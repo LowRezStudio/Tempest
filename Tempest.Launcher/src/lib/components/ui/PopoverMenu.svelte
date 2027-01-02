@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Popover } from "bits-ui";
+	import { closeOpenContextMenu } from "./ContextMenu.svelte";
 	import type { Snippet } from "svelte";
 
 	interface Props {
@@ -32,7 +33,10 @@
 		class="list-none {triggerClass}"
 		aria-label={triggerLabel}
 		title={triggerLabel}
-		onclick={(e) => e.stopPropagation()}
+		onclick={(e) => {
+			e.stopPropagation();
+			closeOpenContextMenu();
+		}}
 	>
 		{@render trigger()}
 	</Popover.Trigger>

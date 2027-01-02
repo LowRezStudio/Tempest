@@ -1,11 +1,11 @@
 <script lang="ts">
-	import type { Settings } from "@lucide/svelte";
+	import Icon, { type IconData } from "$lib/components/ui/Icon.svelte";
 	import type { Snippet } from "svelte";
 
 	interface Props {
 		id?: string;
 		title: string;
-		icon: typeof Settings;
+		icon: IconData;
 		tone?: "default" | "danger";
 		/** Briefly draws the eye, e.g. after jumping to the panel */
 		highlighted?: boolean;
@@ -18,7 +18,7 @@
 	let {
 		id,
 		title,
-		icon: Icon,
+		icon,
 		tone = "default",
 		highlighted = false,
 		aside,
@@ -48,7 +48,7 @@
 			class={[
 				"flex size-5 shrink-0 items-center justify-center rounded-full",
 				tone === "danger" ? "bg-error/15 text-error" : "bg-base-300",
-			]}><Icon size={12} /></span
+			]}><Icon {icon} size={12} /></span
 		>
 		<h2 class={["text-sm font-semibold", tone === "danger" && "text-error"]}>{title}</h2>
 		{#if aside}<div class="ml-auto flex items-center gap-1">{@render aside()}</div>{/if}

@@ -1,9 +1,9 @@
-import type { Settings } from "@lucide/svelte";
+import type { IconData } from "$lib/components/ui/Icon.svelte";
 
 export type PageSection = {
 	id: string;
 	title: string;
-	icon: typeof Settings;
+	icon: IconData;
 	tone?: "danger";
 };
 

@@ -1,10 +1,22 @@
 <script lang="ts">
-	import { Copy, Download, Power, PowerOff, RefreshCw, Server, Trash2 } from "@lucide/svelte";
+	import {
+		ArrowRightIcon,
+		CopyIcon,
+		Delete02Icon,
+		DownloadIcon,
+		PowerIcon,
+		PowerOffIcon,
+		RefreshCwIcon,
+		ServerIcon,
+	} from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import SwitchRow from "$lib/components/ui/SwitchRow.svelte";
+	import { createModMetaLookup } from "$lib/mods/modIcons.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { compareSemver } from "$lib/utils/deps";
 	import { isRefused } from "$lib/utils/serverMods";
+	import ModAvatar from "./ModAvatar.svelte";
 	import type { ServerModsChoice, ServerModsQuestion } from "$lib/mods/ui.svelte";
 	import type { ServerModStep } from "$lib/utils/serverMods";
 
@@ -20,6 +32,7 @@
 		steps,
 		separable,
 		otherName,
+		gamePath,
 		onconfirm,
 		oncancel,
 	}: Props = $props();
@@ -37,12 +50,25 @@
 	// An instance that is already there has mods of its own; these changes are not made.
 	const unused = $derived(separate && !!otherName);
 
+	const lookup = createModMetaLookup(
+		() => gamePath ?? "",
+		() => steps.map((step) => step.id),
+		() => open,
+	);
+
 	const icons = {
-		install: Download,
-		update: RefreshCw,
-		enable: Power,
-		disable: PowerOff,
-		remove: Trash2,
+		install: DownloadIcon,
+		update: RefreshCwIcon,
+		enable: PowerIcon,
+		disable: PowerOffIcon,
+		remove: Delete02Icon,
+	};
+	const badgeTones = {
+		install: "bg-primary text-primary-content",
+		update: "bg-primary text-primary-content",
+		enable: "bg-success text-success-content",
+		disable: "bg-warning text-warning-content",
+		remove: "bg-error text-error-content",
 	};
 	const needed = $derived(steps.filter((step) => !isRefused(step)));
 	const downloads = $derived(
@@ -69,25 +95,45 @@
 <Modal
 	bind:open
 	title={m.server_mods_title({ name: serverName })}
-	icon={Server}
+	icon={ServerIcon}
 	description={needed.length > 0 ? m.server_mods_description() : m.server_mods_refused()}
 	class="max-w-lg"
 	onclose={oncancel}
 >
-	<ul class={["flex flex-col gap-1.5 transition-opacity", unused && "opacity-50"]} inert={unused}>
+	<ul class={["flex flex-col gap-2 transition-opacity", unused && "opacity-50"]} inert={unused}>
 		{#each steps as step (step.id)}
-			{@const Icon = icons[step.action]}
-			<li class="bg-base-200 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm">
-				<Icon
-					size={16}
-					class="shrink-0 {step.action === 'disable' ? 'text-warning' : 'text-primary'}"
-				/>
+			{@const action = isRefused(step) && deleted.includes(step.id) ? "remove" : step.action}
+			<li
+				data-panel
+				class="bg-base-200 border-base-300 rounded-box flex items-center gap-3 border px-3.5 py-2.5 text-sm"
+			>
+				<div class="relative shrink-0">
+					<ModAvatar src={lookup.iconOf(step.id)} size={40} />
+					<span
+						class={[
+							"border-base-200 absolute -right-1 -bottom-1 flex size-5 items-center justify-center rounded-full border-2",
+							badgeTones[action],
+						]}
+					>
+						<Icon icon={icons[action]} size={10} />
+					</span>
+				</div>
 				<div class="min-w-0 flex-1">
-					<p class="wrap-break-word">
+					<p class="flex flex-wrap items-center gap-1.5 wrap-break-word">
 						<span class="font-semibold">{step.name}</span>
-						<span class="ml-1 font-mono text-xs whitespace-nowrap opacity-70"
-							>v{step.version}</span
-						>
+						{#if step.installedVersion && step.installedVersion !== step.version && (step.action === "update" || step.action === "install")}
+							<span
+								class="text-base-content/55 flex items-center gap-1 font-mono text-xs whitespace-nowrap"
+							>
+								v{step.installedVersion}
+								<Icon icon={ArrowRightIcon} size={10} />
+								<span class="text-base-content/80">v{step.version}</span>
+							</span>
+						{:else}
+							<span class="text-base-content/55 font-mono text-xs whitespace-nowrap">
+								v{step.version}
+							</span>
+						{/if}
 					</p>
 					<p class="text-base-content/60 text-xs wrap-break-word">{describe(step)}</p>
 				</div>
@@ -125,7 +171,7 @@
 		<div class="mt-3">
 			<SwitchRow
 				bind:checked={separate}
-				icon={Copy}
+				icon={CopyIcon}
 				title={m.server_mods_separate()}
 				hint={otherName
 					? m.server_mods_separate_existing({ server: serverName, name: otherName })
@@ -136,7 +182,7 @@
 
 	{#snippet actions()}
 		<button
-			class="btn btn-ghost"
+			class="btn btn-ghost btn-sm"
 			type="button"
 			onclick={() => {
 				oncancel();
@@ -146,7 +192,7 @@
 			{m.common_cancel()}
 		</button>
 		<button
-			class="btn btn-primary"
+			class="btn btn-primary btn-sm"
 			type="button"
 			onclick={() => {
 				onconfirm({

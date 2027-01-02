@@ -1,7 +1,8 @@
 import { polyfillCountryFlagEmojis } from "country-flag-emoji-polyfill";
 import { openUrl, platform } from "$lib/platform/api";
+import { registerSingletonEffect } from "$lib/utils/singleton-effect.svelte";
 
-$effect.root(() => {
+const dispose = registerSingletonEffect("platform-init", () => {
 	polyfillCountryFlagEmojis();
 	document.documentElement.dataset.platform = platform();
 
@@ -69,3 +70,4 @@ $effect.root(() => {
 		document.removeEventListener("auxclick", handleLinkAuxClick);
 	};
 });
+import.meta.hot?.dispose(dispose);

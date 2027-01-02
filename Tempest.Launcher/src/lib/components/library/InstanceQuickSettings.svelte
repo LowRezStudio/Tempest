@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { goto } from "$app/navigation";
-	import { Cpu, Server, Terminal } from "@lucide/svelte";
+	import { CpuIcon, ServerIcon, TerminalIcon } from "@hugeicons/core-free-icons";
 	import AuthLogo from "$lib/components/ui/AuthLogo.svelte";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { authProviderOf, updateLaunchOptions } from "$lib/core/launch-options";
 	import { activePreset } from "$lib/core/presets";
 	import { m } from "$lib/paraglide/messages";
@@ -28,16 +29,16 @@
 		loginServers.value.find((s) => s.id === instance.launchOptions.loginServerId),
 	);
 	const serverOptions: QuickSettingOption[] = $derived([
-		{
-			value: OFFICIAL,
-			title: m.instance_login_server_hirez(),
-			hint: m.instance_login_server_hirez_desc(),
-		},
 		...loginServers.value.map((s) => ({
 			value: s.id,
 			title: s.name,
 			hint: s.rift?.description || s.baseUrl,
 		})),
+		{
+			value: OFFICIAL,
+			title: m.instance_login_server_hirez(),
+			hint: m.instance_login_server_hirez_desc(),
+		},
 	]);
 
 	// ---- Sign-in: a provider, or `epic:<account>` for one Epic account of several ----
@@ -167,7 +168,7 @@
 			style="width: {size === 14 ? 16 : 24}px; height: {size === 14 ? 16 : 24}px;"
 		/>
 	{:else}
-		<Server {size} />
+		<Icon icon={ServerIcon} {size} />
 	{/if}
 {/snippet}
 
@@ -176,7 +177,7 @@
 {/snippet}
 
 {#snippet platformIcon(_value: string, size: number)}
-	<Cpu {size} />
+	<Icon icon={CpuIcon} {size} />
 {/snippet}
 
 <!-- What gets switched between launches, under the banner -->
@@ -229,7 +230,7 @@
 			title={argsTitle}
 			onclick={() => (draft = args)}
 		>
-			<Terminal size={14} class="shrink-0 opacity-80" />
+			<Icon icon={TerminalIcon} size={14} class="shrink-0 opacity-80" />
 			{#if presetArgs || maskedArgs}
 				<span class="truncate font-mono">
 					{#if presetArgs}<span class="text-base-content/50">{presetArgs}</span>{/if}
@@ -243,7 +244,7 @@
 		<label
 			class="bg-base-100 ring-primary rounded-field flex h-7 min-w-24 flex-1 items-center gap-1.5 px-2 text-xs ring-2"
 		>
-			<Terminal size={14} class="shrink-0 opacity-80" />
+			<Icon icon={TerminalIcon} size={14} class="shrink-0 opacity-80" />
 			{#if presetArgs}
 				<span
 					class="text-base-content/50 max-w-1/2 shrink-0 truncate font-mono"

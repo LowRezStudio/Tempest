@@ -1,10 +1,8 @@
 <script lang="ts">
-	import { Download } from "@lucide/svelte";
 	import DownloadHero from "$lib/components/downloads/DownloadHero.svelte";
 	import DownloadRow from "$lib/components/downloads/DownloadRow.svelte";
 	import DeleteInstanceDialog from "$lib/components/library/DeleteInstanceDialog.svelte";
 	import NewInstanceOption from "$lib/components/library/NewInstanceOption.svelte";
-	import Header from "$lib/components/ui/Header.svelte";
 	import { deleteInstance, type DeleteMode } from "$lib/core/instance-delete";
 	import { clearModDownloads, modDownloadItems } from "$lib/mods/modDownloads.svelte";
 	import { m } from "$lib/paraglide/messages";
@@ -53,7 +51,6 @@
 		),
 	);
 	const finishedList = $derived(finished.filter((item) => item !== featured));
-	const currentPercent = $derived(Math.round(current?.progress?.percent ?? 0));
 
 	const repoMods = createRepoModsQuery(() => [
 		...new Set(items.flatMap((item) => item.mod?.modId ?? [])),
@@ -121,133 +118,91 @@
 	</section>
 {/snippet}
 
-<div class="flex h-full flex-col">
-	<Header title={m.downloads_title()}>
-		{#snippet icon()}
-			<Download size={32} class="opacity-60" />
-		{/snippet}
-		{#snippet subtitle()}
-			<span class="tabular-nums">
-				{#if items.length === 0}
-					{m.downloads_idle()}
-				{:else}
-					{@const parts = [
-						current && {
-							text: current.mod?.install
-								? m.mod_row_installing()
-								: current.repair
-									? m.downloads_summary_verifying({ percent: currentPercent })
-									: m.library_badge_downloading({ percent: currentPercent }),
-							tone: "text-primary",
-						},
-						waiting.length > 0 && {
-							text: m.downloads_summary_queued({ count: waiting.length }),
-						},
-						failed.length > 0 && {
-							text: m.downloads_summary_failed({ count: failed.length }),
-							tone: "text-error",
-						},
-						finished.length > 0 && {
-							text: m.downloads_summary_finished({ count: finished.length }),
-						},
-					].filter((part) => !!part)}
-					{#each parts as part, i (part.text)}
-						{#if i > 0}{" · "}{/if}
-						<span class={part.tone}>{part.text}</span>
-					{/each}
-				{/if}
-			</span>
-		{/snippet}
-	</Header>
-
-	<div class="@container min-h-0 flex-1 scrollbar-gutter-stable overflow-y-auto">
-		{#if items.length === 0}
-			<div class="px-4 py-12">
-				<div
-					class="bg-base-200 border-base-300 rounded-box mx-auto flex max-w-xl flex-col gap-4 border p-8"
-				>
-					<div>
-						<h2 class="mb-1 text-lg font-semibold">{m.downloads_idle()}</h2>
-						<p class="text-base-content/60 text-sm">{m.downloads_empty_hint()}</p>
-					</div>
-					<NewInstanceOption tab="download" />
+<div class="@container h-full scrollbar-gutter-stable overflow-y-auto">
+	{#if items.length === 0}
+		<div class="px-4 py-12">
+			<div
+				class="bg-base-200 border-base-300 rounded-box mx-auto flex max-w-xl flex-col gap-4 border p-8"
+			>
+				<div>
+					<h2 class="mb-1 text-lg font-semibold">{m.downloads_idle()}</h2>
+					<p class="text-base-content/60 text-sm">{m.downloads_empty_hint()}</p>
 				</div>
+				<NewInstanceOption tab="download" />
 			</div>
-		{:else}
-			<div class="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6">
-				{#if featured}
-					<DownloadHero
-						item={featured}
-						instance={instanceAt(featured.outDir)}
-						icon={iconOf(featured)}
-						oncancel={cancel}
-						onclose={() => (heroClosedAt.value = Date.now())}
-					/>
-				{/if}
+		</div>
+	{:else}
+		<div class="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6">
+			{#if featured}
+				<DownloadHero
+					item={featured}
+					instance={instanceAt(featured.outDir)}
+					icon={iconOf(featured)}
+					oncancel={cancel}
+					onclose={() => (heroClosedAt.value = Date.now())}
+				/>
+			{/if}
 
-				<div class="grid items-start gap-6 @3xl:grid-cols-[minmax(0,1fr)_18rem]">
-					<div class="flex min-w-0 flex-col gap-6">
-						{#if failed.length > 0}
-							{@render list(m.downloads_failed_heading(), failed)}
-						{/if}
-						{#if upNext.length > 0}
-							{@render list(m.downloads_up_next(), upNext)}
-						{/if}
-						{#if finishedList.length > 0}
-							{@render list(m.downloads_finished(), finishedList, true)}
-						{/if}
-					</div>
+			<div class="grid items-start gap-6 @3xl:grid-cols-[minmax(0,1fr)_18rem]">
+				<div class="flex min-w-0 flex-col gap-6">
+					{#if failed.length > 0}
+						{@render list(m.downloads_failed_heading(), failed)}
+					{/if}
+					{#if upNext.length > 0}
+						{@render list(m.downloads_up_next(), upNext)}
+					{/if}
+					{#if finishedList.length > 0}
+						{@render list(m.downloads_finished(), finishedList, true)}
+					{/if}
+				</div>
 
-					<aside class="flex flex-col gap-6 @3xl:sticky @3xl:top-6">
-						<!-- Headed like the lists, so it lines up with the first of them -->
-						<section>
-							<div class="mb-2 flex min-h-6 items-center text-sm">
-								<h2 class="font-semibold">{m.downloads_add_heading()}</h2>
-							</div>
-							<div
-								class="bg-base-200 border-base-300 rounded-box overflow-hidden border"
+				<aside class="flex flex-col gap-6 @3xl:sticky @3xl:top-6">
+					<!-- Headed like the lists, so it lines up with the first of them -->
+					<section>
+						<div class="mb-2 flex min-h-6 items-center text-sm">
+							<h2 class="font-semibold">{m.downloads_add_heading()}</h2>
+						</div>
+						<div class="bg-base-200 border-base-300 rounded-box overflow-hidden border">
+							<NewInstanceOption tab="download" look="row" />
+						</div>
+					</section>
+					<dl
+						class="bg-base-200 border-base-300 rounded-box grid grid-cols-2 gap-3 border p-4 text-sm"
+					>
+						<div>
+							<dt class="text-base-content/60 text-xs">
+								{m.downloads_stat_queued()}
+							</dt>
+							<dd class="font-semibold tabular-nums">{waiting.length}</dd>
+						</div>
+						<div>
+							<dt class="text-base-content/60 text-xs">
+								{m.downloads_stat_finished()}
+							</dt>
+							<dd class="font-semibold tabular-nums">{finished.length}</dd>
+						</div>
+						<div>
+							<dt class="text-base-content/60 text-xs">
+								{m.downloads_stat_failed()}
+							</dt>
+							<dd
+								class="font-semibold tabular-nums"
+								class:text-error={failed.length > 0}
 							>
-								<NewInstanceOption tab="download" look="row" />
-							</div>
-						</section>
-						<dl
-							class="bg-base-200 border-base-300 rounded-box grid grid-cols-2 gap-3 border p-4 text-sm"
-						>
-							<div>
-								<dt class="text-base-content/60 text-xs">
-									{m.downloads_stat_queued()}
-								</dt>
-								<dd class="font-semibold tabular-nums">{waiting.length}</dd>
-							</div>
-							<div>
-								<dt class="text-base-content/60 text-xs">
-									{m.downloads_stat_finished()}
-								</dt>
-								<dd class="font-semibold tabular-nums">{finished.length}</dd>
-							</div>
-							<div>
-								<dt class="text-base-content/60 text-xs">
-									{m.downloads_stat_failed()}
-								</dt>
-								<dd
-									class="font-semibold tabular-nums"
-									class:text-error={failed.length > 0}
-								>
-									{failed.length}
-								</dd>
-							</div>
-							<div>
-								<dt class="text-base-content/60 text-xs">
-									{m.downloads_stat_written()}
-								</dt>
-								<dd class="font-semibold tabular-nums">{formatBytes(written)}</dd>
-							</div>
-						</dl>
-					</aside>
-				</div>
+								{failed.length}
+							</dd>
+						</div>
+						<div>
+							<dt class="text-base-content/60 text-xs">
+								{m.downloads_stat_written()}
+							</dt>
+							<dd class="font-semibold tabular-nums">{formatBytes(written)}</dd>
+						</div>
+					</dl>
+				</aside>
 			</div>
-		{/if}
-	</div>
+		</div>
+	{/if}
 </div>
 
 <DeleteInstanceDialog

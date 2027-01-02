@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { CircleAlert } from "@lucide/svelte";
+	import { AlertCircleIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 
 	interface Props {
 		/** Referenced by the field's aria-describedby */
@@ -22,7 +23,7 @@
 		className,
 	]}
 >
-	<CircleAlert size={16} class="text-error mt-px shrink-0" />
+	<Icon icon={AlertCircleIcon} size={16} class="text-error mt-px shrink-0" />
 	<div class="min-w-0 flex-1">
 		<p class="text-error font-semibold">{title}</p>
 		{#if message}<p class="text-base-content/80 mt-0.5">{message}</p>{/if}

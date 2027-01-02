@@ -1,19 +1,21 @@
 <script lang="ts">
 	import {
-		CodeXml,
-		Cpu,
-		FileBox,
-		Layers,
-		RefreshCw,
-		Search,
-		SearchX,
-		SlidersHorizontal,
-		Smile,
-		Star,
-		X,
-	} from "@lucide/svelte";
+		Cancel01Icon,
+		CodeXmlIcon,
+		CpuIcon,
+		FileBoxIcon,
+		LayersIcon,
+		RefreshCwIcon,
+		SearchIcon,
+		SearchXIcon,
+		SlidersHorizontalIcon,
+		SmileIcon,
+		StarIcon,
+	} from "@hugeicons/core-free-icons";
 	import { createVirtualizer } from "@tanstack/svelte-virtual";
 	import { untrack } from "svelte";
+	import Icon, { type IconData } from "$lib/components/ui/Icon.svelte";
+	import { openModFolder, type ModRecord } from "$lib/core/mods";
 	import {
 		browseFilter as f,
 		clearBrowseFilters,
@@ -26,27 +28,47 @@
 	import { installQueue } from "$lib/mods/installQueue.svelte";
 	import { kindHint, kindLabel } from "$lib/mods/listing";
 	import { pendingInstalls } from "$lib/mods/pendingInstalls.svelte";
+	import { flushPendingModRemovals, queueModRemoval } from "$lib/mods/pendingRemovals.svelte";
 	import { installFromRepo } from "$lib/mods/repoInstall";
+	import { pickCompatibleInstance } from "$lib/mods/ui.svelte";
 	import { m } from "$lib/paraglide/messages";
-	import { createRemoveModMutation } from "$lib/queries/mods";
 	import { createRepoCatalogQuery, createRepoTagsQuery } from "$lib/queries/repo";
+	import { allInstances } from "$lib/stores/instance.svelte";
 	import { addToast } from "$lib/stores/ui.svelte";
+	import { compareVersions, downloadablePatches } from "$lib/utils/versions";
 	import RepoModRow from "./RepoModRow.svelte";
 	import RepoSortMenu from "./RepoSortMenu.svelte";
-	import type { ModRecord } from "$lib/core/mods";
 	import type { BrowseFilter } from "$lib/mods/browse.svelte";
 	import type { RepoMod } from "$lib/queries/repo";
 
 	interface Props {
-		gamePath: string;
-		patch: string | undefined;
-		installed: ModRecord[];
-		isRunning: boolean;
+		/** Target instance path; omitted in general Browse mode (prompts for an instance on install). */
+		gamePath?: string;
+		/** Fixed instance patch; omitted in general Browse mode. */
+		patch?: string;
+		/** Optional user-selected patch filter in general Browse mode. */
+		selectedPatch?: string;
+		installed?: ModRecord[];
+		isRunning?: boolean;
 		scrollElement: HTMLDivElement | null;
 		onOpenDetails: (modId: string) => void;
 	}
 
-	let { gamePath, patch, installed, isRunning, scrollElement, onOpenDetails }: Props = $props();
+	let {
+		gamePath,
+		patch,
+		selectedPatch = $bindable(undefined),
+		installed = [],
+		isRunning = false,
+		scrollElement,
+		onOpenDetails,
+	}: Props = $props();
+
+	const isGeneral = $derived(!gamePath);
+	const effectivePatch = $derived(patch ?? selectedPatch);
+	const effectiveFilter = $derived<BrowseFilter>(
+		isGeneral ? { ...f, compatibleOnly: !!effectivePatch, hideInstalled: false } : f,
+	);
 
 	const catalogQuery = createRepoCatalogQuery(() => f.sort);
 	const tagsQuery = createRepoTagsQuery();
@@ -58,8 +80,26 @@
 
 	const catalog = $derived(catalogQuery.data ?? []);
 	const installedById = $derived(new Map(installed.map((mod) => [mod.Id, mod])));
-	const ctx = $derived({ patch, installed: new Set(installedById.keys()) });
-	const shown = $derived(catalog.filter((mod) => matches(mod, f, ctx)));
+	const ctx = $derived({ patch: effectivePatch, installed: new Set(installedById.keys()) });
+	const shown = $derived(catalog.filter((mod) => matches(mod, effectiveFilter, ctx)));
+
+	const installedPatches = $derived.by(() => {
+		const seen = new Set<string>();
+		const list: string[] = [];
+		for (const inst of allInstances.value) {
+			if (inst.version && !seen.has(inst.version)) {
+				seen.add(inst.version);
+				list.push(inst.version);
+			}
+		}
+		return list;
+	});
+	const otherPatchOptions = $derived(
+		downloadablePatches
+			.map((p) => p.version)
+			.filter((v) => !installedPatches.includes(v))
+			.sort((a, b) => compareVersions(b, a)),
+	);
 
 	const virtualizer = createVirtualizer<HTMLDivElement, HTMLLIElement>({
 		count: 0,
@@ -127,7 +167,7 @@
 	const totalSize = $derived($virtualizer.getTotalSize());
 	const kindCounts = $derived.by(() => {
 		const counts = { all: 0, assets: 0, scripts: 0, native: 0 };
-		const withoutKind: BrowseFilter = { ...f, kind: null };
+		const withoutKind: BrowseFilter = { ...effectiveFilter, kind: null };
 		for (const mod of catalog) {
 			if (!matches(mod, withoutKind, ctx)) continue;
 			counts.all++;
@@ -137,18 +177,20 @@
 	});
 	// Shown again by turning the patch filter off; the hint below the list says so.
 	const otherPatches = $derived(
-		f.compatibleOnly && patch
+		effectiveFilter.compatibleOnly && effectivePatch
 			? catalog.filter(
 					(mod) =>
-						!compatibleWith(mod, patch) &&
-						matches(mod, { ...f, compatibleOnly: false }, ctx),
+						!compatibleWith(mod, effectivePatch) &&
+						matches(mod, { ...effectiveFilter, compatibleOnly: false }, ctx),
 				).length
 			: 0,
 	);
 	const hiddenMemes = $derived(
-		!f.showMemes && !isHiddenTag(f.tag)
+		!effectiveFilter.showMemes && !isHiddenTag(effectiveFilter.tag)
 			? catalog.filter(
-					(mod) => isMemeMod(mod) && matches(mod, { ...f, showMemes: true }, ctx),
+					(mod) =>
+						isMemeMod(mod) &&
+						matches(mod, { ...effectiveFilter, showMemes: true }, ctx),
 				).length
 			: 0,
 	);
@@ -163,16 +205,22 @@
 	const active = $derived(
 		[
 			f.q.trim() && { label: `“${f.q.trim()}”`, clear: () => (f.q = "") },
+			isGeneral &&
+				selectedPatch && {
+					label: m.repo_patch({ patch: selectedPatch }),
+					clear: () => (selectedPatch = undefined),
+				},
 			f.featuredOnly && {
 				label: m.repo_featured(),
 				clear: () => (f.featuredOnly = false),
 			},
 			f.kind && { label: kindLabel(f.kind), clear: () => (f.kind = null) },
 			f.tag && { label: `#${f.tag}`, clear: () => (f.tag = null) },
-			f.hideInstalled && {
-				label: m.repo_hide_installed(),
-				clear: () => (f.hideInstalled = false),
-			},
+			!isGeneral &&
+				f.hideInstalled && {
+					label: m.repo_hide_installed(),
+					clear: () => (f.hideInstalled = false),
+				},
 			f.showMemes && {
 				label: m.repo_show_memes(),
 				clear: () => (f.showMemes = false),
@@ -180,10 +228,15 @@
 		].filter((a) => !!a),
 	);
 
+	function clearAllFilters() {
+		clearBrowseFilters();
+		if (isGeneral) selectedPatch = undefined;
+	}
+
 	const pendingByMod = $derived(
 		new Map(
 			pendingInstalls.value
-				.filter((p) => p.gamePath === gamePath && p.modId)
+				.filter((p) => p.modId && (!gamePath || p.gamePath === gamePath))
 				.map((p) => [p.modId!, p] as const),
 		),
 	);
@@ -192,34 +245,49 @@
 	const queuedByMod = $derived(
 		new Map(
 			installQueue.value
-				.filter((q) => q.gamePath === gamePath && q.modId)
+				.filter((q) => q.modId && (!gamePath || q.gamePath === gamePath))
 				.map((q) => [q.modId!, q] as const),
 		),
 	);
 
-	function install(mod: RepoMod) {
+	async function install(mod: RepoMod) {
 		const latest = mod.latest;
 		if (!latest || pendingByMod.has(mod.id)) return;
-		void installFromRepo(gamePath, mod.id, latest.version, mod.name, {
-			replace: installedById.has(mod.id),
+		let targetPath = gamePath;
+		if (!targetPath) {
+			const target = await pickCompatibleInstance({ compat: latest.compat });
+			if (!target) return;
+			targetPath = target.path;
+		}
+		await flushPendingModRemovals(targetPath);
+		void installFromRepo(targetPath, mod.id, latest.version, mod.name, {
+			replace: !isGeneral && installedById.has(mod.id),
 			sha256: latest.sha256,
 		});
 	}
 
-	const removeModMutation = createRemoveModMutation();
 	function uninstall(mod: RepoMod) {
+		if (!gamePath) return;
 		const record = installedById.get(mod.id);
 		if (!record) return;
-		removeModMutation.mutate(
-			{ gamePath, modName: record.Name },
-			{
-				onError: (error) =>
-					addToast({ message: `${mod.name}: ${error.message}`, tone: "error" }),
-			},
-		);
+		queueModRemoval(gamePath, record);
 	}
 
-	const kindIcon = { assets: FileBox, scripts: CodeXml, native: Cpu } as const;
+	async function handleOpenFolder(mod: RepoMod) {
+		if (!gamePath) return;
+		const record = installedById.get(mod.id);
+		if (!record) return;
+		try {
+			await openModFolder(gamePath, record);
+		} catch (error) {
+			addToast({
+				message: `${mod.name}: ${error instanceof Error ? error.message : String(error)}`,
+				tone: "error",
+			});
+		}
+	}
+
+	const kindIcon = { assets: FileBoxIcon, scripts: CodeXmlIcon, native: CpuIcon } as const;
 
 	function onWindowKey(e: KeyboardEvent) {
 		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
@@ -242,7 +310,7 @@
 <!-- Plain buttons rather than daisyUI's menu, whose press flash is the theme's near-black neutral. -->
 {#snippet kindItem(
 	kind: BrowseFilter["kind"],
-	Icon: typeof Layers,
+	icon: IconData,
 	label: string,
 	hint: string | undefined,
 )}
@@ -255,7 +323,7 @@
 		title={hint}
 		onclick={() => (f.kind = kind)}
 	>
-		<Icon size={14} class="shrink-0" />
+		<Icon {icon} size={14} class="shrink-0" />
 		{label}
 		<span class="ml-auto font-normal tabular-nums opacity-60"
 			>{kind === null ? kindCounts.all : kindCounts[kind]}</span
@@ -279,7 +347,7 @@
 				aria-expanded={filtersOpen}
 				onclick={() => (filtersOpen = !filtersOpen)}
 			>
-				<SlidersHorizontal size={14} />
+				<Icon icon={SlidersHorizontalIcon} size={14} />
 				{#if active.length > 0}
 					<span class="badge badge-primary badge-xs absolute -top-1.5 -right-1.5"
 						>{active.length}</span
@@ -287,7 +355,7 @@
 				{/if}
 			</button>
 			<label class="input input-sm min-w-0 flex-1">
-				<Search size={14} class="opacity-50" />
+				<Icon icon={SearchIcon} size={14} class="opacity-50" />
 				<input
 					type="search"
 					class="grow"
@@ -313,7 +381,7 @@
 				<span class="text-base-content/60 px-2 pb-1 text-xs font-semibold"
 					>{m.instance_browse()}</span
 				>
-				{@render kindItem(null, Layers, m.repo_all_mods(), undefined)}
+				{@render kindItem(null, LayersIcon, m.repo_all_mods(), undefined)}
 				{#each kinds as kind (kind)}
 					{@render kindItem(kind, kindIcon[kind], kindLabel(kind), kindHint(kind))}
 				{/each}
@@ -329,7 +397,8 @@
 						: 'hover:bg-base-content/5'}"
 					title={m.repo_featured_hint()}
 				>
-					<Star
+					<Icon
+						icon={StarIcon}
 						size={14}
 						class="shrink-0 {f.featuredOnly ? 'text-warning fill-current' : ''}"
 					/>
@@ -345,7 +414,7 @@
 						? 'bg-base-content/10 font-semibold'
 						: 'hover:bg-base-content/5'}"
 				>
-					<Smile size={14} class="shrink-0" />
+					<Icon icon={SmileIcon} size={14} class="shrink-0" />
 					<span class="min-w-0 flex-1 truncate">{m.repo_show_memes()}</span>
 					<input
 						type="checkbox"
@@ -357,24 +426,48 @@
 
 			<div class="flex flex-col gap-2 px-2">
 				<span class="text-base-content/60 text-xs font-semibold">{m.repo_show()}</span>
-				{#if patch}
+				{#if isGeneral}
+					<label class="flex flex-col gap-1.5">
+						<span class="text-base-content/70 text-xs">{m.browse_patch_label()}</span>
+						<select
+							class="select select-xs w-full"
+							value={selectedPatch ?? ""}
+							onchange={(e) => (selectedPatch = e.currentTarget.value || undefined)}
+						>
+							<option value="">{m.browse_all_patches()}</option>
+							{#each installedPatches as v (v)}
+								<option value={v}>{v}</option>
+							{/each}
+							{#if installedPatches.length > 0 && otherPatchOptions.length > 0}
+								<option disabled>──────────</option>
+							{/if}
+							{#each otherPatchOptions as v (v)}
+								<option value={v}>{v}</option>
+							{/each}
+						</select>
+					</label>
+				{:else}
+					{#if patch}
+						<label
+							class="flex cursor-pointer items-center justify-between gap-2 text-sm"
+						>
+							{m.repo_only_compatible({ patch })}
+							<input
+								type="checkbox"
+								class="toggle toggle-xs toggle-primary"
+								bind:checked={f.compatibleOnly}
+							/>
+						</label>
+					{/if}
 					<label class="flex cursor-pointer items-center justify-between gap-2 text-sm">
-						{m.repo_only_compatible({ patch })}
+						{m.repo_hide_installed()}
 						<input
 							type="checkbox"
 							class="toggle toggle-xs toggle-primary"
-							bind:checked={f.compatibleOnly}
+							bind:checked={f.hideInstalled}
 						/>
 					</label>
 				{/if}
-				<label class="flex cursor-pointer items-center justify-between gap-2 text-sm">
-					{m.repo_hide_installed()}
-					<input
-						type="checkbox"
-						class="toggle toggle-xs toggle-primary"
-						bind:checked={f.hideInstalled}
-					/>
-				</label>
 			</div>
 
 			{#if tags.length > 0}
@@ -409,7 +502,7 @@
 						onclick={a.clear}
 					>
 						{a.label}
-						<X size={10} />
+						<Icon icon={Cancel01Icon} size={10} />
 					</button>
 				{/each}
 				{#if catalogQuery.isFetching && catalogQuery.data}
@@ -421,10 +514,10 @@
 				<div
 					class="text-base-content/60 flex flex-col items-center gap-3 py-20 text-center"
 				>
-					<SearchX size={40} />
+					<Icon icon={SearchXIcon} size={40} />
 					<p>{m.repo_unreachable()}</p>
 					<button class="btn btn-sm" onclick={() => catalogQuery.refetch()}>
-						<RefreshCw size={14} />
+						<Icon icon={RefreshCwIcon} size={14} />
 						{m.common_retry()}
 					</button>
 				</div>
@@ -451,7 +544,7 @@
 				<div
 					class="text-base-content/60 flex flex-col items-center gap-2 py-20 text-center"
 				>
-					<SearchX size={40} />
+					<Icon icon={SearchXIcon} size={40} />
 					<p>{m.repo_no_results()}</p>
 					<div class="flex flex-wrap items-center justify-center gap-4">
 						{#if hiddenMemes > 0}
@@ -460,12 +553,18 @@
 							</button>
 						{/if}
 						{#if otherPatches > 0}
-							<button class="link" onclick={() => (f.compatibleOnly = false)}>
+							<button
+								class="link"
+								onclick={() =>
+									isGeneral
+										? (selectedPatch = undefined)
+										: (f.compatibleOnly = false)}
+							>
 								{m.repo_other_patches_show({ count: otherPatches })}
 							</button>
 						{/if}
 						{#if active.length > 0}
-							<button class="link" onclick={clearBrowseFilters}>
+							<button class="link" onclick={clearAllFilters}>
 								{m.repo_clear_filters()}
 							</button>
 						{/if}
@@ -492,14 +591,17 @@
 							>
 								<RepoModRow
 									{mod}
-									installedVersion={installedById.get(mod.id)?.Version}
-									{patch}
+									installedVersion={isGeneral
+										? undefined
+										: installedById.get(mod.id)?.Version}
+									patch={effectivePatch}
 									pending={pendingByMod.get(mod.id)}
 									queuedVersion={queuedByMod.get(mod.id)?.version}
 									{isRunning}
 									onInstall={install}
 									onUninstall={uninstall}
 									onOpen={onOpenDetails}
+									onOpenFolder={isGeneral ? undefined : handleOpenFolder}
 								/>
 							</li>
 						{/if}
@@ -507,8 +609,17 @@
 				</ul>
 				{#if otherPatches > 0}
 					<p class="text-base-content/60 mt-3 text-center text-xs">
-						{m.repo_other_patches_hidden({ count: otherPatches, patch: patch ?? "" })}
-						<button class="link" onclick={() => (f.compatibleOnly = false)}>
+						{m.repo_other_patches_hidden({
+							count: otherPatches,
+							patch: effectivePatch ?? "",
+						})}
+						<button
+							class="link"
+							onclick={() =>
+								isGeneral
+									? (selectedPatch = undefined)
+									: (f.compatibleOnly = false)}
+						>
 							{m.repo_show_them()}
 						</button>
 					</p>

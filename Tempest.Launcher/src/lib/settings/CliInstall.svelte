@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Terminal } from "@lucide/svelte";
+	import { TerminalIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { invoke, platform } from "$lib/platform/api";
 	import { addToast } from "$lib/stores/ui.svelte";
@@ -25,10 +26,8 @@
 		installing = true;
 		try {
 			status = await invoke("cli:install");
-			if (status.installed) {
-				addToast({ message: m.settings_cli_installed_toast(), tone: "success" });
-			} else if (status.error === "cancelled") {
-				// user dismissed the admin prompt; nothing to show
+			if (status.installed || status.error === "cancelled") {
+				// UI reflects installed state; nothing to toast
 			} else if (status.error) {
 				addToast({ message: status.error, tone: "error" });
 			} else {
@@ -51,7 +50,7 @@
 		class={[
 			"flex size-8 shrink-0 items-center justify-center rounded-full",
 			ready ? "bg-success/15 text-success" : "bg-base-300 text-base-content/60",
-		]}><Terminal size={16} /></span
+		]}><Icon icon={TerminalIcon} size={16} /></span
 	>
 	<span class="min-w-0 flex-1">
 		<span class="block text-sm font-medium">

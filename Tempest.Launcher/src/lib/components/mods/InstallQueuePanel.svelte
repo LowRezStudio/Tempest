@@ -1,6 +1,13 @@
 <script lang="ts">
-	import { Clock, Download, Hourglass, RefreshCw, X } from "@lucide/svelte";
+	import {
+		Cancel01Icon,
+		ClockIcon,
+		DownloadIcon,
+		HourglassIcon,
+		RefreshCwIcon,
+	} from "@hugeicons/core-free-icons";
 	import { slide } from "svelte/transition";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import {
 		installQueue,
 		installQueuedNow,
@@ -84,7 +91,7 @@
 		transition:slide={{ duration: 150 }}
 	>
 		<header class="flex items-center gap-2 px-4 pt-3">
-			<Hourglass size={15} class="text-warning shrink-0" />
+			<Icon icon={HourglassIcon} size={15} class="text-warning shrink-0" />
 			<h3 id="install-queue-title" class="text-sm font-semibold">
 				{m.install_queue_title()}
 			</h3>
@@ -105,7 +112,7 @@
 					<div
 						class="border-warning/40 text-warning/80 flex size-10 shrink-0 items-center justify-center rounded-lg border border-dashed"
 					>
-						<Clock size={18} />
+						<Icon icon={ClockIcon} size={18} />
 					</div>
 					<div class="min-w-0 flex-1">
 						<p class="flex min-w-0 items-baseline gap-2">
@@ -139,10 +146,10 @@
 							: undefined}
 					>
 						{#if isRunning && item.hotReloadable}
-							<RefreshCw size={14} />
+							<Icon icon={RefreshCwIcon} size={14} />
 							{m.repo_update_hot_reload()}
 						{:else}
-							<Download size={14} />
+							<Icon icon={DownloadIcon} size={14} />
 							{isRunning
 								? m.install_queue_install_anyway()
 								: m.install_queue_install_now()}
@@ -154,7 +161,7 @@
 						title={m.install_queue_remove()}
 						aria-label="{m.install_queue_remove()}: {item.name}"
 					>
-						<X size={14} />
+						<Icon icon={Cancel01Icon} size={14} />
 					</button>
 				</li>
 			{/each}

@@ -2,21 +2,20 @@
 	import "$lib/styles/global.css";
 	// @ts-ignore
 	import "@fontsource-variable/ubuntu-sans-mono";
-	import { goto } from "$app/navigation";
-	import { page } from "$app/state";
+	import { afterNavigate } from "$app/navigation";
 	import { QueryClient, QueryClientProvider } from "@tanstack/svelte-query";
 	import { Tooltip } from "bits-ui";
 	import { untrack } from "svelte";
 	import favicon from "$lib/assets/favicon.ico?url";
 	import EpicAccountDialog from "$lib/components/epic/EpicAccountDialog.svelte";
 	import AppShell from "$lib/components/layout/AppShell.svelte";
-	import SigningKeyModal from "$lib/components/mods/SigningKeyModal.svelte";
-	import OnboardingPage from "$lib/components/onboarding/OnboardingPage.svelte";
 	import RiftAccountDialog from "$lib/components/rift/RiftAccountDialog.svelte";
+	import { autoImportInstances } from "$lib/core/auto-import.svelte";
 	import { restoreRunningGames } from "$lib/core/launch";
 	import { checkForCoreUpdatesAndInstall } from "$lib/core/mods";
 	import { browseFilter } from "$lib/mods/browse.svelte";
 	import { startInstallQueue } from "$lib/mods/installQueue.svelte";
+	import { flushPendingModRemovals } from "$lib/mods/pendingRemovals.svelte";
 	import { checkModUpdates } from "$lib/mods/updates.svelte";
 	import { invoke } from "$lib/platform/api";
 	import { setQueryClient } from "$lib/queries/client";
@@ -25,12 +24,14 @@
 	import { epicLogin } from "$lib/stores/epic.svelte";
 	import { instanceMap } from "$lib/stores/instance.svelte";
 	import { refreshStaleLoginServers } from "$lib/stores/login-servers.svelte";
+	import { recordNavigation } from "$lib/stores/navigation";
 	import { riftLogin } from "$lib/stores/rift.svelte";
 	import { snapshotPaused } from "$lib/stores/snapshot.svelte";
 	import { updaterStore } from "$lib/stores/updater.svelte";
 	import type { Instance } from "$lib/types/instance";
 
 	const { children } = $props();
+	afterNavigate(recordNavigation);
 	const queryClient = new QueryClient({
 		defaultOptions: {
 			queries: {
@@ -66,8 +67,6 @@
 		return () => clearInterval(timer);
 	});
 
-	let checkedLibrary = false;
-
 	// Vite full reloads (and renderer crashes) drop the tracked games and the
 	// restore queue while the host keeps their children running: pick them back
 	// up from the host instead of starting over.
@@ -82,10 +81,16 @@
 		void restoreQueue.adoptRunning();
 	});
 
-	const inOnboarding = $derived(page.url.pathname === "/onboarding");
+	// Automatically discover and import Paladins installs (symlink-deduplicated).
+	let autoImported = false;
+	$effect(() => {
+		if (autoImported) return;
+		autoImported = true;
+		void autoImportInstances(queryClient);
+	});
 
 	$effect(() => {
-		if (!inOnboarding) prefetchRepoDiscover(browseFilter.sort);
+		prefetchRepoDiscover(browseFilter.sort);
 	});
 
 	$effect(() => {
@@ -102,14 +107,16 @@
 	// Mod updates need to know which games run, so they wait for those to be restored.
 	let modUpdatesReady = false;
 	const checkMods = () => {
-		if (modUpdatesReady && !inOnboarding) void checkModUpdates();
+		if (modUpdatesReady) void checkModUpdates();
 	};
 
 	let coreUpdateChecked = false;
 	$effect(() => {
 		if (coreUpdateChecked) return;
-		const instances = Object.values(instanceMap.value).filter(Boolean) as Instance[];
-		if (instances.length === 0 && Object.keys(instanceMap.value).length === 0) return;
+		const instances = Object.values(instanceMap.value).filter(
+			(i): i is Instance => !!i && i.state?.type === "prepared",
+		);
+		if (instances.length === 0) return;
 		coreUpdateChecked = true;
 		void Promise.allSettled([gamesRestored, checkForCoreUpdatesAndInstall(instances)]).then(
 			() => {
@@ -129,11 +136,12 @@
 		checkMods();
 	}
 
-	// Once per launch: route through onboarding when no game instances exist yet.
 	$effect(() => {
-		if (checkedLibrary) return;
-		checkedLibrary = true;
-		if (Object.keys(instanceMap.value).length === 0) void goto("/onboarding");
+		const onBeforeUnload = () => {
+			void flushPendingModRemovals();
+		};
+		window.addEventListener("beforeunload", onBeforeUnload);
+		return () => window.removeEventListener("beforeunload", onBeforeUnload);
 	});
 </script>
 
@@ -146,18 +154,10 @@
 
 <QueryClientProvider client={queryClient}>
 	<Tooltip.Provider delayDuration={400}>
-		{#if inOnboarding}
-			<!-- Full-screen first-run experience; finishing navigates back to "/". -->
-			<OnboardingPage />
-		{:else}
-			<AppShell {children} />
-		{/if}
+		<AppShell {children} />
 	</Tooltip.Provider>
 
 	<!-- Global singleton: Settings, an instance's settings and a launch that needs an account. -->
 	<EpicAccountDialog bind:open={epicLogin.open} note={epicLogin.note} />
 	<RiftAccountDialog bind:open={riftLogin.open} server={riftLogin.server} note={riftLogin.note} />
 </QueryClientProvider>
-
-<!-- Global singleton: any surface can ask for a signing key name. -->
-<SigningKeyModal />

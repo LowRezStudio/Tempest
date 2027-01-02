@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { ChevronDown, FolderOpen, FolderPen } from "@lucide/svelte";
+	import { ChevronDownIcon, FolderOpenIcon, FolderPenIcon } from "@hugeicons/core-free-icons";
 	import { DropdownMenu } from "bits-ui";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { invoke, open as openDialog, openPath } from "$lib/platform/api";
 	import { updateInstance } from "$lib/stores/instance.svelte";
@@ -50,9 +51,10 @@
 		title={gameFolder}
 		disabled={!instance.path}
 	>
-		<FolderOpen size={14} class="shrink-0 opacity-80" />
+		<Icon icon={FolderOpenIcon} size={14} class="shrink-0 opacity-80" />
 		<span class="max-w-48 truncate">{folderName}</span>
-		<ChevronDown
+		<Icon
+			icon={ChevronDownIcon}
 			size={12}
 			class="shrink-0 opacity-50 transition-transform group-data-[state=open]:rotate-180 @max-2xl:hidden"
 		/>
@@ -73,7 +75,7 @@
 				>{gameFolder}</span
 			>
 			<DropdownMenu.Item class={itemClass} onSelect={() => void openPath(gameFolder)}>
-				<FolderOpen size={14} class="shrink-0 opacity-70" />
+				<Icon icon={FolderOpenIcon} size={14} class="shrink-0 opacity-70" />
 				{m.instancemenu_browse_folder()}
 			</DropdownMenu.Item>
 			<DropdownMenu.Item
@@ -81,7 +83,7 @@
 				disabled={isRunning || instance.state.type !== "prepared"}
 				onSelect={changeFolder}
 			>
-				<FolderPen size={14} class="shrink-0 opacity-70" />
+				<Icon icon={FolderPenIcon} size={14} class="shrink-0 opacity-70" />
 				{m.instance_change_folder()}
 			</DropdownMenu.Item>
 		</DropdownMenu.Content>

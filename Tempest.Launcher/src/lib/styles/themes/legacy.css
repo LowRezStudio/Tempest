@@ -9,12 +9,10 @@
  * readable instead of repainting each child by hand.
  *
  * Components mark the surfaces this theme repaints so the rules do not catch
- * lookalikes elsewhere: [data-page-header] (Header), [data-panel] (Panel and
- * anything dressed as one), [data-popover-menu] (PopoverMenu and the
- * bits-ui menus), [data-sidebar] (the app's nav strip), plus daisyUI's own
- * .card, [role="dialog"]/.modal-box and .alert. The one plaque drawn larger
- * than the chrome is the title bar's emblem, marked [data-plaque]; every other
- * icon chip (panel headings, settings rows) keeps its plain, flat look. */
+ * lookalikes elsewhere: [data-panel] (Panel and anything dressed as one),
+ * [data-popover-menu] (PopoverMenu and the bits-ui menus), [data-sidebar]
+ * (the app's nav strip), plus daisyUI's own .card, [role="dialog"]/.modal-box
+ * and .alert. */
 
 @plugin "daisyui/theme" {
 	name: "legacy";
@@ -101,15 +99,7 @@ html[data-theme="legacy"] {
 	/* Light surfaces: the title bar, the paper plaques and the dialogs. Swapping
 	 * the palette keeps menus, badges, alerts, tabs and tables inside them
 	 * legible on light. */
-	:is(
-		[data-page-header],
-		.card,
-		[data-panel],
-		[data-popover-menu],
-		[role="dialog"],
-		.modal-box,
-		.alert
-	) {
+	:is(.card, [data-panel], [data-popover-menu], [role="dialog"], .modal-box, .alert) {
 		color: var(--legacy-ink);
 		color-scheme: light;
 
@@ -129,26 +119,6 @@ html[data-theme="legacy"] {
 		--color-success-content: #ffffff;
 		--color-warning-content: #ffffff;
 		--color-error-content: #ffffff;
-	}
-
-	/* Silver patterned title bar with a bevelled edge, as in the old nav strip. */
-	[data-page-header] {
-		background-color: var(--legacy-silver);
-		background-image: url("/img/navigation-pattern.png");
-		background-repeat: repeat-x;
-		background-size: auto 100%;
-		border-bottom: 2px solid var(--legacy-outline);
-		box-shadow:
-			inset 0 1px 0 rgb(255 255 255 / 0.9),
-			inset 0 -2px 0 rgb(0 0 0 / 0.1);
-	}
-
-	/* The title bar's emblem keeps the old gradient plaque look. */
-	[data-page-header] [data-plaque] {
-		background-image: var(--legacy-plate);
-		border: 2px solid #37e8e2;
-		box-shadow: 0 0 8px rgb(55 232 226 / 0.3);
-		color: #ffffff;
 	}
 
 	/* Plate tabs: dark bevels on chrome, the active one lit from the top. */
@@ -295,10 +265,10 @@ html[data-theme="legacy"] {
 		color: var(--legacy-ink);
 	}
 
-	/* The nav strip as a darker recessed column. */
-	[data-sidebar] {
-		background-image: linear-gradient(to right, #0b3646, #061d28);
-		border-right: 1px solid var(--legacy-outline);
+	/* The top navigation bar as a recessed metallic header strip. */
+	[data-topbar] {
+		background-image: linear-gradient(to bottom, #0b3646, #061d28);
+		border-bottom: 1px solid var(--legacy-outline);
 	}
 
 	/* Square corners everywhere; the old UI had no rounded boxes. */
@@ -397,7 +367,7 @@ html[data-theme="legacy"] {
 
 	/* Sliders are the old progress bar with a grip on it: the same two textures,
 	 * the bright one cropped at the value. The slider passes its position as
-	 * --legacy-fill (KeybindsSettings). */
+	 * --legacy-fill. */
 	.range {
 		height: 25px;
 		--range-thumb-size: 25px;
@@ -471,15 +441,7 @@ html[data-theme="legacy"] {
 	}
 
 	/* On the light surfaces those same headers are ink, not white. */
-	:is(
-			[data-page-header],
-			.card,
-			[data-panel],
-			[data-popover-menu],
-			[role="dialog"],
-			.modal-box,
-			.alert
-		)
+	:is(.card, [data-panel], [data-popover-menu], [role="dialog"], .modal-box, .alert)
 		:is(table, thead, tfoot) {
 		color: var(--legacy-ink);
 	}

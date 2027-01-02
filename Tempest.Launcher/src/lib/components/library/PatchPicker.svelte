@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { ExternalLink } from "@lucide/svelte";
+	import { ExternalLinkIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { wikiUrlOf } from "$lib/utils/versions";
 	import PatchTimeline from "./PatchTimeline.svelte";
@@ -32,7 +33,7 @@
 		{#if wikiUrl}
 			<a href={wikiUrl} class="link flex items-center gap-1 text-xs">
 				{m.wizard_open_wiki()}
-				<ExternalLink size={10} />
+				<Icon icon={ExternalLinkIcon} size={10} />
 			</a>
 		{/if}
 	</div>

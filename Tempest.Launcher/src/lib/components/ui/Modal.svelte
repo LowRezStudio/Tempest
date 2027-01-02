@@ -8,20 +8,22 @@
 </script>
 
 <script lang="ts">
-	import { X } from "@lucide/svelte";
+	import { Cancel01Icon } from "@hugeicons/core-free-icons";
 	import { Dialog } from "bits-ui";
+	import Icon, { type IconData } from "$lib/components/ui/Icon.svelte";
 	import type { Snippet } from "svelte";
 
 	interface Props {
 		open?: boolean;
 		title?: string;
 		/** With a title, gives the dialog the mod website's header: the icon in a tinted circle */
-		icon?: typeof X;
+		icon?: IconData;
 		/** A line under the title */
 		description?: string;
 		children: Snippet;
 		actions?: Snippet;
 		class?: string;
+		closeClass?: string;
 		dismissible?: boolean;
 		/** Whether a click outside closes a dismissible dialog; Esc and the close button still do. */
 		closeOnOutsideClick?: boolean;
@@ -32,11 +34,12 @@
 	let {
 		open = $bindable(false),
 		title,
-		icon: Icon,
+		icon,
 		description,
 		children,
 		actions,
 		class: className = "",
+		closeClass = "",
 		dismissible = true,
 		closeOnOutsideClick = true,
 		onsubmit,
@@ -83,12 +86,12 @@
 				}}
 				class="contents"
 			>
-				{#if title && Icon}
+				{#if title && icon}
 					<header class="flex items-start gap-3 pr-10 pb-5">
 						<span
 							class="bg-primary/12 text-primary flex size-10 shrink-0 items-center justify-center rounded-full"
 						>
-							<Icon size={18} />
+							<Icon {icon} size={18} />
 						</span>
 						<div class="min-w-0">
 							<Dialog.Title class="text-lg leading-tight font-semibold">
@@ -102,17 +105,24 @@
 						</div>
 					</header>
 				{:else if title}
-					<Dialog.Title class="pb-4 text-lg font-bold">
-						{title}
-					</Dialog.Title>
+					<header class="pr-10 pb-4">
+						<Dialog.Title class="text-lg leading-tight font-bold">
+							{title}
+						</Dialog.Title>
+						{#if description}
+							<Dialog.Description class="text-base-content/60 mt-1 text-sm">
+								{description}
+							</Dialog.Description>
+						{/if}
+					</header>
 				{/if}
 
 				{#if dismissible}
 					<Dialog.Close
-						class="btn btn-circle btn-ghost absolute top-4 right-4"
+						class="btn btn-circle btn-ghost absolute {closeClass || 'top-4 right-4'}"
 						type="button"
 					>
-						<X size={16} />
+						<Icon icon={Cancel01Icon} size={16} />
 					</Dialog.Close>
 				{/if}
 

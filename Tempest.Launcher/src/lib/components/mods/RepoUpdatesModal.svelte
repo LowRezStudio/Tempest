@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { ArrowRight, Download, RefreshCw } from "@lucide/svelte";
+	import { ArrowRightIcon, DownloadIcon, RefreshCwIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import { installQueuedNow } from "$lib/mods/installQueue.svelte";
 	import { installFromRepo } from "$lib/mods/repoInstall";
@@ -101,7 +102,7 @@
 				<div class="flex flex-wrap items-center gap-2">
 					<span class="font-semibold">{mod.Name}</span>
 					<span class="font-mono text-xs">{mod.Version}</span>
-					<ArrowRight size={12} class="opacity-50" />
+					<Icon icon={ArrowRightIcon} size={12} class="opacity-50" />
 					<span class="font-mono text-xs font-semibold">{update.latest?.version}</span>
 					{#if done.includes(mod.Id)}
 						<span class="badge badge-success badge-xs ml-auto"
@@ -115,7 +116,7 @@
 							onclick={() => updateOne(mod, update)}
 						>
 							{#if busy === mod.Id}<span class="loading loading-spinner loading-xs"
-								></span>{:else}<RefreshCw size={12} />{/if}
+								></span>{:else}<Icon icon={RefreshCwIcon} size={12} />{/if}
 							{m.repo_update_hot_reload()}
 						</button>
 					{:else if queued}
@@ -130,7 +131,7 @@
 							onclick={() => updateOne(mod, update)}
 						>
 							{#if busy === mod.Id}<span class="loading loading-spinner loading-xs"
-								></span>{:else}<Download size={12} />{/if}
+								></span>{:else}<Icon icon={DownloadIcon} size={12} />{/if}
 							{m.repo_update()}
 						</button>
 					{/if}
@@ -166,7 +167,7 @@
 			disabled={busy !== null || actionable.length === 0}
 			onclick={updateAll}
 		>
-			<Download size={14} />
+			<Icon icon={DownloadIcon} size={14} />
 			{m.repo_update_all()}
 		</button>
 	{/snippet}

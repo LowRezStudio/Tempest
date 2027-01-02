@@ -3,22 +3,17 @@ import { page } from "$app/state";
 import { installModFiles } from "$lib/mods/installFile";
 import { m } from "$lib/paraglide/messages";
 import { invoke, listen, onDragDropEvent } from "$lib/platform/api";
-import { instanceMap } from "$lib/stores/instance.svelte";
+import { getQueryClient } from "$lib/queries/client";
+import { instanceMap, preparedInstances } from "$lib/stores/instance.svelte";
 import { addToast } from "$lib/stores/ui.svelte";
+import { registerSingletonEffect } from "$lib/utils/singleton-effect.svelte";
 
 /** Elements that take dropped mod files; dropped anywhere else, files are ignored. */
 const MOD_DROP_ZONE = "[data-mod-drop]";
 
 /** Files are being dragged over the window, so the drop zones show themselves */
 export const isDraggingFiles = $state({ value: false });
-export const isDraggingConverterFiles = $state({ value: false });
 export const showInstanceSelect = $state({ value: false });
-export const converterPendingPaths = $state<string[]>([]);
-
-let onModsInstalled: ((path: string) => void) | undefined;
-export function setOnModsInstalled(fn: (path: string) => void) {
-	onModsInstalled = fn;
-}
 
 let droppedFilePaths = $state<string[]>([]);
 
@@ -27,7 +22,9 @@ function startInstall(filePaths: string[], instance: any) {
 	void goto(`/instance/${instance.id}`);
 	installModFiles(instance.path, filePaths)
 		.then((installed) => {
-			if (installed > 0) onModsInstalled?.(instance.path);
+			if (installed > 0) {
+				void getQueryClient()?.invalidateQueries({ queryKey: ["mods", instance.path] });
+			}
 		})
 		.catch((error: unknown) => {
 			console.error("Mod install failed:", error);
@@ -76,6 +73,11 @@ export function handleModFileDrop(filePaths: string[]) {
 		return;
 	}
 
+	if (preparedInstances.value.length === 1) {
+		startInstall(validPaths, preparedInstances.value[0]);
+		return;
+	}
+
 	// More file-open events may arrive while the instance picker is already open.
 	// Preserve every file so selecting an instance installs the complete batch.
 	droppedFilePaths = [...droppedFilePaths, ...validPaths];
@@ -104,45 +106,45 @@ export function handleInstanceSelected(inst: any) {
 	startInstall(filePaths, inst);
 }
 
-$effect.root(() => {
+const dispose = registerSingletonEffect("mod-drop", () => {
+	let disposed = false;
 	let unlistenDrop: (() => void) | undefined;
 	let unlistenOpenFiles: (() => void) | undefined;
 	void listen("open-mod-files", () => {
 		void importPendingOpenFiles();
 	}).then((fn) => {
+		if (disposed) {
+			fn();
+			return;
+		}
 		unlistenOpenFiles = fn;
 		void importPendingOpenFiles();
 	});
 	void onDragDropEvent((event) => {
-		const onConverter = page.url.pathname === "/converter";
 		const inModDropZone = !!event.payload.target?.closest(MOD_DROP_ZONE);
 		if (event.payload.type === "enter" || event.payload.type === "over") {
-			if (onConverter) {
-				isDraggingConverterFiles.value = true;
-				return true;
-			}
 			isDraggingFiles.value = true;
 			return inModDropZone;
 		} else if (event.payload.type === "drop") {
-			isDraggingConverterFiles.value = false;
 			isDraggingFiles.value = false;
 			const paths = event.payload.paths;
-			if (paths && paths.length > 0) {
-				if (onConverter) {
-					converterPendingPaths.push(...paths);
-				} else if (inModDropZone) {
-					handleModFileDrop(paths);
-				}
+			if (paths && paths.length > 0 && inModDropZone) {
+				handleModFileDrop(paths);
 			}
 		} else if (event.payload.type === "leave") {
-			isDraggingConverterFiles.value = false;
 			isDraggingFiles.value = false;
 		}
 	}).then((fn) => {
+		if (disposed) {
+			fn();
+			return;
+		}
 		unlistenDrop = fn;
 	});
 	return () => {
+		disposed = true;
 		unlistenDrop?.();
 		unlistenOpenFiles?.();
 	};
 });
+import.meta.hot?.dispose(dispose);

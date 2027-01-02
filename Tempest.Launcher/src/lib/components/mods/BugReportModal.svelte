@@ -1,5 +1,11 @@
 <script lang="ts">
-	import { Bug, CircleCheck, Lock, MessageCircleQuestion } from "@lucide/svelte";
+	import {
+		BugIcon,
+		CircleCheckIcon,
+		LockIcon,
+		MessageCircleQuestionMarkIcon,
+	} from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { openUrl } from "$lib/platform/api";
@@ -95,7 +101,7 @@
 			<span
 				class="bg-success/15 text-success mb-4 flex size-14 items-center justify-center rounded-full"
 			>
-				<CircleCheck size={28} />
+				<Icon icon={CircleCheckIcon} size={28} />
 			</span>
 			<h4 class="text-base font-bold">{m.repo_bug_sent_title()}</h4>
 			<p class="text-base-content/70 mt-1 max-w-xs text-sm">
@@ -103,7 +109,7 @@
 			</p>
 			{#if threadUrl}
 				<button class="btn btn-primary btn-sm mt-5" onclick={() => openUrl(threadUrl!)}>
-					<MessageCircleQuestion size={14} />
+					<Icon icon={MessageCircleQuestionMarkIcon} size={14} />
 					{m.repo_bug_open_thread()}
 				</button>
 			{/if}
@@ -168,7 +174,7 @@
 			{/if}
 
 			<p class="text-base-content/55 flex items-center gap-1.5 text-xs">
-				<Lock size={12} />
+				<Icon icon={LockIcon} size={12} />
 				{m.repo_bug_anonymous()}
 			</p>
 		</div>
@@ -183,7 +189,7 @@
 		{#if sending}
 			<span class="loading loading-spinner loading-xs"></span>
 		{:else}
-			<Bug size={14} />
+			<Icon icon={BugIcon} size={14} />
 		{/if}
 		{m.repo_bug_send()}
 	</button>

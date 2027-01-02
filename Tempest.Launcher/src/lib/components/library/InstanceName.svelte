@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { Pencil, RotateCcw } from "@lucide/svelte";
+	import { PencilIcon, RotateCcwIcon } from "@hugeicons/core-free-icons";
 	import { Popover } from "bits-ui";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { updateInstance } from "$lib/stores/instance.svelte";
 	import { getInstanceColor } from "$lib/utils/color";
@@ -59,7 +60,7 @@
 							class="btn btn-ghost btn-xs"
 							onclick={() => setColor(defaultColor)}
 						>
-							<RotateCcw size={12} />
+							<Icon icon={RotateCcwIcon} size={12} />
 							{m.instance_reset_color()}
 						</button>
 					{/if}
@@ -77,7 +78,8 @@
 				onclick={() => (draft = instance.label)}
 			>
 				<span class="truncate">{instance.label}</span>
-				<Pencil
+				<Icon
+					icon={PencilIcon}
 					size={16}
 					class="shrink-0 opacity-0 transition-opacity group-hover:opacity-60 group-focus-visible:opacity-60"
 				/>

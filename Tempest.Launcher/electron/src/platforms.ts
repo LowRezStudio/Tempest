@@ -5,49 +5,21 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { handle } from "./ipc/handle.js";
-import type { FoundInstallation, GamePlatform, InstallationSource } from "./ipc/contract.js";
+import {
+	canonicalPath,
+	createInstallCollector,
+	exists,
+	keyOf,
+	resolveGameFolder,
+	subfolders,
+	sweep,
+} from "./platforms-scan.js";
+import type { CanonicalPathEntry, GamePlatform } from "./ipc/contract.js";
+
+export { resolveGameFolder };
 
 const ALL_PLATFORMS: GamePlatform[] = ["Win64", "Win32"];
 const GAME_EXECUTABLE = "paladins.exe";
-
-async function exists(p: string): Promise<boolean> {
-	try {
-		await fs.promises.access(p);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-/**
- * Instance paths can point at the game exe itself; peel back to the folder.
- * @param value Path to check.
- * @returns True when the path looks like a game executable/DLL file.
- */
-function isFilePath(value: string): boolean {
-	const lower = value.toLowerCase();
-	return lower.endsWith(".exe") || lower.endsWith(".dll");
-}
-
-/**
- * Walks up from the instance path until a folder with Binaries and Engine is found.
- * @param instancePath Instance path to start from.
- * @returns The game folder, or `null` when none exists.
- */
-export async function resolveGameFolder(instancePath: string): Promise<string | null> {
-	let current = isFilePath(instancePath) ? path.dirname(instancePath) : instancePath;
-	while (true) {
-		if (
-			(await exists(path.join(current, "Binaries"))) &&
-			(await exists(path.join(current, "Engine")))
-		) {
-			return current;
-		}
-		const parent = path.dirname(current);
-		if (parent === current) return null;
-		current = parent;
-	}
-}
 
 async function hasGameExecutableInDir(directoryPath: string): Promise<boolean> {
 	try {
@@ -73,6 +45,19 @@ handle("platforms:detect", async (_event, { instancePath }) => {
 
 	// If nothing was detected, report all platforms as a safe default.
 	return detected.length > 0 ? detected : [...ALL_PLATFORMS];
+});
+
+handle("platforms:canonicalize", async (_event, { paths }) => {
+	const result: Record<string, CanonicalPathEntry> = {};
+	await Promise.all(
+		paths.map(async (p) => {
+			const folder = (await resolveGameFolder(p)) ?? p;
+			const canonical = await canonicalPath(folder);
+			const key = process.platform === "win32" ? canonical.toLowerCase() : canonical;
+			result[p] = { canonical, key };
+		}),
+	);
+	return result;
 });
 
 // ---- Steam / Paladins discovery ----
@@ -129,18 +114,8 @@ function unescapeVdf(value: string): string {
 	return value.replaceAll(/\\(["\\])/g, "$1");
 }
 
-async function subfolders(dir: string): Promise<string[]> {
-	try {
-		const entries = await fs.promises.readdir(dir, { withFileTypes: true });
-		// Dirents of symlinks and junctions aren't directories, which keeps walks out of loops.
-		return entries.filter((e) => e.isDirectory()).map((e) => path.join(dir, e.name));
-	} catch {
-		return [];
-	}
-}
-
-async function namedSubfolders(dir: string): Promise<string[]> {
-	return (await subfolders(dir)).filter((p) => PALADINS.test(path.basename(p)));
+async function namedSubfolders(dir: string, followSymlinks = false): Promise<string[]> {
+	return (await subfolders(dir, followSymlinks)).filter((p) => PALADINS.test(path.basename(p)));
 }
 
 async function readJson<T>(file: string): Promise<T | null> {
@@ -150,24 +125,6 @@ async function readJson<T>(file: string): Promise<T | null> {
 		return null;
 	}
 }
-
-async function isPaladinsInstallation(gamePath: string): Promise<boolean> {
-	const binaries = path.join(gamePath, "Binaries");
-	if (!(await exists(binaries))) return false;
-	return (
-		(await exists(path.join(binaries, "Win64", "Paladins.exe"))) ||
-		(await exists(path.join(binaries, "Win32", "Paladins.exe")))
-	);
-}
-
-// By the real folder: Steam's `~/.steam/root` is a symlink to `~/.local/share/Steam`, and one
-// install reached through both is still one install.
-const keyOf = async (p: string) => {
-	const resolved = path.resolve(p);
-	const real = await fs.promises.realpath(resolved).catch(() => resolved);
-	const trimmed = real.replace(/[\\/]+$/, "");
-	return process.platform === "win32" ? trimmed.toLowerCase() : trimmed;
-};
 
 const toArray = <T>(value: T[] | T | null | undefined): T[] =>
 	value == null ? [] : Array.isArray(value) ? value : [value];
@@ -233,7 +190,7 @@ async function steamCandidates(roots: string[]): Promise<string[]> {
 			const dir = await readSteamInstallDir(path.join(steamapps, `appmanifest_${id}.acf`));
 			if (dir) candidates.push(path.join(steamapps, "common", dir));
 		}
-		candidates.push(...(await namedSubfolders(path.join(steamapps, "common"))));
+		candidates.push(...(await namedSubfolders(path.join(steamapps, "common"), true)));
 	}
 	return candidates;
 }
@@ -285,15 +242,9 @@ async function hirezCandidates(): Promise<string[]> {
 		process.env.ProgramFiles ?? "C:\\Program Files",
 	];
 	const roots = programFiles.map((p) => path.join(p, "Hi-Rez Studios", "HiRezGames"));
-	return (await Promise.all(roots.map(namedSubfolders))).flat();
+	return (await Promise.all(roots.map((r) => namedSubfolders(r, true)))).flat();
 }
 
-// The sweep checks every folder it meets but only enters ones named like a place games live,
-// so a drive costs a few hundred directory reads rather than a full walk.
-const PROMISING = /paladins|games?|steam|epic|hi-?rez|tempest|program ?files/i;
-const SKIPPED =
-	/^(\$|\.|windows$|system volume information$|recovery$|perflogs$|programdata$|users$|appdata$|node_modules$)/i;
-const SWEEP_DEPTH = 4;
 const SWEEP_BUDGET_MS = 8_000;
 
 async function sweepRoots(drives: string[]): Promise<string[]> {
@@ -306,80 +257,59 @@ async function sweepRoots(drives: string[]): Promise<string[]> {
 	if (process.platform === "linux") {
 		const user = os.userInfo().username;
 		for (const mounts of ["/mnt", `/media/${user}`, `/run/media/${user}`]) {
-			roots.push(...(await subfolders(mounts)));
+			roots.push(...(await subfolders(mounts, true)));
 		}
 	} else if (process.platform === "darwin") {
-		roots.push(...(await subfolders("/Volumes")));
+		roots.push(...(await subfolders("/Volumes", true)));
 	}
 	return roots;
 }
 
-async function sweep(
-	dir: string,
-	depth: number,
-	deadline: number,
-	visit: (dir: string) => Promise<boolean>,
-): Promise<void> {
-	// A game folder holds no other installs.
-	if (Date.now() > deadline || (await visit(dir))) return;
-	if (depth >= SWEEP_DEPTH || (depth > 0 && !PROMISING.test(path.basename(dir)))) return;
-	const children = (await subfolders(dir)).filter((child) => !SKIPPED.test(path.basename(child)));
-	await Promise.all(children.map((child) => sweep(child, depth + 1, deadline, visit)));
-}
-
 handle("platforms:find-paladins", async (event, args) => {
 	const { folders, sweep: thorough = true, progressId, known = [] } = args;
-	const found = new Map<string, FoundInstallation>();
-	// A folder already in the library is reported under the path the library has for it, however
-	// the scan reached it, so it is recognized instead of offered again.
-	const knownPaths = new Map<string, string>();
-	for (const instancePath of known) {
-		const folder = (await resolveGameFolder(instancePath)) ?? instancePath;
-		knownPaths.set(await keyOf(folder), folder);
-	}
-	// Sources run from most to least specific, so a folder keeps the first source that found it.
-	const add = async (candidate: string, source: InstallationSource): Promise<boolean> => {
-		const key = await keyOf(candidate);
-		if (found.has(key)) return true;
-		if (!(await isPaladinsInstallation(candidate))) return false;
-		const install = { path: knownPaths.get(key) ?? path.resolve(candidate), source };
-		found.set(key, install);
+	const collector = await createInstallCollector(known, (install) => {
 		if (progressId && !event.sender.isDestroyed()) {
 			event.sender.send("platforms:found-paladins", { id: progressId, install });
 		}
-		return true;
-	};
+	});
 
 	// The registry query takes a while, so Steam's usual folders are checked meanwhile.
 	const windows = queryWindows();
 	const others = Promise.all([
 		epicCandidates(),
 		hirezCandidates(),
-		Promise.all(folders.map(subfolders)).then((lists) => lists.flat()),
+		Promise.all(folders.map((folder) => subfolders(folder, true))).then((lists) =>
+			lists.flat(),
+		),
 	]);
-	for (const candidate of await steamCandidates(getSteamRoots())) await add(candidate, "steam");
+	for (const candidate of await steamCandidates(getSteamRoots())) {
+		await collector.add(candidate, "steam");
+	}
 	const hints = await windows;
-	for (const candidate of await steamCandidates(hints.steam)) await add(candidate, "steam");
+	for (const candidate of await steamCandidates(hints.steam)) {
+		await collector.add(candidate, "steam");
+	}
 
 	const [epic, hirez, tempest] = await others;
-	for (const candidate of epic) await add(candidate, "epic");
+	for (const candidate of epic) await collector.add(candidate, "epic");
 	for (const install of hints.installs) {
 		const source = install.key.startsWith("Steam App")
 			? "steam"
 			: /hi-?rez/i.test(install.publisher ?? "")
 				? "hirez"
 				: "folder";
-		await add(install.path, source);
+		await collector.add(install.path, source);
 	}
-	for (const candidate of hirez) await add(candidate, "hirez");
-	for (const candidate of tempest) await add(candidate, "tempest");
+	for (const candidate of hirez) await collector.add(candidate, "hirez");
+	for (const candidate of tempest) await collector.add(candidate, "tempest");
 
 	if (thorough) {
 		const deadline = Date.now() + SWEEP_BUDGET_MS;
+		const visited = new Set<string>();
 		for (const root of await sweepRoots(hints.drives)) {
-			await sweep(root, 0, deadline, (dir) => add(dir, "folder"));
+			await sweep(root, 0, deadline, (dir) => collector.add(dir, "folder"), visited);
 		}
 	}
 
-	return [...found.values()];
+	return collector.values();
 });

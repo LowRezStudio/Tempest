@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { CornerDownLeft } from "@lucide/svelte";
+	import { CornerDownLeftIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { openTextContextMenu } from "$lib/platform/context-menu";
 	import type { Child } from "$lib/platform/api";
@@ -53,7 +54,7 @@
 		type="submit"
 		disabled={!child || draft.trim().length === 0}
 	>
-		<CornerDownLeft size={14} />
+		<Icon icon={CornerDownLeftIcon} size={14} />
 		{m.common_send()}
 	</button>
 </form>

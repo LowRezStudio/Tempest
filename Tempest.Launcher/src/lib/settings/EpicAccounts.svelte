@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Trash, UserRoundPlus } from "@lucide/svelte";
+	import { TrashIcon, UserRoundPlusIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import {
 		createEpicAccountsQuery,
@@ -77,7 +78,7 @@
 						{#if busy === account.accountId}
 							<span class="loading loading-spinner loading-xs"></span>
 						{:else}
-							<Trash size={12} />
+							<Icon icon={TrashIcon} size={12} />
 						{/if}
 						{m.settings_epic_remove()}
 					</button>
@@ -90,7 +91,7 @@
 
 	<div class="flex items-center gap-2">
 		<button type="button" class="btn btn-sm" onclick={() => openEpicLogin()}>
-			<UserRoundPlus size={14} />
+			<Icon icon={UserRoundPlusIcon} size={14} />
 			{m.settings_epic_add()}
 		</button>
 	</div>

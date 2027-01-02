@@ -1,6 +1,15 @@
 <script lang="ts" generics="T extends string">
-	import { BookOpen, Clock, CloudDownload, Play, Settings, Square, Trash } from "@lucide/svelte";
+	import {
+		BookOpenIcon,
+		ClockIcon,
+		CloudDownloadIcon,
+		PlayIcon,
+		SettingsIcon,
+		SquareIcon,
+		TrashIcon,
+	} from "@hugeicons/core-free-icons";
 	import { Tabs } from "bits-ui";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { deleteInstance } from "$lib/core/instance-delete";
 	import { activePreset } from "$lib/core/presets";
 	import {
@@ -59,7 +68,6 @@
 	const playLabel = $derived.by(() => {
 		if (migrating) return m.common_migrating();
 		if (scheduled) return m.common_waiting_for_mods();
-		if (phase === "setup") return m.common_setting_up();
 		if (launch.isPending) return m.common_launching();
 		if (kill.isPending) return m.common_stopping_label();
 		if (running) return windows.length > 1 ? m.sessions_stop_all() : m.common_stop();
@@ -127,7 +135,7 @@
 								title={m.instancemenu_open_wiki()}
 							>
 								<span class="truncate">{patchSummary(instance)}</span>
-								<BookOpen size={14} class="shrink-0" />
+								<Icon icon={BookOpenIcon} size={14} class="shrink-0" />
 							</a>
 						{:else}
 							<span class="truncate">{patchSummary(instance)}</span>
@@ -138,13 +146,13 @@
 							href="/downloads"
 							class="text-primary flex items-center gap-1 hover:underline"
 						>
-							<CloudDownload size={12} />
+							<Icon icon={CloudDownloadIcon} size={12} />
 							{phase === "paused" ? m.common_paused() : m.common_downloading()}
 						</a>
 					{/if}
 					{#if running}
 						<span class="text-success flex items-center gap-1">
-							<Clock size={12} />
+							<Icon icon={ClockIcon} size={12} />
 							{m.library_playing_since({
 								time: formatTime(Math.min(...windows.map((w) => w.startedAt))),
 							})}
@@ -154,7 +162,7 @@
 							class="flex items-center gap-1"
 							title={new Date(instance.lastPlayedAt).toLocaleString()}
 						>
-							<Clock size={12} />
+							<Icon icon={ClockIcon} size={12} />
 							{m.library_played({
 								when: relativeDate(new Date(instance.lastPlayedAt).toISOString()),
 							})}
@@ -165,12 +173,13 @@
 			<div class="flex shrink-0 items-center gap-2">
 				<InstanceSessionControls {instance} {busy} variant="header" />
 				<button
+					data-controller-play
 					class="btn min-w-32"
 					class:btn-success={!running}
 					class:btn-error={running}
 					disabled={migrating ||
 						(!scheduled && (busy || (!running && phase !== "prepared")))}
-					aria-busy={busy || migrating || phase === "setup"}
+					aria-busy={busy || migrating}
 					title={migrating
 						? m.launch_blocked_migrating()
 						: scheduled
@@ -181,13 +190,13 @@
 					{#if migrating}
 						<span class="loading loading-spinner loading-xs"></span>
 					{:else if scheduled}
-						<Square size={16} />
-					{:else if busy || phase === "setup"}
+						<Icon icon={SquareIcon} size={16} />
+					{:else if busy}
 						<span class="loading loading-spinner loading-xs"></span>
 					{:else if running}
-						<Square size={16} />
+						<Icon icon={SquareIcon} size={16} />
 					{:else}
-						<Play size={16} />
+						<Icon icon={PlayIcon} size={16} />
 					{/if}
 					<span class="max-w-40 truncate">{playLabel}</span>
 				</button>
@@ -198,7 +207,7 @@
 					aria-label={m.instancemenu_delete_instance()}
 					onclick={() => (showDelete = true)}
 				>
-					<Trash size={16} />
+					<Icon icon={TrashIcon} size={16} />
 				</button>
 			</div>
 		</div>

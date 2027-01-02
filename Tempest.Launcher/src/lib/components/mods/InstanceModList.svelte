@@ -1,19 +1,21 @@
 <script lang="ts">
 	import {
-		CodeXml,
-		Cpu,
-		FileBox,
-		FileDown,
-		Layers,
-		PackageOpen,
-		RefreshCw,
-		Save,
-		Search,
-		SearchX,
-	} from "@lucide/svelte";
+		CodeXmlIcon,
+		CpuIcon,
+		FileBoxIcon,
+		FileDownIcon,
+		LayersIcon,
+		PackageOpenIcon,
+		RefreshCwIcon,
+		SaveIcon,
+		SearchIcon,
+		SearchXIcon,
+	} from "@hugeicons/core-free-icons";
 	import { SvelteSet } from "svelte/reactivity";
 	import { slide } from "svelte/transition";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
+	import { openModFolder, type ModRecord } from "$lib/core/mods";
 	import { browseFilter } from "$lib/mods/browse.svelte";
 	import {
 		missingDependencies,
@@ -44,7 +46,6 @@
 	import { createReorderable } from "$lib/utils/reorder.svelte";
 	import InstalledModRow from "./InstalledModRow.svelte";
 	import InstallQueuePanel from "./InstallQueuePanel.svelte";
-	import type { ModRecord } from "$lib/core/mods";
 	import type { PendingInstall } from "$lib/mods/pendingInstalls.svelte";
 	import type { RepoUpdate } from "$lib/queries/repo";
 
@@ -142,8 +143,7 @@
 		const count = to === "v3" ? unmigratedV2Count : v3Count;
 		if (isMigrating || isRunning || count === 0) return;
 		try {
-			const res = await migrateMutation.mutateAsync({ gamePath, count, to });
-			addToast({ message: res.Message, tone: "success" });
+			await migrateMutation.mutateAsync({ gamePath, count, to });
 		} catch (error) {
 			// Stays until dismissed: it can list the mods to remove first.
 			addToast({ message: errorMessage(error), tone: "error", duration: 0 });
@@ -155,6 +155,8 @@
 	let originalConfig = $state("");
 	let configModId = $state("");
 	let savingConfig = $state(false);
+
+	const priorityById = $derived(new Map(mods.map((mod, i) => [mod.Id, i + 1])));
 
 	const shown = $derived.by(() => {
 		const q = query.trim().toLowerCase();
@@ -261,12 +263,20 @@
 		else onOpenFiles(mod);
 	}
 
+	async function handleOpenFolder(mod: ModRecord) {
+		try {
+			await openModFolder(gamePath, mod);
+		} catch (error) {
+			addToast({ message: `${mod.Name}: ${errorMessage(error)}`, tone: "error" });
+		}
+	}
+
 	const empty = $derived(mods.length === 0 && active.length === 0);
 	// One tile per kind of mod, fanned out above the empty state
 	const emptyTiles = [
-		{ Icon: FileBox, at: "left-0 top-2 -rotate-12" },
-		{ Icon: Cpu, at: "right-0 top-2 rotate-12" },
-		{ Icon: CodeXml, at: "left-1/2 top-0 -translate-x-1/2" },
+		{ icon: FileBoxIcon, at: "left-0 top-2 -rotate-12" },
+		{ icon: CpuIcon, at: "right-0 top-2 rotate-12" },
+		{ icon: CodeXmlIcon, at: "left-1/2 top-0 -translate-x-1/2" },
 	];
 </script>
 
@@ -279,7 +289,7 @@
 					<div
 						class="bg-base-200 border-base-content/10 text-base-content/50 absolute flex size-14 items-center justify-center rounded-2xl border shadow-lg shadow-black/20 {tile.at}"
 					>
-						<tile.Icon size={24} />
+						<Icon icon={tile.icon} size={24} />
 					</div>
 				{/each}
 			</div>
@@ -293,11 +303,11 @@
 					onfocus={() => prefetchRepoDiscover(browseFilter.sort)}
 					onclick={onDiscover}
 				>
-					<Search size={14} />
+					<Icon icon={SearchIcon} size={14} />
 					{m.instance_find_mods()}
 				</button>
 				<button class="btn btn-sm" onclick={onAddMod}>
-					<PackageOpen size={14} />
+					<Icon icon={PackageOpenIcon} size={14} />
 					{m.instancemenu_install_mod()}
 				</button>
 			</div>
@@ -312,7 +322,7 @@
 				<div
 					class="bg-base-300 text-base-content/70 flex size-10 shrink-0 items-center justify-center rounded-lg"
 				>
-					<Layers size={18} />
+					<Icon icon={LayersIcon} size={18} />
 				</div>
 				<div class="min-w-0 flex-1">
 					<p class="truncate text-sm font-bold">
@@ -373,7 +383,7 @@
 									{#if isLoading}
 										<span class="loading loading-spinner size-3.5"></span>
 									{:else}
-										<RefreshCw size={14} />
+										<Icon icon={RefreshCwIcon} size={14} />
 									{/if}
 								</span>
 								{m.common_refresh()}
@@ -405,13 +415,14 @@
 							onOpen={open}
 							onOpenVersions={(mod) => onOpenRepo(mod.Id, "versions")}
 							onViewConfig={viewConfig}
+							onOpenFolder={handleOpenFolder}
 							onRemove={(mod) => onRemoveMod(mod.Name)}
 							onFetchMissing={fetchMissing}
 							deprecation={deprecationOf(mod, repo)}
 							replacing={togglingModIds.has(mod.Id)}
 							onReplace={replaceDeprecated}
 							showPriority={isV3Mode}
-							priority={index + 1}
+							priority={priorityById.get(mod.Id) ?? index + 1}
 							slotStyle={canReorder ? reorder.shiftFor(index) : ""}
 							isGhost={reorder.drag?.id === mod.Id}
 							onpointerdown={canReorder
@@ -425,7 +436,7 @@
 								<div
 									class="text-base-content/60 flex flex-col items-center gap-2 py-10 text-center"
 								>
-									<SearchX size={32} class="opacity-60" />
+									<Icon icon={SearchXIcon} size={32} class="opacity-60" />
 									<p class="text-sm">{m.mods_no_match()}</p>
 									<button class="link text-sm" onclick={() => (query = "")}>
 										{m.repo_clear_filters()}
@@ -457,7 +468,7 @@
 		{/if}
 		{#if isReady}
 			<p class="text-base-content/40 mt-2 flex items-center justify-center gap-1.5 text-xs">
-				<FileDown size={13} />
+				<Icon icon={FileDownIcon} size={13} />
 				{m.mods_drop_anywhere()}
 			</p>
 		{/if}
@@ -479,7 +490,7 @@
 			{#if savingConfig}
 				<span class="loading loading-spinner loading-xs"></span>
 			{:else}
-				<Save size={14} />
+				<Icon icon={SaveIcon} size={14} />
 			{/if}
 			Save
 		</button>
@@ -525,6 +536,7 @@
 					onOpen={() => {}}
 					onOpenVersions={() => {}}
 					onViewConfig={() => {}}
+					onOpenFolder={() => {}}
 					onRemove={() => {}}
 					onFetchMissing={() => {}}
 					deprecation={deprecationOf(draggedMod, draggedRepo)}

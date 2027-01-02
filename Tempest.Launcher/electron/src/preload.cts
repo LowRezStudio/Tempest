@@ -31,6 +31,14 @@ try {
 }
 contextBridge.exposeInMainWorld("__hostState", hostState);
 
+let windowChrome = { customTitlebar: true };
+try {
+	windowChrome = ipcRenderer.sendSync("window:chrome-sync") ?? { customTitlebar: true };
+} catch {
+	/* older host build: default to custom titlebar */
+}
+contextBridge.exposeInMainWorld("__windowChrome", windowChrome);
+
 contextBridge.exposeInMainWorld("__os", { platform, arch, type, version: "" });
 
 // Channels are not filtered here on purpose: the bridge is only reachable from

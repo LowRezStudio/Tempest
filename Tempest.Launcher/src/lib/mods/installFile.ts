@@ -5,6 +5,7 @@ import { trackInstall } from "$lib/mods/pendingInstalls.svelte";
 import { confirmReplaceMod, confirmUnverifiedMod } from "$lib/mods/ui.svelte";
 import { m } from "$lib/paraglide/messages";
 import { addToast } from "$lib/stores/ui.svelte";
+import type { ModPackageInfo } from "$ipc/contract";
 import type { ModInstallResult, PatchProgress } from "$lib/core/mods";
 import type { DependencyMode } from "$lib/mods/dependencies";
 import type { InstallChoices, QueuedInstall } from "$lib/mods/installQueue.svelte";
@@ -35,30 +36,14 @@ async function limitedInstallMod(...args: Parameters<typeof installMod>) {
 	}
 }
 
-// Installs files side by side, each with its placeholder row from the start, and toasts one
-// summary for those that installed. Resolves to how many did.
+// Installs files side by side, each with its placeholder row from the start. Resolves to how
+// many installed.
 export async function installModFiles(gamePath: string, filePaths: string[]): Promise<number> {
 	const names = filePaths.map((filePath) => filePath.split(/[/\\]/).pop() ?? filePath);
 	const outcomes = await Promise.all(
 		filePaths.map((filePath, i) => installModFile(gamePath, filePath, names[i])),
 	);
-	const installed = outcomes.flatMap((outcome, i) =>
-		outcome.status === "installed" ? [outcome.result.Mod?.Name ?? names[i]] : [],
-	);
-	if (installed.length === 1) {
-		addToast({
-			title: m.toast_mod_installed_title(),
-			message: m.toast_mod_installed_message({ name: installed[0] }),
-			tone: "success",
-		});
-	} else if (installed.length > 1) {
-		addToast({
-			title: m.toast_mod_installed_title(),
-			message: `Successfully installed ${installed.length} mods`,
-			tone: "success",
-		});
-	}
-	return installed.length;
+	return outcomes.filter((outcome) => outcome.status === "installed").length;
 }
 
 type InstallOptions = Partial<InstallChoices> & {
@@ -115,6 +100,7 @@ export async function installModFile(
 					manifest.name || displayName,
 					manifest.dependencies,
 					options.dependencies ?? "ask",
+					{ modId: manifest.id, modIcon: manifest.iconDataUrl },
 				);
 			} catch (error: unknown) {
 				await tracker.finish(false);
@@ -148,6 +134,7 @@ export async function installModFile(
 			tracker.setPatching,
 			options.fromRepository ?? false,
 			options.waitForGame ?? false,
+			manifest,
 		);
 		if (result.status === "in-use") {
 			// The manifest's fields are empty strings when missing.
@@ -249,8 +236,11 @@ async function runInstall(
 	onProgress: PatchProgress,
 	fromRepository: boolean,
 	waitForGame: boolean,
+	manifest: ModPackageInfo | null,
 ): Promise<RunResult> {
 	let { replace, allowUntrusted, priority } = choices;
+	const modAuthor =
+		manifest && manifest.authors.length > 0 ? manifest.authors.join(", ") : undefined;
 	try {
 		let res = await limitedInstallMod(
 			gamePath,
@@ -267,6 +257,13 @@ async function runInstall(
 				res.Signer ?? "",
 				!!res.KeyListOffline,
 				fromRepository,
+				{
+					gamePath,
+					modId: manifest?.id,
+					modVersion: manifest?.version,
+					modAuthor,
+					modIcon: manifest?.iconDataUrl,
+				},
 			);
 			if (!confirmed) return { status: "cancelled" };
 			allowUntrusted = true;
@@ -288,6 +285,13 @@ async function runInstall(
 				res.NewModName ?? displayName,
 				false,
 				!!res.SupportsPriority,
+				{
+					gamePath,
+					newModId: manifest?.id,
+					newModVersion: manifest?.version,
+					newModAuthor: modAuthor,
+					newModIcon: manifest?.iconDataUrl,
+				},
 			);
 			if (choice === "priority-new") {
 				priority = "above";

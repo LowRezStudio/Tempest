@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { ListX, PackageX, Trash } from "@lucide/svelte";
+	import { ListXIcon, PackageXIcon, TrashIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { instancesSharing } from "$lib/stores/instance.svelte";
@@ -29,14 +30,14 @@
 			: [
 					{
 						mode: "library" as const,
-						icon: ListX,
+						icon: ListXIcon,
 						title: m.delete_option_library(),
 						hint: m.delete_option_library_hint(),
 					},
 				]),
 		{
 			mode: "library_mods" as const,
-			icon: PackageX,
+			icon: PackageXIcon,
 			title: m.delete_option_library_mods(),
 			hint:
 				others.length > 0
@@ -45,7 +46,7 @@
 		},
 		{
 			mode: "delete" as const,
-			icon: Trash,
+			icon: TrashIcon,
 			title: m.delete_option_delete(),
 			hint:
 				others.length > 0
@@ -91,7 +92,6 @@
 >
 	<div class="flex flex-col gap-2">
 		{#each options as o (o.mode)}
-			{@const Icon = o.icon}
 			{@const active = selected === o.mode}
 			{@const danger = o.mode === "delete"}
 			<label
@@ -113,7 +113,7 @@
 								? "bg-error/15 text-error"
 								: "bg-primary/15 text-primary"
 							: "bg-base-300 text-base-content/60",
-					]}><Icon size={16} /></span
+					]}><Icon icon={o.icon} size={16} /></span
 				>
 				<span class="min-w-0 flex-1">
 					<span class={["block text-sm font-medium", danger && "text-error"]}
@@ -162,7 +162,7 @@
 				<span class="loading loading-spinner loading-xs"></span>
 				{m.common_deleting()}
 			{:else}
-				<Trash size={14} />
+				<Icon icon={TrashIcon} size={14} />
 				{selected === "delete" ? m.common_delete() : m.common_remove()}
 			{/if}
 		</button>

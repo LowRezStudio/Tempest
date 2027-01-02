@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { Layers } from "@lucide/svelte";
+	import { LayersIcon } from "@hugeicons/core-free-icons";
 	import QuickSettingMenu from "$lib/components/library/QuickSettingMenu.svelte";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { useModStorage } from "$lib/mods/modStorage.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { modStorageFormats, type Instance, type ModStorageFormat } from "$lib/types/instance";
@@ -17,7 +18,7 @@
 	{#if storage.migrating}
 		<span class="loading loading-spinner loading-xs"></span>
 	{:else}
-		<Layers {size} />
+		<Icon icon={LayersIcon} {size} />
 	{/if}
 {/snippet}
 

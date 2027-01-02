@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Plus, RefreshCw, Trash } from "@lucide/svelte";
+	import { PlusIcon, RefreshCwIcon, TrashIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { invoke } from "$lib/platform/api";
@@ -104,7 +105,11 @@
 							})}
 							onclick={() => void handleRefresh(server.id)}
 						>
-							<RefreshCw size={12} class={isRefreshing ? "animate-spin" : ""} />
+							<Icon
+								icon={RefreshCwIcon}
+								size={12}
+								class={isRefreshing ? "animate-spin" : ""}
+							/>
 							{m.settings_login_servers_refresh()}
 						</button>
 						{#if !server.builtin}
@@ -116,7 +121,7 @@
 								})}
 								onclick={() => handleRemove(server.id)}
 							>
-								<Trash size={12} />
+								<Icon icon={TrashIcon} size={12} />
 								{m.settings_login_servers_remove()}
 							</button>
 						{/if}
@@ -134,7 +139,7 @@
 
 	<div class="flex justify-start">
 		<button type="button" class="btn btn-sm" onclick={() => (addOpen = true)}>
-			<Plus size={14} />
+			<Icon icon={PlusIcon} size={14} />
 			{m.settings_login_servers_add()}
 		</button>
 	</div>
@@ -143,7 +148,7 @@
 <Modal
 	bind:open={addOpen}
 	title={m.settings_login_servers_add_title()}
-	icon={Plus}
+	icon={PlusIcon}
 	description={m.settings_login_servers_add_description()}
 	class="max-w-lg"
 	dismissible={!adding}
@@ -182,7 +187,7 @@
 			{#if adding}
 				<span class="loading loading-spinner loading-xs"></span>
 			{:else}
-				<Plus size={14} />
+				<Icon icon={PlusIcon} size={14} />
 			{/if}
 			{m.settings_login_servers_add()}
 		</button>

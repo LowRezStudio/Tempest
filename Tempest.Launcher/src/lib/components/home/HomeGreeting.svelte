@@ -2,6 +2,7 @@
 	import { untrack } from "svelte";
 	import { fade } from "svelte/transition";
 	import { m } from "$lib/paraglide/messages";
+	import { createActivePrivateServerAccount } from "$lib/stores/account.svelte";
 	import { processesList } from "$lib/stores/processes.svelte";
 	import { username } from "$lib/stores/settings.svelte";
 	import { today, weatherOf, weatherOverride } from "$lib/theme/weather.svelte";
@@ -18,12 +19,22 @@
 
 	let { instance, instances }: Props = $props();
 
+	const activeAccount = createActivePrivateServerAccount(
+		() => instance?.launchOptions.loginServerId,
+	);
+	const resolvedName = $derived.by(() => {
+		if (activeAccount.displayName) return activeAccount.displayName;
+		const local = username.value.trim();
+		return local && local !== "Player" ? local : undefined;
+	});
+
 	const running = $derived(processesList.value.length > 0);
 	const ctx = $derived.by((): GreetingContext => {
 		const patch = patchOf(instance?.version);
 		return {
 			now: today(),
-			name: username.value,
+			name: resolvedName,
+			isPrivateServerAccount: !!activeAccount.displayName,
 			instance: instance && {
 				label: instance.label,
 				version: instance.version,

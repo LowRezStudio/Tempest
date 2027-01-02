@@ -7,6 +7,7 @@ import { m } from "$lib/paraglide/messages";
 import { invoke, listen } from "$lib/platform/api";
 import { fetchRepoMod, fetchRepoVersions } from "$lib/queries/repo";
 import { addToast } from "$lib/stores/ui.svelte";
+import { registerSingletonEffect } from "$lib/utils/singleton-effect.svelte";
 import { describeCompat, isCompatible } from "$lib/utils/version";
 import type { InstallTracker } from "$lib/mods/pendingInstalls.svelte";
 import type { RepoCompat } from "$lib/queries/repo";
@@ -119,13 +120,22 @@ async function importPendingDeepLinks() {
 	}
 }
 
-$effect.root(() => {
+const dispose = registerSingletonEffect("deep-link", () => {
+	let disposed = false;
 	let unlisten: (() => void) | undefined;
 	void listen("deep-link", () => {
 		void importPendingDeepLinks();
 	}).then((fn) => {
+		if (disposed) {
+			fn();
+			return;
+		}
 		unlisten = fn;
 		void importPendingDeepLinks();
 	});
-	return () => unlisten?.();
+	return () => {
+		disposed = true;
+		unlisten?.();
+	};
 });
+import.meta.hot?.dispose(dispose);

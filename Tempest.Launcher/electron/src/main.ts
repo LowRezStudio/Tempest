@@ -11,31 +11,28 @@ import serve from "electron-serve";
 import { getMainWindow, setMainWindow, showMainWindow } from "./app-state.js";
 import { queueDeepLinks, queueOpenFiles } from "./app.js";
 import { ensureCli } from "./cli.js";
-import "./converter.js";
 import "./crash.js";
 import "./defender.js";
 import "./dialog.js";
 import "./epic.js";
 import { handle } from "./ipc/handle.js";
 import "./instances.js";
-import "./keybinds.js";
 import "./legacy.js";
 import "./mods.js";
 import "./opener.js";
 import "./path.js";
 import "./platforms.js";
-import "./publishing.js";
 import "./repo.js";
 import "./login-servers.js";
 import { injectOs } from "./os.js";
 import { abortPendingRiftLogins } from "./rift-auth.js";
 import "./tray.js";
 import { activeChildren, killChild } from "./shell.js";
-import "./upk.js";
 import "./window.js";
+import { waitForUpdatedParent } from "./updater.js";
 import "./zip.js";
 import "./state.js";
-import { waitForUpdatedParent } from "./updater.js";
+import { readWindowPrefs, setActiveCustomTitlebar } from "./window-prefs.js";
 function tempestFilesFromArgs(args: string[], workingDirectory: string): string[] {
 	return args.flatMap((argument) => {
 		let filePath: string;
@@ -102,7 +99,7 @@ app.on("open-url", (event, url) => {
 });
 
 // Pin the userData dir to the one the Tauri build used (com.lowrezstudio.tempest)
-// so the SQLite DBs, instance files, settings.json snapshot and localStorage all
+// so instance files, settings.json snapshot and localStorage all
 // carry over instead of starting over in a fresh profile.
 if (process.platform === "linux") {
 	app.setPath("userData", path.join(os.homedir(), ".local", "share", "com.lowrezstudio.tempest"));
@@ -142,14 +139,26 @@ function createWindow(): void {
 		? path.join(process.resourcesPath, "icon.png")
 		: path.join(import.meta.dirname, "..", "resources", "icons", "icon.png");
 
+	const { customTitlebar } = readWindowPrefs();
+	setActiveCustomTitlebar(customTitlebar);
+
+	const chromeOptions: Partial<Electron.BrowserWindowConstructorOptions> = customTitlebar
+		? process.platform === "darwin"
+			? { titleBarStyle: "hidden", trafficLightPosition: { x: 14, y: 15 } }
+			: process.platform === "win32"
+				? { titleBarStyle: "hidden" }
+				: { frame: false }
+		: {};
+
 	const window = new BrowserWindow({
-		width: 1500,
-		height: 900,
-		minWidth: 1024,
-		minHeight: 800,
+		width: 1360,
+		height: 860,
+		minWidth: 900,
+		minHeight: 640,
 		title: "Tempest",
 		icon,
 		autoHideMenuBar: true,
+		...chromeOptions,
 		webPreferences: {
 			preload: path.join(import.meta.dirname, "preload.cjs"),
 			contextIsolation: true,
@@ -159,6 +168,19 @@ function createWindow(): void {
 		},
 	});
 	setMainWindow(window);
+
+	const sendWindowState = () => {
+		if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+			window.webContents.send("window:state-changed", {
+				maximized: window.isMaximized(),
+				fullscreen: window.isFullScreen(),
+			});
+		}
+	};
+	window.on("maximize", sendWindowState);
+	window.on("unmaximize", sendWindowState);
+	window.on("enter-full-screen", sendWindowState);
+	window.on("leave-full-screen", sendWindowState);
 
 	window.webContents.on("did-finish-load", () => {
 		injectOs(window);

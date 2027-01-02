@@ -82,13 +82,6 @@ export async function installFromRepo(
 	record.finish(outcome.status === "installed" || outcome.status === "queued");
 	void getQueryClient()?.invalidateQueries({ queryKey: ["mod-cache", modId] });
 	if (outcome.status === "installed") {
-		addToast({
-			title: m.toast_mod_installed_title(),
-			message: m.toast_mod_installed_message({
-				name: outcome.result.Mod?.Name ?? displayName,
-			}),
-			tone: "success",
-		});
 		void getQueryClient()?.invalidateQueries({ queryKey: ["repo", "updates"] });
 	}
 	return outcome;

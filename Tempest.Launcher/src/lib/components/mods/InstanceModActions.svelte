@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Search } from "@lucide/svelte";
+	import { SearchIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { m } from "$lib/paraglide/messages";
 
 	let { query = $bindable() }: { query: string } = $props();
@@ -25,7 +26,7 @@
 <svelte:window onkeydown={onWindowKey} />
 
 <label class="input input-sm w-56">
-	<Search size={14} class="opacity-50" />
+	<Icon icon={SearchIcon} size={14} class="opacity-50" />
 	<input
 		type="search"
 		class="grow"

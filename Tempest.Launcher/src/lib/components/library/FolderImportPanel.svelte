@@ -1,15 +1,16 @@
 <script lang="ts">
 	import {
-		CircleAlert,
-		CloudDownload,
-		FolderOpen,
-		FolderX,
-		Gamepad2,
-		RotateCw,
-		ShoppingBag,
-		UserRound,
-		X,
-	} from "@lucide/svelte";
+		AlertCircleIcon,
+		Cancel01Icon,
+		CloudDownloadIcon,
+		FolderOpenIcon,
+		FolderRemoveIcon,
+		GameController02Icon,
+		RotateCwIcon,
+		ShoppingBagIcon,
+		UserRoundIcon,
+	} from "@hugeicons/core-free-icons";
+	import Icon, { type IconData } from "$lib/components/ui/Icon.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { open as openDialog } from "$lib/platform/api";
 	import { defaultInstancePath } from "$lib/stores/settings.svelte";
@@ -24,12 +25,12 @@
 
 	let { importer }: Props = $props();
 
-	const sources: Record<InstallationSource, { Icon: typeof X; label?: () => string }> = {
-		steam: { Icon: Gamepad2, label: m.wizard_login_steam },
-		epic: { Icon: ShoppingBag, label: m.wizard_login_epic },
-		hirez: { Icon: UserRound, label: m.wizard_login_hirez },
-		tempest: { Icon: CloudDownload, label: m.wizard_source_tempest },
-		folder: { Icon: FolderOpen },
+	const sources: Record<InstallationSource, { icon: IconData; label?: () => string }> = {
+		steam: { icon: GameController02Icon, label: m.wizard_login_steam },
+		epic: { icon: ShoppingBagIcon, label: m.wizard_login_epic },
+		hirez: { icon: UserRoundIcon, label: m.wizard_login_hirez },
+		tempest: { icon: CloudDownloadIcon, label: m.wizard_source_tempest },
+		folder: { icon: FolderOpenIcon },
 	};
 
 	let pathInput = $state("");
@@ -65,7 +66,7 @@
 				class="btn btn-ghost btn-xs"
 				onclick={() => importer.found.refetch()}
 			>
-				<RotateCw size={12} />
+				<Icon icon={RotateCwIcon} size={12} />
 				{m.wizard_scan_again()}
 			</button>
 		{/if}
@@ -110,7 +111,7 @@
 							<span
 								class="bg-error/15 text-error flex size-8 shrink-0 items-center justify-center rounded-full"
 							>
-								<FolderX size={16} />
+								<Icon icon={FolderRemoveIcon} size={16} />
 							</span>
 						{:else if found}
 							<!-- The sidebar's button the instance will get -->
@@ -123,7 +124,7 @@
 							<span
 								class="bg-warning/15 text-warning flex size-8 shrink-0 items-center justify-center rounded-full"
 							>
-								<CircleAlert size={16} />
+								<Icon icon={AlertCircleIcon} size={16} />
 							</span>
 						{/if}
 						<span class="min-w-0 flex-1">
@@ -137,7 +138,7 @@
 									class="text-base-content/60 flex items-center gap-1 truncate text-xs"
 								>
 									{#if source?.label}
-										<source.Icon size={12} class="shrink-0" />
+										<Icon icon={source.icon} size={12} class="shrink-0" />
 										{source.label()} ·
 									{/if}
 									{#if existing}
@@ -174,7 +175,7 @@
 								title={m.wizard_remove_folder()}
 								onclick={() => importer.remove(folder.key)}
 							>
-								<X size={14} />
+								<Icon icon={Cancel01Icon} size={14} />
 							</button>
 						{/if}
 					</label>
@@ -225,7 +226,7 @@
 			}}
 		/>
 		<button type="button" class="btn btn-sm join-item" onclick={browseGameFolders}>
-			<FolderOpen size={14} />
+			<Icon icon={FolderOpenIcon} size={14} />
 			{m.common_browse()}
 		</button>
 	</div>

@@ -1,14 +1,15 @@
 <script lang="ts">
 	import {
-		Clock,
-		Cpu,
-		FolderOpen,
-		Gauge,
-		Package,
-		Play,
-		RotateCcw,
-		Square,
-	} from "@lucide/svelte";
+		ClockIcon,
+		CpuIcon,
+		FolderOpenIcon,
+		GaugeIcon,
+		PackageIcon,
+		PlayIcon,
+		RotateCcwIcon,
+		SquareIcon,
+	} from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import PaladinsIcon from "$lib/components/ui/PaladinsIcon.svelte";
 	import {
 		cancelScheduledLaunch,
@@ -41,7 +42,7 @@
 	let { instance, mods, onpointerdown }: Props = $props();
 
 	const phase = $derived(instance.state.type);
-	const playable = $derived(phase === "prepared" || phase === "setup");
+	const playable = $derived(phase === "prepared");
 	const color = $derived(getInstanceColor(instance));
 	const contrast = $derived(getContrastColor(color));
 	const summary = $derived(patchSummary(instance));
@@ -63,7 +64,6 @@
 
 	const badge = $derived.by(() => {
 		if (running) return { label: m.library_badge_running(), tone: "badge-success" };
-		if (phase === "setup") return { label: m.library_badge_setup(), tone: "badge-primary" };
 		if (phase === "paused") return { label: m.common_paused(), tone: "badge-warning" };
 		if (phase !== "downloading") return null;
 		if (download?.status === "error") {
@@ -98,9 +98,8 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
 	class="hover:bg-base-300/40 @container relative flex items-center gap-4 p-3 transition-colors"
-	class:pending-row={phase === "setup" || download?.status === "running"}
-	class:installing={phase === "setup"}
-	aria-busy={phase === "setup" || phase === "downloading" ? "true" : undefined}
+	class:pending-row={download?.status === "running"}
+	aria-busy={phase === "downloading" ? "true" : undefined}
 	{onpointerdown}
 	style={download?.status === "running" ? `--progress: ${percent}%` : undefined}
 >
@@ -143,7 +142,7 @@
 		>
 			{#if playable}
 				<span class="flex items-center gap-1">
-					<Cpu size={12} />
+					<Icon icon={CpuIcon} size={12} />
 					{instance.launchOptions.platform ?? "Win64"}
 				</span>
 				{#if mods}
@@ -151,13 +150,13 @@
 						class="flex items-center gap-1"
 						title={m.library_mods_enabled({ enabled: enabledMods, count: mods.length })}
 					>
-						<Package size={12} />
+						<Icon icon={PackageIcon} size={12} />
 						{m.library_mods({ count: mods.length })}
 					</span>
 				{/if}
 				{#if running}
 					<span class="text-success flex items-center gap-1">
-						<Clock size={12} />
+						<Icon icon={ClockIcon} size={12} />
 						{m.library_playing_since({
 							time: new Date(startedAt).toLocaleTimeString([], {
 								hour: "2-digit",
@@ -170,7 +169,7 @@
 						class="flex items-center gap-1"
 						title={new Date(instance.lastPlayedAt).toLocaleString()}
 					>
-						<Clock size={12} />
+						<Icon icon={ClockIcon} size={12} />
 						{m.library_played({
 							when: relativeDate(new Date(instance.lastPlayedAt).toISOString()),
 						})}
@@ -178,7 +177,7 @@
 				{/if}
 			{:else if download?.status === "running" && download.progress}
 				<span class="flex items-center gap-1 tabular-nums">
-					<Gauge size={12} />
+					<Icon icon={GaugeIcon} size={12} />
 					{Math.round(download.progress.bytesPerSecond / 1024 / 1024)} MB/s
 				</span>
 			{:else if download?.status === "pending"}
@@ -189,7 +188,7 @@
 				>
 			{/if}
 			<span class="hidden min-w-0 items-center gap-1 @2xl:flex" title={gameFolder}>
-				<FolderOpen size={12} class="shrink-0" />
+				<Icon icon={FolderOpenIcon} size={12} class="shrink-0" />
 				<span class="truncate">{gameFolder}</span>
 			</span>
 		</div>
@@ -203,7 +202,7 @@
 				class="btn btn-sm min-w-24"
 				class:btn-success={!running}
 				class:btn-error={running}
-				disabled={migrating || (!scheduled && (busy || phase === "setup"))}
+				disabled={migrating || (!scheduled && busy)}
 				aria-busy={busy || migrating}
 				title={migrating
 					? m.launch_blocked_migrating()
@@ -215,13 +214,13 @@
 				{#if migrating}
 					<span class="loading loading-spinner loading-xs"></span>
 				{:else if scheduled}
-					<Square size={14} />
-				{:else if busy || phase === "setup"}
+					<Icon icon={SquareIcon} size={14} />
+				{:else if busy}
 					<span class="loading loading-spinner loading-xs"></span>
 				{:else if running}
-					<Square size={14} />
+					<Icon icon={SquareIcon} size={14} />
 				{:else}
-					<Play size={14} />
+					<Icon icon={PlayIcon} size={14} />
 				{/if}
 				{migrating
 					? m.common_migrating()
@@ -235,12 +234,12 @@
 			</button>
 		{:else if phase === "paused" && download}
 			<button class="btn btn-sm min-w-24" onclick={() => restoreQueue.resume(download.id)}>
-				<Play size={14} />
+				<Icon icon={PlayIcon} size={14} />
 				{m.library_resume()}
 			</button>
 		{:else if download?.status === "error"}
 			<button class="btn btn-sm min-w-24" onclick={() => restoreQueue.retry(download.id)}>
-				<RotateCcw size={14} />
+				<Icon icon={RotateCcwIcon} size={14} />
 				{m.common_retry()}
 			</button>
 		{:else}

@@ -64,8 +64,7 @@ export function useModStorage(instance: () => Instance, isRunning: () => boolean
 				return;
 			}
 			try {
-				const res = await migrate.mutateAsync({ gamePath: path, count, to: format });
-				addToast({ message: res.Message, tone: "success" });
+				await migrate.mutateAsync({ gamePath: path, count, to: format });
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				addToast({ message, tone: "error", duration: 0 });

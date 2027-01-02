@@ -18,7 +18,28 @@ export type GamePlatform = "Win64" | "Win32";
 /** Where a Paladins install on this machine was found. */
 export type InstallationSource = "steam" | "epic" | "hirez" | "tempest" | "folder";
 
-export type FoundInstallation = { path: string; source: InstallationSource };
+export type FoundInstallation = {
+	path: string;
+	source: InstallationSource;
+	canonicalPath: string;
+	key: string;
+	alreadyKnown?: boolean;
+};
+
+export type WindowState = {
+	customTitlebar: boolean;
+	maximized: boolean;
+	fullscreen: boolean;
+};
+
+export type WindowChromePrefs = {
+	customTitlebar: boolean;
+};
+
+export type CanonicalPathEntry = {
+	canonical: string;
+	key: string;
+};
 
 export type SpawnOptions = { env?: Record<string, string> };
 
@@ -50,21 +71,6 @@ export type TrayActionId = TrayHostActionId | TrayNavId;
 
 /** Declarative tray state pushed by the renderer; the host renders it. */
 export type TrayState = { entries: TrayEntry[] };
-
-export type InstancePaths = {
-	base: string;
-	tokensDir: string;
-	fieldsToken: string;
-	functionsToken: string;
-	assemblyDb: string;
-};
-
-/** Everything instance setup needs to know about the game install, resolved host-side. */
-export type GameLayout = {
-	gameFolder: string;
-	tokenSources: Record<GamePlatform, { primary: string; fallback: string }>;
-	assemblyDat: string;
-};
 
 export type DialogFilter = { name: string; extensions: string[] };
 export type OpenDialogOptions = {
@@ -117,6 +123,8 @@ export type ModPackageInfo = {
 	authors: string[];
 	/** The manifest's `icon` path inside the package, when it names one. */
 	icon?: string;
+	/** Data URL of the icon bundled inside the package, when readable. */
+	iconDataUrl?: string;
 	/** `[mod].dependencies` entries as written, e.g. "tempest-scripting>=1.0.0" */
 	dependencies: string[];
 };
@@ -246,20 +254,6 @@ export type RiftLoginStartResult =
 			serverUrl: string;
 	  };
 
-/** A file the V1→V2 converter imports, read host-side in one round trip. */
-export type ConverterImport = { path: string; name: string; data: ArrayBuffer };
-
-/** One file inside a zip container handled by the host (see `zip:build`). */
-export type ZipEntry = { path: string; data: Uint8Array };
-
-/** Keybinds mod settings, cooked into an INI package by `keybinds:cook`. */
-export type Keybind = { name: string; command: string };
-export type KeybindsConfig = {
-	mouseSensitivity: number;
-	fpsLimit: number;
-	bindings: Keybind[];
-};
-
 /** Result of installing the `tempest` CLI shim into a PATH directory. */
 export type CliInstallResult = {
 	/** Whether the shim exists at `path` after the call. */
@@ -343,6 +337,14 @@ export interface IpcContract {
 	"window:show": { args: void; result: void };
 	"window:set-focus": { args: void; result: void };
 	"window:unminimize": { args: void; result: void };
+	"window:minimize": { args: void; result: void };
+	"window:toggle-maximize": { args: void; result: void };
+	"window:close": { args: void; result: void };
+	"window:get-state": { args: void; result: WindowState };
+	"window:set-custom-titlebar": {
+		args: { enabled: boolean };
+		result: { customTitlebar: boolean; restartRequired: boolean };
+	};
 	"window:context-menu": { args: ContextMenuOptions; result: ContextMenuAction | null };
 
 	// ---- Tray (host owns the TrayIcon + Menu; renderer pushes state) ----
@@ -420,11 +422,13 @@ export interface IpcContract {
 		args: { folders: string[]; sweep?: boolean; progressId?: string; known?: string[] };
 		result: FoundInstallation[];
 	};
+	"platforms:canonicalize": {
+		args: { paths: string[] };
+		result: Record<string, CanonicalPathEntry>;
+	};
 
 	// ---- Instances ----
-	"instance:paths": { args: { id: string }; result: InstancePaths };
 	"instance:delete-data": { args: { instancePath: string }; result: void };
-	"instance:game-layout": { args: { instancePath: string }; result: GameLayout };
 
 	// ---- Epic Games accounts (OAuth via the launcher client) ----
 	"epic:accounts": { args: void; result: EpicAccountList };
@@ -492,13 +496,6 @@ export interface IpcContract {
 	};
 	/** The `[mod]` table of a V2 package's manifest.toml; null for V1 files or unreadable ones. */
 	"mods:read-manifest": { args: { path: string }; result: ModPackageInfo | null };
-	"mods:stage-pack": { args: { filename: string; data: Uint8Array }; result: string };
-	"mods:save-staged-pack": { args: { stagedPath: string }; result: string | null };
-	"mods:save-staged-batch": {
-		args: { files: { stagedPath: string; filename: string }[] };
-		result: { dir: string; saved: string[] } | null;
-	};
-	"mods:discard-staged-pack": { args: { stagedPath: string }; result: void };
 	/**
 	 * Copies a package into the install queue's folder (keeping its file name), so a queued
 	 * install still has it when it runs, whatever happens to the original. Returns the copy.
@@ -526,37 +523,6 @@ export interface IpcContract {
 		args: { basePath: string; modId: string | undefined; path: string; storePath?: string };
 		result: { text: string; truncated: boolean };
 	};
-
-	// ---- Converter (V1 -> V2) ----
-	"converter:pick-imports": { args: void; result: ConverterImport[] };
-	"converter:read-imports": { args: { paths: string[] }; result: ConverterImport[] };
-	"converter:pick-icon": { args: void; result: ConverterImport | null };
-
-	// ---- Zip container (mod cooker: fflate reads and writes the packages) ----
-	"zip:build": { args: { entries: { path: string; data: Uint8Array }[] }; result: Uint8Array };
-	"zip:read": { args: { data: Uint8Array }; result: ZipEntry[] };
-
-	// ---- upk (bundled Rust tool; UPK compression for the mod cooker) ----
-	"upk:optimize": {
-		args: { path: string };
-		result: { optimized: boolean; data: ArrayBuffer | null };
-	};
-	"upk:optimize-data": {
-		args: { name: string; data: Uint8Array };
-		result: { optimized: boolean; data: ArrayBuffer | null };
-	};
-
-	// ---- Keybinds mod (INI + manifest + zip cooked host-side) ----
-	/** Stages the cooked package in the temp dir and returns its path. */
-	"keybinds:cook": {
-		args: { name: string; version: string; config: KeybindsConfig };
-		result: string;
-	};
-
-	// ---- Mod publishing setup (signing key + repository API key) ----
-	"signing:status": { args: void; result: { hasKey: boolean; keyId: string | null } };
-	"repo:status": { args: void; result: { hasApiKey: boolean; masked: string | null } };
-	"repo:forget": { args: void; result: void };
 
 	// ---- CLI shim (`tempest <command>` in a terminal) ----
 	"cli:install": { args: void; result: CliInstallResult };
@@ -607,6 +573,7 @@ export interface IpcEvents {
 	/** `total` is null when the server sends no Content-Length. */
 	"mods:download-progress": { id: string; received: number; total: number | null };
 	"platforms:found-paladins": { id: string; install: FoundInstallation };
+	"window:state-changed": { maximized: boolean; fullscreen: boolean };
 }
 
 export type IpcChannel = Extract<keyof IpcContract, string>;

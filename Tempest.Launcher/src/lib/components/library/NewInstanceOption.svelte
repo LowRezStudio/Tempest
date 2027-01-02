@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { CloudDownload, FolderOpen } from "@lucide/svelte";
+	import { CloudDownloadIcon, FolderOpenIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { openInstanceWizard } from "$lib/stores/ui.svelte";
 
@@ -14,17 +15,17 @@
 
 	const options = {
 		download: {
-			Icon: CloudDownload,
+			icon: CloudDownloadIcon,
 			title: m.library_download_patch,
 			hint: m.library_download_patch_hint,
 		},
 		folder: {
-			Icon: FolderOpen,
+			icon: FolderOpenIcon,
 			title: m.library_import_folder,
 			hint: m.library_import_folder_hint,
 		},
 	};
-	const { Icon, title, hint } = $derived(options[tab]);
+	const { icon, title, hint } = $derived(options[tab]);
 </script>
 
 <!-- One way to add an instance, like the mod website's kind tiles -->
@@ -38,7 +39,7 @@
 	]}
 	onclick={() => openInstanceWizard(tab)}
 >
-	<Icon size={16} class="text-primary mt-0.5 shrink-0" />
+	<Icon {icon} size={16} class="text-primary mt-0.5 shrink-0" />
 	<span class="min-w-0">
 		<span class="block font-semibold">{title()}</span>
 		<span class="text-base-content/60 block text-xs">{hint()}</span>

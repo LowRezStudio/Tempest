@@ -1,15 +1,22 @@
 // How repository mods are presented, matching the mod website: plain-language trust labels,
 // the card image, the icon fallback and the short facts on a row.
-import { BadgeCheck, FileBox, ShieldAlert, ShieldCheck, ShieldX } from "@lucide/svelte";
+import {
+	BadgeCheckIcon,
+	FileBoxIcon,
+	ShieldAlertIcon,
+	ShieldCheckIcon,
+	ShieldXIcon,
+} from "@hugeicons/core-free-icons";
 import { m } from "$lib/paraglide/messages";
 import { getLocale } from "$lib/paraglide/runtime";
+import type { IconData } from "$lib/components/ui/Icon.svelte";
 import type { RepoImage, RepoMod, RepoSigner, RepoVersion } from "$lib/queries/repo";
 
 export type Trust = {
 	label: string;
 	hint: string;
 	tone: "primary" | "success" | "warning" | "error" | "neutral";
-	icon: typeof BadgeCheck;
+	icon: IconData;
 };
 
 // One trust label instead of signer, key and review details.
@@ -20,7 +27,7 @@ export function trustOf(latest: RepoVersion | null): Trust {
 			label: m.repo_trust_unsigned(),
 			hint: m.repo_trust_unsigned_hint(),
 			tone: "neutral",
-			icon: FileBox,
+			icon: FileBoxIcon,
 		};
 	}
 	// Asset-only packages are approved on upload without a moderator, so an unknown key vouches for nothing.
@@ -30,7 +37,7 @@ export function trustOf(latest: RepoVersion | null): Trust {
 			label: m.repo_trust_signed(),
 			hint: m.repo_trust_signed_hint({ name: signer.name }),
 			tone: "neutral",
-			icon: FileBox,
+			icon: FileBoxIcon,
 		};
 	}
 	const byTrust: Record<RepoSigner["trust"], () => Trust> = {
@@ -38,29 +45,37 @@ export function trustOf(latest: RepoVersion | null): Trust {
 			label: m.repo_trust_official(),
 			hint: m.repo_trust_official_hint(),
 			tone: "primary",
-			icon: BadgeCheck,
+			icon: BadgeCheckIcon,
 		}),
 		trusted: () => ({
 			label: m.repo_trust_verified(),
 			hint: m.repo_trust_verified_hint({ name: signer.name }),
 			tone: "success",
-			icon: ShieldCheck,
+			icon: ShieldCheckIcon,
 		}),
 		revoked: () => ({
 			label: m.repo_trust_revoked(),
 			hint: m.repo_trust_revoked_hint(),
 			tone: "error",
-			icon: ShieldX,
+			icon: ShieldXIcon,
 		}),
 		unknown: () => ({
 			label: m.repo_trust_reviewed(),
 			hint: m.repo_trust_reviewed_hint({ name: signer.name }),
 			tone: "warning",
-			icon: ShieldAlert,
+			icon: ShieldAlertIcon,
 		}),
 	};
 	return byTrust[signer.trust]();
 }
+
+export const toneStrip: Record<Trust["tone"], string> = {
+	primary: "bg-primary/15 text-primary",
+	success: "bg-success/15 text-success",
+	warning: "bg-warning/15 text-warning",
+	error: "bg-error/15 text-error",
+	neutral: "bg-base-300 text-base-content/70",
+};
 
 export const toneBadge: Record<Trust["tone"], string> = {
 	primary: "badge-primary",

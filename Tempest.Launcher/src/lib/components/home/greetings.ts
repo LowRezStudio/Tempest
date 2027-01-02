@@ -9,7 +9,8 @@ import type { Weather } from "$lib/theme/weather.svelte";
 
 export type GreetingContext = {
 	now: Date;
-	name: string;
+	name?: string;
+	isPrivateServerAccount?: boolean;
 	/** The hero's instance */
 	instance?: {
 		label: string;
@@ -78,18 +79,31 @@ function seasonOf(date: Date): Season | undefined {
  * @returns E.g. `Good evening, Shiro`.
  */
 export function greetingTitle(ctx: GreetingContext): string {
-	const { now, name } = ctx;
+	const { now } = ctx;
+	const name = ctx.name?.trim();
 	const year = String(now.getFullYear());
 	const season = seasonOf(now);
-	if (season === "christmas") return m.home_greeting_christmas({ name });
-	if (season === "newYearsEve") return m.home_greeting_new_years_eve({ name, year });
-	if (season === "newYear") return m.home_greeting_new_year({ name, year });
-	if (season === "halloween" && now.getDate() === 31) return m.home_greeting_halloween({ name });
 	const hour = now.getHours();
-	if (hour < 5) return m.home_greeting_night({ name });
-	if (hour < 12) return m.home_greeting_morning({ name });
-	if (hour < 18) return m.home_greeting_afternoon({ name });
-	return m.home_greeting_evening({ name });
+	if (name) {
+		if (season === "christmas") return m.home_greeting_christmas({ name });
+		if (season === "newYearsEve") return m.home_greeting_new_years_eve({ name, year });
+		if (season === "newYear") return m.home_greeting_new_year({ name, year });
+		if (season === "halloween" && now.getDate() === 31) {
+			return m.home_greeting_halloween({ name });
+		}
+		if (hour < 5) return m.home_greeting_night({ name });
+		if (hour < 12) return m.home_greeting_morning({ name });
+		if (hour < 18) return m.home_greeting_afternoon({ name });
+		return m.home_greeting_evening({ name });
+	}
+	if (season === "christmas") return m.home_greeting_christmas_anon();
+	if (season === "newYearsEve") return m.home_greeting_new_years_eve_anon({ year });
+	if (season === "newYear") return m.home_greeting_new_year_anon({ year });
+	if (season === "halloween" && now.getDate() === 31) return m.home_greeting_halloween_anon();
+	if (hour < 5) return m.home_greeting_night_anon();
+	if (hour < 12) return m.home_greeting_morning_anon();
+	if (hour < 18) return m.home_greeting_afternoon_anon();
+	return m.home_greeting_evening_anon();
 }
 
 const occasions: Record<Season, string> = {
@@ -197,12 +211,13 @@ function situationQuips(ctx: GreetingContext): string[] {
 		const days = Math.floor((now.getTime() - instance.lastPlayedAt) / DAY);
 		quips.push(...pool("home_quip_long_absence"), ...pool("home_quip_days_away", { days }));
 	}
-	const namesake = champions.find(
-		(c) => c.displayName.toLowerCase() === name.trim().toLowerCase(),
-	);
-	if (namesake) {
+	const trimmedName = name?.trim();
+	const namesake = trimmedName
+		? champions.find((c) => c.displayName.toLowerCase() === trimmedName.toLowerCase())
+		: undefined;
+	if (namesake && trimmedName) {
 		quips.push(
-			...pool("home_quip_namesake", { name }),
+			...pool("home_quip_namesake", { name: trimmedName }),
 			...pool(`home_quip_champ_${namesake.name}`),
 		);
 	}
@@ -252,7 +267,9 @@ function momentQuips(ctx: GreetingContext): string[] {
 	else if (month <= 2) prefixes.push("home_quip_midwinter");
 	else if (month <= 5) prefixes.push("home_quip_spring");
 	else if (month <= 9) prefixes.push("home_quip_summer");
-	if (name === "Player") prefixes.push("home_quip_default_name");
+	if (name === "Player" && !ctx.isPrivateServerAccount) {
+		// Onboarding no longer prompts for a local "Player" username, so leave default-name nudges out.
+	}
 	const year = instance?.patchDate ? new Date(instance.patchDate).getFullYear() : undefined;
 	if (year && now.getFullYear() - year >= 5) prefixes.push("home_quip_vintage");
 	const time = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });

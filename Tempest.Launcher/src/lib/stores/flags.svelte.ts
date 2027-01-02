@@ -8,11 +8,6 @@ export interface FlagDefinition<T extends FlagValue = FlagValue> {
 }
 
 export const FEATURE_FLAGS = {
-	"mod-publishing": {
-		description:
-			"Publish mods to the mod repository straight from the launcher (otherwise packages must be uploaded by hand on the website).",
-		default: false,
-	},
 	"no-mod-update-prompts": {
 		description:
 			"Never show the automatic mod update popup. Update checks and auto-install still run; the instance page's updates button still works.",

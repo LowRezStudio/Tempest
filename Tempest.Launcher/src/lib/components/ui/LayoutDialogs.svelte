@@ -49,6 +49,11 @@
 	conflictingMods={replaceDialogStore.value.conflictingMods}
 	enabling={replaceDialogStore.value.enabling}
 	supportsPriority={replaceDialogStore.value.supportsPriority}
+	gamePath={replaceDialogStore.value.gamePath}
+	newModId={replaceDialogStore.value.newModId}
+	newModVersion={replaceDialogStore.value.newModVersion}
+	newModAuthor={replaceDialogStore.value.newModAuthor}
+	newModIcon={replaceDialogStore.value.newModIcon}
 	onconfirm={(choice) => resolveReplaceMod(choice)}
 	oncancel={() => resolveReplaceMod("cancel")}
 />
@@ -58,6 +63,11 @@
 	signer={unverifiedDialogStore.value.signer}
 	keyListOffline={unverifiedDialogStore.value.keyListOffline}
 	fromRepository={unverifiedDialogStore.value.fromRepository}
+	gamePath={unverifiedDialogStore.value.gamePath}
+	modId={unverifiedDialogStore.value.modId}
+	modVersion={unverifiedDialogStore.value.modVersion}
+	modAuthor={unverifiedDialogStore.value.modAuthor}
+	modIcon={unverifiedDialogStore.value.modIcon}
 	onconfirm={() => resolveUnverifiedMod(true)}
 	oncancel={() => resolveUnverifiedMod(false)}
 />
@@ -65,6 +75,9 @@
 	bind:open={dependenciesDialogStore.value.open}
 	modName={dependenciesDialogStore.value.modName}
 	items={dependenciesDialogStore.value.items}
+	gamePath={dependenciesDialogStore.value.gamePath}
+	modId={dependenciesDialogStore.value.modId}
+	modIcon={dependenciesDialogStore.value.modIcon}
 	onconfirm={(choice) => resolveDependencies(choice)}
 	oncancel={() => resolveDependencies("cancel")}
 />
@@ -74,6 +87,7 @@
 	steps={serverModsDialogStore.value.steps}
 	separable={serverModsDialogStore.value.separable}
 	otherName={serverModsDialogStore.value.otherName}
+	gamePath={serverModsDialogStore.value.gamePath}
 	onconfirm={(choice) => resolveServerMods(choice)}
 	oncancel={() => resolveServerMods(null)}
 />

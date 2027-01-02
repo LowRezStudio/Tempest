@@ -6,6 +6,7 @@ import { instanceMap } from "$lib/stores/instance.svelte";
 import { persistedJSON } from "$lib/stores/persisted.svelte";
 import { processesList } from "$lib/stores/processes.svelte";
 import { addToast } from "$lib/stores/ui.svelte";
+import { registerSingletonEffect } from "$lib/utils/singleton-effect.svelte";
 import type { InstallOutcome } from "$lib/mods/installFile";
 
 type InstallStatus = InstallOutcome["status"];
@@ -130,15 +131,6 @@ async function runQueued(item: QueuedInstall, manual: boolean): Promise<InstallS
 			return outcome.status;
 		}
 		remove(item.id);
-		if (outcome.status === "installed") {
-			addToast({
-				title: m.toast_mod_installed_title(),
-				message: m.toast_mod_installed_message({
-					name: outcome.result.Mod?.Name ?? item.name,
-				}),
-				tone: "success",
-			});
-		}
 		return outcome.status;
 	} catch (error) {
 		recordModOperationFailure(item.gamePath);
@@ -204,7 +196,7 @@ export function startInstallQueue() {
 	if (started) return;
 	started = true;
 	void invoke("mods:queue-prune", { keep: stored.value.map((q) => q.file) }).catch(() => {});
-	$effect.root(() => {
+	const dispose = registerSingletonEffect("install-queue", () => {
 		let running = new Set<string>();
 		$effect(() => {
 			const now = new Set(
@@ -216,6 +208,7 @@ export function startInstallQueue() {
 			running = now;
 		});
 	});
+	import.meta.hot?.dispose(dispose);
 	const waiting = new Set(stored.value.map((q) => q.gamePath));
 	for (const gamePath of waiting) {
 		if (!isGameRunning(gamePath)) void drain(gamePath);

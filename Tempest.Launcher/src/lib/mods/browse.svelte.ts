@@ -39,6 +39,12 @@ const defaults = (): BrowseFilter => ({
 // Module state, so the filters survive switching tabs and instances.
 export const browseFilter = $state<BrowseFilter>(defaults());
 
+/** General Mods page state that survives navigating away and back. */
+export const browsePageState = $state<{ selectedPatch: string | undefined; scrollTop: number }>({
+	selectedPatch: undefined,
+	scrollTop: 0,
+});
+
 export function clearBrowseFilters() {
 	const { sort } = browseFilter;
 	Object.assign(browseFilter, { ...defaults(), sort });

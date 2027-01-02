@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { goto } from "$app/navigation";
-	import { Copy, Package } from "@lucide/svelte";
+	import { CopyIcon, PackageIcon } from "@hugeicons/core-free-icons";
 	import FieldError from "$lib/components/ui/FieldError.svelte";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import SwitchRow from "$lib/components/ui/SwitchRow.svelte";
 	import { duplicateInstance } from "$lib/core/instance-duplicate";
@@ -49,7 +50,7 @@
 <Modal
 	bind:open
 	title={m.instance_duplicate_title({ name: instance.label })}
-	icon={Copy}
+	icon={CopyIcon}
 	description={m.instance_duplicate_description()}
 	class="max-w-md"
 	onsubmit={duplicate}
@@ -67,7 +68,7 @@
 		</label>
 		<SwitchRow
 			bind:checked={copyMods}
-			icon={Package}
+			icon={PackageIcon}
 			title={m.instance_duplicate_mods()}
 			disabled={busy}
 		/>
@@ -92,7 +93,7 @@
 			{#if busy}
 				<span class="loading loading-spinner loading-xs"></span>
 			{:else}
-				<Copy size={14} />
+				<Icon icon={CopyIcon} size={14} />
 			{/if}
 			{m.instancemenu_duplicate()}
 		</button>

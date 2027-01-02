@@ -1,11 +1,15 @@
 import { createMutation } from "@tanstack/svelte-query";
 import { identifyBuild, killGame, launchGame } from "$lib/core/index";
+import { flushPendingModRemovals } from "$lib/mods/pendingRemovals.svelte";
 import type { BuildInfo } from "$lib/core/index";
 import type { Instance } from "$lib/types/instance";
 
 export const createLaunchGameMutation = () =>
 	createMutation(() => ({
-		mutationFn: (instance: Instance) => launchGame(instance),
+		mutationFn: async (instance: Instance) => {
+			await flushPendingModRemovals(instance.path);
+			return launchGame(instance);
+		},
 	}));
 
 export const createKillGameMutation = () =>

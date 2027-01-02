@@ -1,3 +1,4 @@
+import { preparedInstances } from "$lib/stores/instance.svelte";
 import type { DependencyToInstall } from "$lib/mods/dependencies";
 import type { RepoCompat } from "$lib/queries/repo";
 import type { Instance } from "$lib/types/instance";
@@ -9,6 +10,28 @@ export type ConflictModInfo = {
 	ModVersion?: string;
 	ConflictingFiles: string[];
 	Incompatible?: boolean;
+};
+
+export type ReplaceModContext = {
+	gamePath?: string;
+	newModId?: string;
+	newModVersion?: string;
+	newModAuthor?: string;
+	newModIcon?: string | null;
+};
+
+export type UnverifiedModContext = {
+	gamePath?: string;
+	modId?: string;
+	modVersion?: string;
+	modAuthor?: string;
+	modIcon?: string | null;
+};
+
+export type DependenciesContext = {
+	gamePath?: string;
+	modId?: string;
+	modIcon?: string | null;
 };
 
 export type ReplaceModChoice = "cancel" | "replace" | "priority-new" | "priority-existing";
@@ -32,6 +55,11 @@ export const replaceDialogStore = $state({
 		enabling: false,
 		/** Both mods can stay installed by picking priority instead of replacing. */
 		supportsPriority: false,
+		gamePath: undefined as string | undefined,
+		newModId: undefined as string | undefined,
+		newModVersion: undefined as string | undefined,
+		newModAuthor: undefined as string | undefined,
+		newModIcon: undefined as string | null | undefined,
 	},
 });
 
@@ -44,6 +72,7 @@ export const confirmReplaceMod = (
 	newModName?: string,
 	enabling = false,
 	supportsPriority = false,
+	context?: ReplaceModContext,
 ): Promise<ReplaceModChoice> => {
 	if (!isModConflict) {
 		return Promise.resolve("replace");
@@ -59,6 +88,11 @@ export const confirmReplaceMod = (
 					isModConflict,
 					enabling,
 					supportsPriority,
+					gamePath: context?.gamePath,
+					newModId: context?.newModId,
+					newModVersion: context?.newModVersion,
+					newModAuthor: context?.newModAuthor,
+					newModIcon: context?.newModIcon,
 				};
 				activeResolver = resolve;
 			}),
@@ -76,12 +110,28 @@ export const resolveReplaceMod = (value: ReplaceModChoice) => {
 		isModConflict: true,
 		enabling: false,
 		supportsPriority: false,
+		gamePath: undefined,
+		newModId: undefined,
+		newModVersion: undefined,
+		newModAuthor: undefined,
+		newModIcon: undefined,
 	};
 	resolve?.(value);
 };
 
 export const unverifiedDialogStore = $state({
-	value: { open: false, modName: "", signer: "", keyListOffline: false, fromRepository: false },
+	value: {
+		open: false,
+		modName: "",
+		signer: "",
+		keyListOffline: false,
+		fromRepository: false,
+		gamePath: undefined as string | undefined,
+		modId: undefined as string | undefined,
+		modVersion: undefined as string | undefined,
+		modAuthor: undefined as string | undefined,
+		modIcon: undefined as string | null | undefined,
+	},
 });
 
 let activeUnverifiedResolver: ((value: boolean) => void) | undefined = undefined;
@@ -91,6 +141,7 @@ export const confirmUnverifiedMod = (
 	signer: string,
 	keyListOffline: boolean,
 	fromRepository = false,
+	context?: UnverifiedModContext,
 ): Promise<boolean> => {
 	return nextDialog(
 		() =>
@@ -101,6 +152,11 @@ export const confirmUnverifiedMod = (
 					signer,
 					keyListOffline,
 					fromRepository,
+					gamePath: context?.gamePath,
+					modId: context?.modId,
+					modVersion: context?.modVersion,
+					modAuthor: context?.modAuthor,
+					modIcon: context?.modIcon,
 				};
 				activeUnverifiedResolver = resolve;
 			}),
@@ -116,6 +172,11 @@ export const resolveUnverifiedMod = (value: boolean) => {
 		signer: "",
 		keyListOffline: false,
 		fromRepository: false,
+		gamePath: undefined,
+		modId: undefined,
+		modVersion: undefined,
+		modAuthor: undefined,
+		modIcon: undefined,
 	};
 	resolve?.(value);
 };
@@ -123,7 +184,14 @@ export const resolveUnverifiedMod = (value: boolean) => {
 export type DependenciesChoice = "install" | "skip" | "cancel";
 
 export const dependenciesDialogStore = $state({
-	value: { open: false, modName: "", items: [] as DependencyToInstall[] },
+	value: {
+		open: false,
+		modName: "",
+		items: [] as DependencyToInstall[],
+		gamePath: undefined as string | undefined,
+		modId: undefined as string | undefined,
+		modIcon: undefined as string | null | undefined,
+	},
 });
 
 let activeDependenciesResolver: ((value: DependenciesChoice) => void) | undefined = undefined;
@@ -132,11 +200,19 @@ let activeDependenciesResolver: ((value: DependenciesChoice) => void) | undefine
 export const confirmDependencies = (
 	modName: string,
 	items: DependencyToInstall[],
+	context?: DependenciesContext,
 ): Promise<DependenciesChoice> => {
 	return nextDialog(
 		() =>
 			new Promise<DependenciesChoice>((resolve) => {
-				dependenciesDialogStore.value = { open: true, modName, items };
+				dependenciesDialogStore.value = {
+					open: true,
+					modName,
+					items,
+					gamePath: context?.gamePath,
+					modId: context?.modId,
+					modIcon: context?.modIcon,
+				};
 				activeDependenciesResolver = resolve;
 			}),
 	);
@@ -145,7 +221,14 @@ export const confirmDependencies = (
 export const resolveDependencies = (value: DependenciesChoice) => {
 	const resolve = activeDependenciesResolver;
 	activeDependenciesResolver = undefined;
-	dependenciesDialogStore.value = { open: false, modName: "", items: [] };
+	dependenciesDialogStore.value = {
+		open: false,
+		modName: "",
+		items: [],
+		gamePath: undefined,
+		modId: undefined,
+		modIcon: undefined,
+	};
 	resolve?.(value);
 };
 
@@ -156,6 +239,8 @@ export type ServerModsQuestion = {
 	separable: boolean;
 	/** That instance, when there already is one. */
 	otherName?: string;
+	/** Instance game path for resolving installed mod icons. */
+	gamePath?: string;
 };
 
 export type ServerModsChoice = {
@@ -164,7 +249,13 @@ export type ServerModsChoice = {
 	separate: boolean;
 };
 
-const noServerMods = { open: false, serverName: "", steps: [], separable: false };
+const noServerMods: ServerModsQuestion & { open: boolean } = {
+	open: false,
+	serverName: "",
+	steps: [],
+	separable: false,
+	gamePath: undefined,
+};
 
 export const serverModsDialogStore = $state<{ value: ServerModsQuestion & { open: boolean } }>({
 	value: noServerMods,
@@ -201,6 +292,9 @@ let activePickerResolver: ((value: Instance | null) => void) | undefined = undef
 export const pickCompatibleInstance = (
 	request: InstancePickerRequest,
 ): Promise<Instance | null> => {
+	if (preparedInstances.value.length === 1) {
+		return Promise.resolve(preparedInstances.value[0]);
+	}
 	activePickerResolver?.(null);
 	return new Promise<Instance | null>((resolve) => {
 		instancePickerStore.value = { open: true, request };

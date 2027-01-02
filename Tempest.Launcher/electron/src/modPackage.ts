@@ -4,11 +4,38 @@ import fs from "node:fs";
 import zlib from "node:zlib";
 import type { ModPackageInfo } from "./ipc/contract.js";
 
+const ICON_MIME_TYPES: Record<string, string> = {
+	".png": "image/png",
+	".webp": "image/webp",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+};
+const ICON_SIZE_LIMIT = 1024 * 1024;
+
 export async function readPackageManifest(file: string): Promise<ModPackageInfo | null> {
 	if (!file.toLowerCase().endsWith(".tempest")) return null;
 	try {
 		const manifest = await readZipEntry(file, "manifest.toml");
-		return manifest ? parseManifest(manifest.toString("utf8")) : null;
+		const info = manifest ? parseManifest(manifest.toString("utf8")) : null;
+		if (!info) return null;
+		const rawIcon = (info.icon && info.icon.length > 0 ? info.icon : "icon.png")
+			.replaceAll("\\", "/")
+			.replace(/^\.?\//, "");
+		const segments = rawIcon.split("/");
+		const ext = rawIcon.slice(rawIcon.lastIndexOf(".")).toLowerCase();
+		const mime = ICON_MIME_TYPES[ext];
+		if (
+			mime &&
+			rawIcon &&
+			!rawIcon.startsWith("/") &&
+			!segments.some((seg) => seg === ".." || seg === "")
+		) {
+			const iconBytes = await readZipEntry(file, rawIcon).catch(() => null);
+			if (iconBytes && iconBytes.length > 0 && iconBytes.length <= ICON_SIZE_LIMIT) {
+				info.iconDataUrl = `data:${mime};base64,${iconBytes.toString("base64")}`;
+			}
+		}
+		return info;
 	} catch {
 		return null;
 	}
@@ -33,7 +60,7 @@ async function readZipEntry(file: string, entryName: string): Promise<Buffer | n
 		const cdOffset = tail.readUInt32LE(eocd + 16);
 		if (cdOffset === 0xffffffff) return null;
 		const cd = await read(cdOffset, cdSize);
-		for (let p = 0; p + 46 <= cd.length && cd.readUInt32LE(p) === 0x02014b50; ) {
+		for (let p = 0; p + 46 <= cd.length && cd.readUInt32LE(p) === 0x02014b50;) {
 			const method = cd.readUInt16LE(p + 10);
 			const compressedSize = cd.readUInt32LE(p + 20);
 			const nameLength = cd.readUInt16LE(p + 28);

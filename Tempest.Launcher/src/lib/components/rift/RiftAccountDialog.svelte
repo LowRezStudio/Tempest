@@ -1,6 +1,12 @@
 <script lang="ts">
-	import { Check, Copy, ExternalLink, KeyRound } from "@lucide/svelte";
+	import {
+		CheckIcon,
+		CopyIcon,
+		ExternalLinkIcon,
+		KeyRoundIcon,
+	} from "@hugeicons/core-free-icons";
 	import { useQueryClient } from "@tanstack/svelte-query";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { openUrl } from "$lib/platform/api";
@@ -10,7 +16,6 @@
 		createRiftPasswordLoginMutation,
 		startRiftLogin,
 	} from "$lib/queries/rift";
-	import { addToast } from "$lib/stores/ui.svelte";
 	import type { RiftLoginStartResult } from "$ipc/contract";
 	import type { LoginServer } from "$lib/types/login-server";
 
@@ -83,15 +88,11 @@
 				void openUrl(started.authorizationUrl);
 			}
 
-			const account = await completeRiftLogin(started.sessionId);
+			await completeRiftLogin(started.sessionId);
 			if (generation !== runGeneration) return;
 			activeSessionId = null;
 			invalidateAccounts(target.baseUrl);
 			open = false;
-			addToast({
-				message: m.rift_login_success({ server: target.name, name: account.displayName }),
-				tone: "success",
-			});
 		} catch (error_) {
 			if (generation !== runGeneration) return;
 			activeSessionId = null;
@@ -107,15 +108,8 @@
 		passwordLogin.mutate(
 			{ serverUrl: target.baseUrl, username: username.trim(), password },
 			{
-				onSuccess: (account) => {
+				onSuccess: () => {
 					open = false;
-					addToast({
-						message: m.rift_login_success({
-							server: target.name,
-							name: account.displayName,
-						}),
-						tone: "success",
-					});
 				},
 				onError: (cause) => {
 					error = cause instanceof Error ? cause.message : String(cause);
@@ -154,7 +148,7 @@
 <Modal
 	bind:open
 	title={m.rift_login_title({ name: server?.name ?? "Rift" })}
-	icon={KeyRound}
+	icon={KeyRoundIcon}
 	{description}
 	class="max-w-md"
 	onsubmit={loginState?.flow === "password" ? submitPassword : undefined}
@@ -179,10 +173,10 @@
 						onclick={() => copyCode(device.userCode)}
 					>
 						{#if copied}
-							<Check size={12} />
+							<Icon icon={CheckIcon} size={12} />
 							{m.rift_login_device_copied()}
 						{:else}
-							<Copy size={12} />
+							<Icon icon={CopyIcon} size={12} />
 							{m.rift_login_device_copy_code()}
 						{/if}
 					</button>
@@ -193,7 +187,7 @@
 					onclick={() =>
 						openUrl(device.verificationUriComplete ?? device.verificationUri)}
 				>
-					<ExternalLink size={14} />
+					<Icon icon={ExternalLinkIcon} size={14} />
 					{m.rift_login_device_open_page()}
 				</button>
 				{#if !error}
@@ -211,7 +205,7 @@
 					class="btn btn-sm self-start"
 					onclick={() => openUrl(authCode.authorizationUrl)}
 				>
-					<ExternalLink size={14} />
+					<Icon icon={ExternalLinkIcon} size={14} />
 					{m.rift_login_browser_open_page()}
 				</button>
 				{#if !error}

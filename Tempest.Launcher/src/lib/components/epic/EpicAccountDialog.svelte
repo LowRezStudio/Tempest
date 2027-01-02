@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { ExternalLink, UserRound } from "@lucide/svelte";
+	import { ExternalLinkIcon, UserRoundIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { openUrl } from "$lib/platform/api";
 	import { createEpicLoginMutation } from "$lib/queries/epic";
 	import { EPIC_LOGIN_URL } from "$lib/stores/epic.svelte";
-	import { addToast } from "$lib/stores/ui.svelte";
 
 	interface Props {
 		open: boolean;
@@ -22,12 +22,8 @@
 		const value = code.trim();
 		if (!value || login.isPending) return;
 		login.mutate(value, {
-			onSuccess: (account) => {
+			onSuccess: () => {
 				open = false;
-				addToast({
-					message: m.epic_login_success({ name: account.displayName }),
-					tone: "success",
-				});
 			},
 		});
 	}
@@ -45,14 +41,14 @@
 <Modal
 	bind:open
 	title={m.epic_login_title()}
-	icon={UserRound}
+	icon={UserRoundIcon}
 	description={note ?? m.epic_login_description()}
 	class="max-w-md"
 	onsubmit={submit}
 >
 	<div class="flex flex-col gap-3">
 		<button type="button" class="btn btn-sm self-start" onclick={() => openUrl(EPIC_LOGIN_URL)}>
-			<ExternalLink size={14} />
+			<Icon icon={ExternalLinkIcon} size={14} />
 			{m.epic_login_open_page()}
 		</button>
 		<label class="flex flex-col gap-1">

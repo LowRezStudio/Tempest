@@ -14,11 +14,7 @@ export type PreparedState = {
 	type: "prepared";
 };
 
-export type SetupState = {
-	type: "setup";
-};
-
-export type InstanceState = DownloadingState | PausedState | SetupState | PreparedState;
+export type InstanceState = DownloadingState | PausedState | PreparedState;
 
 export const instancePlatforms = ["Win64", "Win32"] as const satisfies readonly GamePlatform[];
 

@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Loader2, PackageX } from "@lucide/svelte";
+	import { Loading03Icon, PackageXIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { invoke } from "$lib/platform/api";
@@ -64,7 +65,7 @@
 <Modal bind:open title={m.legacy_found_title()} onclose={keep}>
 	<div class="flex flex-col gap-4 py-2">
 		<div class="flex items-start gap-3">
-			<PackageX size={28} class="text-primary mt-0.5 shrink-0" />
+			<Icon icon={PackageXIcon} size={28} class="text-primary mt-0.5 shrink-0" />
 			<div class="space-y-2">
 				<p class="text-sm">{m.legacy_found_desc()}</p>
 				<p class="text-base-content/70 text-sm">
@@ -88,7 +89,7 @@
 		</button>
 		<button class="btn btn-primary" onclick={handleUninstall} disabled={uninstalling}>
 			{#if uninstalling}
-				<Loader2 size={16} class="animate-spin" />
+				<Icon icon={Loading03Icon} size={16} class="animate-spin" />
 			{/if}
 			{uninstalling ? m.legacy_uninstalling() : m.legacy_uninstall()}
 		</button>

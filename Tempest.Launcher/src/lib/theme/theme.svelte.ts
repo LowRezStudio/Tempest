@@ -1,4 +1,5 @@
 import { theme, customThemeCSS } from "$lib/stores/settings.svelte";
+import { registerSingletonEffect } from "$lib/utils/singleton-effect.svelte";
 
 const lightQuery = matchMedia("(prefers-color-scheme: light)");
 let systemLight = $state(lightQuery.matches);
@@ -31,7 +32,7 @@ function injectCustomThemeStyle(css: string) {
 	document.head.append(style);
 }
 
-$effect.root(() => {
+const dispose = registerSingletonEffect("theme", () => {
 	$effect(() => {
 		const current = theme.value;
 		document.documentElement.setAttribute(
@@ -46,3 +47,4 @@ $effect.root(() => {
 		injectCustomThemeStyle(customThemeCSS.value);
 	});
 });
+import.meta.hot?.dispose(dispose);

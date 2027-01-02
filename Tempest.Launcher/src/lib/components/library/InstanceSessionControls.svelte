@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Layers, Plus, Square } from "@lucide/svelte";
+	import { LayersIcon, PlusIcon, SquareIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import PopoverMenu from "$lib/components/ui/PopoverMenu.svelte";
 	import PopoverMenuItem from "$lib/components/ui/PopoverMenuItem.svelte";
 	import { stopGameWindow } from "$lib/core/launch";
@@ -70,7 +71,7 @@
 			{#if launchMutation.isPending || scheduled}
 				<span class="loading loading-spinner loading-xs"></span>
 			{:else}
-				<Layers size={style.icon} />
+				<Icon icon={LayersIcon} size={style.icon} />
 			{/if}
 			<span class="{style.count} font-semibold tabular-nums">{windows.length}</span>
 		{/snippet}
@@ -85,7 +86,7 @@
 					{#if gameWindow.status === "stopping"}
 						<span class="loading loading-spinner loading-xs"></span>
 					{:else}
-						<Square size={16} />
+						<Icon icon={SquareIcon} size={16} />
 					{/if}
 					<span class="w-40 truncate" title={windowLabel(gameWindow)}>
 						{windowLabel(gameWindow)}
@@ -100,10 +101,10 @@
 			<li role="separator" class="border-base-content/10 my-1 border-t"></li>
 			<PopoverMenuItem onclick={openAnother} {disabled}>
 				{#if scheduled}
-					<Square size={16} />
+					<Icon icon={SquareIcon} size={16} />
 					{m.common_cancel_scheduled_launch()}
 				{:else}
-					<Plus size={16} />
+					<Icon icon={PlusIcon} size={16} />
 					{m.sessions_open_another()}
 				{/if}
 			</PopoverMenuItem>

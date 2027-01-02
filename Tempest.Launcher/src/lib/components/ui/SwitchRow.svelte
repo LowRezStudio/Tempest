@@ -1,15 +1,15 @@
 <script lang="ts">
-	import type { Settings } from "@lucide/svelte";
+	import Icon, { type IconData } from "$lib/components/ui/Icon.svelte";
 
 	interface Props {
 		checked: boolean;
 		title: string;
 		hint?: string;
-		icon?: typeof Settings;
+		icon?: IconData;
 		disabled?: boolean;
 	}
 
-	let { checked = $bindable(), title, hint, icon: Icon, disabled = false }: Props = $props();
+	let { checked = $bindable(), title, hint, icon, disabled = false }: Props = $props();
 </script>
 
 <!-- An on/off setting as a whole clickable row, after the mod website's listed/unlisted switch -->
@@ -19,12 +19,12 @@
 		disabled ? "opacity-60" : "hover:border-primary/50 cursor-pointer",
 	]}
 >
-	{#if Icon}
+	{#if icon}
 		<span
 			class={[
 				"flex size-8 shrink-0 items-center justify-center rounded-full transition-colors",
 				checked ? "bg-primary/15 text-primary" : "bg-base-300 text-base-content/60",
-			]}><Icon size={16} /></span
+			]}><Icon {icon} size={16} /></span
 		>
 	{/if}
 	<span class="min-w-0 flex-1">

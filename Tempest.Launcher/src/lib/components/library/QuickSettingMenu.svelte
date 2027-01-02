@@ -23,8 +23,9 @@
 </script>
 
 <script lang="ts">
-	import { Check, ChevronDown, Settings } from "@lucide/svelte";
+	import { CheckIcon, ChevronDownIcon, SettingsIcon } from "@hugeicons/core-free-icons";
 	import { DropdownMenu } from "bits-ui";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import type { Snippet } from "svelte";
 
 	interface Props {
@@ -70,7 +71,8 @@
 			{@render icon(value, 14)}
 		</span>
 		<span class="max-w-36 truncate">{text}</span>
-		<ChevronDown
+		<Icon
+			icon={ChevronDownIcon}
 			size={12}
 			class="shrink-0 opacity-50 transition-transform group-data-[state=open]:rotate-180 @max-2xl:hidden"
 		/>
@@ -117,7 +119,7 @@
 								{/if}
 							</span>
 							{#if checked}
-								<Check size={14} class="text-primary shrink-0" />
+								<Icon icon={CheckIcon} size={14} class="text-primary shrink-0" />
 							{/if}
 						{/snippet}
 					</DropdownMenu.RadioItem>
@@ -129,7 +131,9 @@
 					class="rounded-field text-base-content/70 data-highlighted:bg-base-300 flex cursor-pointer items-center gap-2.5 px-2 py-1.5 text-xs outline-none"
 					onSelect={manage.onselect}
 				>
-					<span class="flex w-8 shrink-0 justify-center"><Settings size={14} /></span>
+					<span class="flex w-8 shrink-0 justify-center"
+						><Icon icon={SettingsIcon} size={14} /></span
+					>
 					{manage.label}
 				</DropdownMenu.Item>
 			{/if}

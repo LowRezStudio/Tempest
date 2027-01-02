@@ -1,8 +1,18 @@
 <script lang="ts">
-	import { Box, Files, Gauge, HardDrive, Pause, Play, Timer, X } from "@lucide/svelte";
+	import {
+		BoxIcon,
+		FilesIcon,
+		GaugeIcon,
+		HardDriveIcon,
+		PauseIcon,
+		PlayIcon,
+		TimerIcon,
+		Cancel01Icon,
+	} from "@hugeicons/core-free-icons";
 	import { Progress } from "bits-ui";
 	import { Spring, prefersReducedMotion } from "svelte/motion";
 	import PatchBanner from "$lib/components/library/PatchBanner.svelte";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { relativeDate } from "$lib/mods/listing";
 	import { modSpeedSamples } from "$lib/mods/modDownloads.svelte";
 	import { isV3Instance } from "$lib/mods/pendingInstalls.svelte";
@@ -35,8 +45,6 @@
 	const complete = $derived(item.status === "complete");
 	const install = $derived(item.mod?.install);
 	const downloading = $derived(running && !install);
-	// A finished download still sets the instance up before it can be played.
-	const settingUp = $derived(complete && instance?.state.type === "setup");
 	const progress = $derived(item.progress);
 	// An install without a percentage shows a full, shimmering bar and no number.
 	const percent = $derived(
@@ -56,7 +64,6 @@
 	);
 
 	const queueStatus = $derived.by(() => {
-		if (settingUp) return m.library_badge_setup();
 		if (install) {
 			return install.percent === null
 				? m.mod_row_installing()
@@ -70,9 +77,7 @@
 		return item.repair ? m.downloads_now_verifying() : m.downloads_now_downloading();
 	});
 	const status = $derived(item.mod ? `${m.downloads_kind_mod()} · ${queueStatus}` : queueStatus);
-	const tone = $derived(
-		running || settingUp ? "text-primary" : complete ? "text-success" : "text-warning",
-	);
+	const tone = $derived(running ? "text-primary" : complete ? "text-success" : "text-warning");
 	const timeLeft = $derived.by(() => {
 		if (complete) {
 			return item.finishedAt ? relativeDate(new Date(item.finishedAt).toISOString()) : "";
@@ -112,7 +117,7 @@
 			? []
 			: [
 					{
-						icon: Gauge,
+						icon: GaugeIcon,
 						value: running && progress ? formatSpeed(progress.bytesPerSecond) : "–",
 					},
 				]),
@@ -120,7 +125,7 @@
 			? []
 			: [
 					{
-						icon: Files,
+						icon: FilesIcon,
 						value: progress
 							? m.downloads_of({
 									done: count(progress.completedFiles),
@@ -131,7 +136,7 @@
 				]),
 		// Only a check writes less than it reads, so only there is it news.
 		...(item.repair && progress
-			? [{ icon: HardDrive, value: formatBytes(progress.diskWriteBytes) }]
+			? [{ icon: HardDriveIcon, value: formatBytes(progress.diskWriteBytes) }]
 			: []),
 	]);
 	const chips = $derived(
@@ -140,16 +145,19 @@
 					...(item.activeMs
 						? [
 								{
-									icon: Timer,
+									icon: TimerIcon,
 									value: m.downloads_took({
 										time: formatDuration(item.activeMs / 1000),
 									}),
 								},
 							]
 						: []),
-					{ icon: Files, value: m.downloads_file_count({ count: item.result.files }) },
 					{
-						icon: HardDrive,
+						icon: FilesIcon,
+						value: m.downloads_file_count({ count: item.result.files }),
+					},
+					{
+						icon: HardDriveIcon,
 						value: m.downloads_written_size({
 							size: formatBytes(item.result.diskWriteBytes),
 						}),
@@ -164,7 +172,7 @@
 
 <!-- The download in progress on frosted glass made of the patch's art: the sharp banner and name,
      then the controls, the progress and the speed -->
-<section class="glass rounded-box @container" aria-busy={running || settingUp ? "true" : undefined}>
+<section class="glass rounded-box @container" aria-busy={running ? "true" : undefined}>
 	<!-- What the glass frosts: the art, over the instance's color for patches without one -->
 	<div
 		class="absolute inset-0 -z-20"
@@ -190,7 +198,7 @@
 				{#if icon}
 					<img src={icon} alt="" draggable="false" class="size-full object-cover" />
 				{:else}
-					<Box size={32} class="opacity-60" />
+					<Icon icon={BoxIcon} size={32} class="opacity-60" />
 				{/if}
 			</div>
 		{:else}
@@ -225,7 +233,7 @@
 					<li
 						class="bg-base-content/8 flex items-center gap-1.5 rounded-full px-2.5 py-1 tabular-nums"
 					>
-						<chip.icon size={12} class="opacity-70" />
+						<Icon icon={chip.icon} size={12} class="opacity-70" />
 						{chip.value}
 					</li>
 				{/each}
@@ -238,7 +246,7 @@
 		<div class="flex shrink-0 items-center gap-1.5 self-start">
 			{#if complete}
 				<button class="btn btn-sm {tint}" onclick={() => onclose(item)}>
-					<X size={14} />
+					<Icon icon={Cancel01Icon} size={14} />
 					{m.common_close()}
 				</button>
 			{:else if !item.mod}
@@ -250,9 +258,9 @@
 					{#if pausing}
 						<span class="loading loading-spinner loading-xs"></span>
 					{:else if running}
-						<Pause size={14} />
+						<Icon icon={PauseIcon} size={14} />
 					{:else}
-						<Play size={14} />
+						<Icon icon={PlayIcon} size={14} />
 					{/if}
 					{toggleLabel}
 				</button>
@@ -261,7 +269,7 @@
 					aria-label={m.downloads_cancel()}
 					onclick={() => oncancel(item)}
 				>
-					<X size={14} />
+					<Icon icon={Cancel01Icon} size={14} />
 					{m.common_cancel()}
 				</button>
 			{/if}
@@ -319,11 +327,7 @@
 			<div
 				class={[
 					"h-full w-full rounded-full transition-colors duration-500",
-					running || settingUp
-						? "bg-primary loading-shimmer"
-						: complete
-							? "bg-success"
-							: "bg-warning",
+					running ? "bg-primary loading-shimmer" : complete ? "bg-success" : "bg-warning",
 				]}
 				style="transform: translateX({shown - 100}%);"
 			></div>

@@ -94,23 +94,48 @@
 @keyframes page-enter {
 	0% {
 		opacity: 0;
-		transform: translateX(20px);
+		transform: translateY(6px);
 	}
 	100% {
 		opacity: 1;
-		transform: translateX(0);
+		transform: translateY(0);
 	}
 }
 
 @keyframes page-exit {
 	0% {
 		opacity: 1;
-		transform: translateX(0);
+		transform: translateY(0);
 	}
 	100% {
 		opacity: 0;
-		transform: translateX(-20px);
+		transform: translateY(-6px);
 	}
+}
+
+/* Custom titlebar drag regions */
+.titlebar-drag {
+	-webkit-app-region: drag;
+}
+
+.titlebar-no-drag,
+.titlebar-drag :is(button, a, input, select, textarea, [role="button"], [role="tab"]) {
+	-webkit-app-region: no-drag;
+}
+
+/* Controller focus rings: shown only while a gamepad is actively driving navigation */
+html[data-controller-nav="1"] :focus {
+	outline: 2px solid var(--color-primary);
+	outline-offset: 2px;
+}
+
+html[data-controller-nav="1"] article:has(a[data-card-link]:focus) {
+	outline: 2px solid var(--color-primary);
+	outline-offset: 2px;
+}
+
+html[data-controller-nav="1"] a[data-card-link]:focus {
+	outline: none;
 }
 
 @utility scrollbar-hide {
@@ -340,6 +365,139 @@
 	):active:not(:disabled) {
 	--btn-bg: color-mix(in oklab, currentColor 18%, transparent);
 	--btn-border: transparent;
+}
+
+/* Theme-aware markdown prose and highlight.js syntax colors. Uses daisyUI tokens
+   so mocha, latte, legacy (both dark chrome and paper panels) and custom themes
+   all render with proper contrast instead of typography's default grays. */
+.prose {
+	--tw-prose-body: color-mix(in oklab, var(--color-base-content) 90%, transparent);
+	--tw-prose-headings: var(--color-base-content);
+	--tw-prose-lead: color-mix(in oklab, var(--color-base-content) 75%, transparent);
+	--tw-prose-links: var(--color-primary);
+	--tw-prose-bold: var(--color-base-content);
+	--tw-prose-counters: color-mix(in oklab, var(--color-base-content) 60%, transparent);
+	--tw-prose-bullets: var(--color-primary);
+	--tw-prose-hr: color-mix(in oklab, var(--color-base-content) 15%, transparent);
+	--tw-prose-quotes: color-mix(in oklab, var(--color-base-content) 85%, transparent);
+	--tw-prose-quote-borders: var(--color-primary);
+	--tw-prose-captions: color-mix(in oklab, var(--color-base-content) 60%, transparent);
+	--tw-prose-kbd: var(--color-base-content);
+	--tw-prose-kbd-shadows: color-mix(in oklab, var(--color-base-content) 15%, transparent);
+	--tw-prose-code: var(--color-base-content);
+	--tw-prose-pre-code: var(--color-base-content);
+	--tw-prose-pre-bg: color-mix(in oklab, var(--color-base-300) 75%, var(--color-base-100));
+	--tw-prose-th-borders: color-mix(in oklab, var(--color-base-content) 22%, transparent);
+	--tw-prose-td-borders: color-mix(in oklab, var(--color-base-content) 12%, transparent);
+	color: var(--tw-prose-body);
+}
+
+.prose :where(a):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
+	text-underline-offset: 2px;
+}
+
+.prose :where(a):not(:where([class~="not-prose"], [class~="not-prose"] *)):hover {
+	color: color-mix(in oklab, var(--color-primary) 80%, var(--color-base-content));
+}
+
+.prose :where(:not(pre) > code):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
+	background-color: color-mix(in oklab, var(--color-base-content) 9%, transparent);
+	border: 1px solid color-mix(in oklab, var(--color-base-content) 12%, transparent);
+	border-radius: 0.25rem;
+	padding: 0.0625rem 0.35rem;
+	font-weight: 500;
+}
+
+.prose :where(:not(pre) > code)::before,
+.prose :where(:not(pre) > code)::after {
+	content: none;
+}
+
+.prose :where(pre):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
+	background-color: var(--tw-prose-pre-bg);
+	color: var(--tw-prose-pre-code);
+	border: 1px solid color-mix(in oklab, var(--color-base-content) 12%, transparent);
+	border-radius: var(--radius-box);
+	overflow-x: auto;
+}
+
+.prose :where(pre code):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
+	background-color: transparent;
+	padding: 0;
+	border-radius: 0;
+	font-weight: 400;
+}
+
+.prose :where(img):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
+	border-radius: var(--radius-box);
+}
+
+.prose .hljs {
+	color: var(--color-base-content);
+	background: transparent;
+}
+
+.prose .hljs-comment,
+.prose .hljs-quote {
+	color: color-mix(in oklab, var(--color-base-content) 50%, transparent);
+	font-style: italic;
+}
+
+.prose .hljs-keyword,
+.prose .hljs-selector-tag,
+.prose .hljs-literal,
+.prose .hljs-section,
+.prose .hljs-link,
+.prose .hljs-doctag,
+.prose .hljs-meta .hljs-keyword {
+	color: var(--color-primary);
+}
+
+.prose .hljs-string,
+.prose .hljs-regexp,
+.prose .hljs-addition,
+.prose .hljs-attribute,
+.prose .hljs-meta .hljs-string,
+.prose .hljs-template-tag {
+	color: var(--color-success);
+}
+
+.prose .hljs-title,
+.prose .hljs-title.class_,
+.prose .hljs-title.function_,
+.prose .hljs-name,
+.prose .hljs-selector-id,
+.prose .hljs-selector-class,
+.prose .hljs-built_in {
+	color: var(--color-info);
+}
+
+.prose .hljs-number,
+.prose .hljs-symbol,
+.prose .hljs-bullet,
+.prose .hljs-variable,
+.prose .hljs-template-variable,
+.prose .hljs-params,
+.prose .hljs-attr {
+	color: var(--color-warning);
+}
+
+.prose .hljs-type,
+.prose .hljs-class .hljs-title {
+	color: var(--color-accent);
+}
+
+.prose .hljs-deletion,
+.prose .hljs-subst {
+	color: var(--color-error);
+}
+
+.prose .hljs-emphasis {
+	font-style: italic;
+}
+
+.prose .hljs-strong {
+	font-weight: 700;
 }
 
 /* Drag-reorder cursor feedback (used by createReorderable). */

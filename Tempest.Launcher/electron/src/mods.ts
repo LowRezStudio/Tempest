@@ -1,4 +1,4 @@
-// Mod package file operations: remote downloads, save/stage of cooked packs,
+// Mod package file operations: remote downloads,
 // "show in explorer" resolution and sandboxed mod file previews.
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -6,22 +6,11 @@ import os from "node:os";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { app, BrowserWindow, dialog, net, shell } from "electron";
+import { app, net, shell } from "electron";
 import { handle } from "./ipc/handle.js";
 import { parseManifest, readPackageManifest } from "./modPackage.js";
 import { resolveGameFolder } from "./platforms.js";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
-
-function toBuffer(data: Uint8Array): Buffer {
-	return Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-}
-
-// Writes a cooked pack to the temp dir so the CLI (or a save dialog) can read it.
-export async function stagePack(filename: string, data: Uint8Array): Promise<string> {
-	const stagedPath = path.join(os.tmpdir(), path.basename(filename));
-	await fs.promises.writeFile(stagedPath, toBuffer(data));
-	return stagedPath;
-}
 
 // Repository packages are kept per mod and version so switching back to a version skips the
 // download. Only the newest few per mod stay.
@@ -127,47 +116,6 @@ handle("mods:download-to-temp", async (event, { url, filename, progressId, cache
 });
 
 handle("mods:read-manifest", (_event, { path: file }) => readPackageManifest(file));
-
-handle("mods:stage-pack", (_event, { filename, data }) => stagePack(filename, data));
-
-handle("mods:save-staged-pack", async (event, { stagedPath }) => {
-	// Save dialog + copy of an already-cooked package in the temp dir (e.g. a
-	// signed one the CLI wrote): the bytes never cross the bridge.
-	const win = BrowserWindow.fromWebContents(event.sender);
-	const result = await dialog.showSaveDialog(win!, {
-		defaultPath: path.basename(stagedPath),
-		filters: [{ name: "Tempest Mod", extensions: ["tempest"] }],
-	});
-	if (result.canceled || !result.filePath) return null;
-	await fs.promises.copyFile(stagedPath, result.filePath);
-	return result.filePath;
-});
-
-handle("mods:save-staged-batch", async (event, { files }) => {
-	// One folder pick, then every cooked package is copied in as <filename>.
-	const win = BrowserWindow.fromWebContents(event.sender);
-	const result = await dialog.showOpenDialog(win!, {
-		properties: ["openDirectory", "createDirectory"],
-		title: "Choose a folder for the cooked mods",
-	});
-	const dir = result.filePaths[0];
-	if (result.canceled || !dir) return null;
-	const saved: string[] = [];
-	for (const file of files) {
-		const dest = path.join(dir, path.basename(file.filename));
-		await fs.promises.copyFile(file.stagedPath, dest);
-		saved.push(dest);
-	}
-	return { dir, saved };
-});
-
-handle("mods:discard-staged-pack", async (_event, { stagedPath }) => {
-	// Only ever delete inside the OS temp dir.
-	const resolved = path.resolve(stagedPath);
-	const tmp = path.resolve(os.tmpdir());
-	if (!resolved.startsWith(tmp + path.sep)) return;
-	await fs.promises.rm(resolved, { force: true }).catch(() => {});
-});
 
 // Packages waiting in the launcher's install queue (an install refused because the game holds
 // files it would replace), one folder per entry so the package keeps its own file name.

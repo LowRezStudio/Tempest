@@ -195,7 +195,7 @@ export async function installDependenciesFor(
 	}
 	if (needed.length === 0) return true;
 	if (mode === "ask") {
-		const choice = await confirmDependencies(displayName, needed);
+		const choice = await confirmDependencies(displayName, needed, { gamePath, modId });
 		if (choice === "cancel") return false;
 		if (choice === "skip") return true;
 	}
@@ -215,6 +215,7 @@ export async function installDependenciesForPackage(
 	displayName: string,
 	entries: string[],
 	mode: DependencyMode,
+	context?: { modId?: string; modIcon?: string | null },
 ): Promise<boolean> {
 	if (mode === "skip" || entries.length === 0) return true;
 	const deps = entries.map(parseDependency).filter((d): d is Dependency => d !== null);
@@ -236,7 +237,11 @@ export async function installDependenciesForPackage(
 	const needed = await lookUp(gamePath, displayName, missing, installed);
 	if (needed.length === 0) return true;
 	if (mode === "ask") {
-		const choice = await confirmDependencies(displayName, needed);
+		const choice = await confirmDependencies(displayName, needed, {
+			gamePath,
+			modId: context?.modId,
+			modIcon: context?.modIcon,
+		});
 		if (choice === "cancel") return false;
 		if (choice === "skip") return true;
 	}
@@ -253,7 +258,7 @@ export async function offerMissingDependencies(
 	const installed = await installedMods(gamePath);
 	const needed = await lookUp(gamePath, displayName, missing, installed);
 	if (needed.length === 0) return;
-	const choice = await confirmDependencies(displayName, needed);
+	const choice = await confirmDependencies(displayName, needed, { gamePath });
 	if (choice !== "install") return;
 	await installAll(gamePath, needed);
 }

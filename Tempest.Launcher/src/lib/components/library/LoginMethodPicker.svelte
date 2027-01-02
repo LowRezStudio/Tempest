@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { Check } from "@lucide/svelte";
+	import { CheckIcon } from "@hugeicons/core-free-icons";
 	import AuthLogo from "$lib/components/ui/AuthLogo.svelte";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import type { LoginMethod } from "./folder-import.svelte";
 
@@ -70,7 +71,11 @@
 				<span class="min-w-0 flex-1">
 					<span class="block text-sm font-medium">{login.title()}</span>
 				</span>
-				<Check size={14} class={["shrink-0", picked ? "text-primary" : "invisible"]} />
+				<Icon
+					icon={CheckIcon}
+					size={14}
+					class={["shrink-0", picked ? "text-primary" : "invisible"]}
+				/>
 			</button>
 		{/each}
 	</div>

@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { ArrowRight } from "@lucide/svelte";
+	import { ArrowRightIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import type { Snippet } from "svelte";
 
@@ -22,7 +23,7 @@
 		{#if onSeeAll}
 			<button class="btn btn-ghost btn-xs text-base-content/70" onclick={onSeeAll}>
 				{linkLabel ?? m.common_see_all()}
-				<ArrowRight size={12} />
+				<Icon icon={ArrowRightIcon} size={12} />
 			</button>
 		{/if}
 	</div>

@@ -1,6 +1,14 @@
 <script lang="ts">
-	import { ArrowDownAZ, Check, ChevronDown, Clock, Download, Sparkles } from "@lucide/svelte";
+	import {
+		ArrowDownAZIcon,
+		CheckIcon,
+		ChevronDownIcon,
+		ClockIcon,
+		DownloadIcon,
+		SparklesIcon,
+	} from "@hugeicons/core-free-icons";
 	import { DropdownMenu } from "bits-ui";
+	import Icon, { type IconData } from "$lib/components/ui/Icon.svelte";
 	import { sorts } from "$lib/mods/browse.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { prefetchRepoCatalogSort } from "$lib/queries/repo";
@@ -10,18 +18,25 @@
 
 	let open = $state(false);
 
-	const look: Record<RepoSort, { icon: typeof Clock; label: () => string; hint: () => string }> =
-		{
-			downloads: {
-				icon: Download,
-				label: m.repo_sort_downloads,
-				hint: m.repo_sort_downloads_hint,
-			},
-			updated: { icon: Clock, label: m.repo_sort_updated, hint: m.repo_sort_updated_hint },
-			created: { icon: Sparkles, label: m.repo_sort_created, hint: m.repo_sort_created_hint },
-			name: { icon: ArrowDownAZ, label: m.repo_sort_name, hint: m.repo_sort_name_hint },
-		};
-	const CurrentIcon = $derived(look[value].icon);
+	const look: Record<RepoSort, { icon: IconData; label: () => string; hint: () => string }> = {
+		downloads: {
+			icon: DownloadIcon,
+			label: m.repo_sort_downloads,
+			hint: m.repo_sort_downloads_hint,
+		},
+		updated: {
+			icon: ClockIcon,
+			label: m.repo_sort_updated,
+			hint: m.repo_sort_updated_hint,
+		},
+		created: {
+			icon: SparklesIcon,
+			label: m.repo_sort_created,
+			hint: m.repo_sort_created_hint,
+		},
+		name: { icon: ArrowDownAZIcon, label: m.repo_sort_name, hint: m.repo_sort_name_hint },
+	};
+	const currentIcon = $derived(look[value].icon);
 </script>
 
 <DropdownMenu.Root bind:open>
@@ -29,9 +44,13 @@
 		class="btn btn-sm shrink-0 flex-nowrap gap-1.5 font-normal {open ? 'btn-active' : ''}"
 		aria-label={m.repo_sort_by()}
 	>
-		<CurrentIcon size={14} class="opacity-70" />
+		<Icon icon={currentIcon} size={14} class="opacity-70" />
 		{look[value].label()}
-		<ChevronDown size={14} class="opacity-60 transition-transform {open ? 'rotate-180' : ''}" />
+		<Icon
+			icon={ChevronDownIcon}
+			size={14}
+			class="opacity-60 transition-transform {open ? 'rotate-180' : ''}"
+		/>
 	</DropdownMenu.Trigger>
 	<DropdownMenu.Portal>
 		<DropdownMenu.Content
@@ -45,7 +64,6 @@
 			</span>
 			<DropdownMenu.RadioGroup bind:value={() => value, (v) => (value = v as RepoSort)}>
 				{#each sorts as sort (sort)}
-					{@const Icon = look[sort].icon}
 					<DropdownMenu.RadioItem
 						value={sort}
 						class="rounded-field data-highlighted:bg-base-300 flex cursor-pointer items-start gap-2.5 px-2 py-1.5 text-sm outline-none"
@@ -53,14 +71,22 @@
 						onfocus={() => prefetchRepoCatalogSort(sort)}
 					>
 						{#snippet children({ checked })}
-							<Icon size={14} class="mt-0.5 shrink-0 opacity-70" />
+							<Icon
+								icon={look[sort].icon}
+								size={14}
+								class="mt-0.5 shrink-0 opacity-70"
+							/>
 							<span class="flex min-w-0 flex-1 flex-col">
 								<span class:font-semibold={checked}>{look[sort].label()}</span>
 								<span class="text-base-content/60 text-xs">{look[sort].hint()}</span
 								>
 							</span>
 							{#if checked}
-								<Check size={14} class="text-primary mt-0.5 shrink-0" />
+								<Icon
+									icon={CheckIcon}
+									size={14}
+									class="text-primary mt-0.5 shrink-0"
+								/>
 							{/if}
 						{/snippet}
 					</DropdownMenu.RadioItem>

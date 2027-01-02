@@ -15,6 +15,8 @@ export default defineConfig({
 			outdir: "./src/lib/paraglide",
 			strategy: ["localStorage", "baseLocale"],
 			disableAsyncLocalStorage: true,
+			outputStructure: "locale-modules",
+			emitTsDeclarations: true,
 		}),
 		tailwindcss(),
 		sveltekit({

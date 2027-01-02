@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Info, Maximize, Package } from "@lucide/svelte";
+	import { InfoIcon, MaximizeIcon, PackageIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import SwitchRow from "$lib/components/ui/SwitchRow.svelte";
 	import { createCommand } from "$lib/core/command";
 	import { m } from "$lib/paraglide/messages";
@@ -177,7 +178,7 @@
 	{#if showSteamRuntime}
 		<SwitchRow
 			bind:checked={useSteamRuntime.value}
-			icon={Package}
+			icon={PackageIcon}
 			title={m.settings_wine_steam_runtime()}
 			hint={m.settings_wine_steam_runtime_description()}
 		/>
@@ -186,7 +187,7 @@
 	{#if isLinux}
 		<SwitchRow
 			bind:checked={useGamescope.value}
-			icon={Maximize}
+			icon={MaximizeIcon}
 			title={m.settings_wine_use_gamescope()}
 			hint={isGamescopeInstalled ? undefined : m.settings_wine_gamescope_not_installed()}
 			disabled={!isGamescopeInstalled}
@@ -202,7 +203,7 @@
 						openUrl("https://github.com/ValveSoftware/gamescope/blob/master/README.md")}
 					title="Gamescope README"
 				>
-					<Info size={12} />
+					<Icon icon={InfoIcon} size={12} />
 				</button>
 			</span>
 			<input

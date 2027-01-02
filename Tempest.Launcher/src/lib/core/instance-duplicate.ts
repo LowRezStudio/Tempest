@@ -44,8 +44,7 @@ export function addDuplicate(
 		label,
 		path,
 		launchOptions: { ...source.launchOptions, loginServerId },
-		// A download is for every instance of the folder, a setup only for the one it runs on.
-		state: source.state.type === "setup" ? { type: "prepared" } : source.state,
+		state: source.state,
 		color: undefined,
 		lastPlayedAt: undefined,
 		modStorageFormat: "v3",

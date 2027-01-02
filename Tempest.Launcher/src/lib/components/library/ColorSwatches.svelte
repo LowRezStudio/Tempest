@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Check } from "@lucide/svelte";
+	import { CheckIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { getContrastColor } from "$lib/utils/color";
 
@@ -37,7 +38,7 @@
 				style="background-color: {preset}; color: {getContrastColor(preset)};"
 				onclick={() => (value = preset)}
 			>
-				{#if active}<Check size={14} />{/if}
+				{#if active}<Icon icon={CheckIcon} size={14} />{/if}
 			</button>
 		{/each}
 	</div>
@@ -51,7 +52,7 @@
 			: "background: conic-gradient(#ef4444, #f59e0b, #10b981, #06b6d4, #6366f1, #ec4899, #ef4444);"}
 		title={m.instance_color_custom()}
 	>
-		{#if customColor}<Check size={14} />{/if}
+		{#if customColor}<Icon icon={CheckIcon} size={14} />{/if}
 		<input
 			type="color"
 			class="absolute inset-0 size-full cursor-pointer opacity-0"

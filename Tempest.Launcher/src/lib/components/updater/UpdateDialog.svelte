@@ -1,17 +1,20 @@
 <script lang="ts">
 	import {
-		AlertTriangle,
-		ArrowDownToLine,
-		CheckCircle2,
-		Loader2,
-		RefreshCw,
-	} from "@lucide/svelte";
+		Alert02Icon,
+		ArrowDownToLineIcon,
+		CircleCheckIcon,
+		Loading03Icon,
+		RefreshCwIcon,
+	} from "@hugeicons/core-free-icons";
 	import { Progress } from "bits-ui";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
+	import { openProseLink } from "$lib/mods/repoDetails";
 	import { m } from "$lib/paraglide/messages";
 	import { createReleasesQuery, type Release } from "$lib/queries/release";
 	import { updaterStore } from "$lib/stores/updater.svelte";
 	import { compareSemver } from "$lib/utils/deps";
+	import { renderUntrustedMarkdown } from "$lib/utils/markdown";
 
 	let isOpen = $state(false);
 	const canInstall = $derived(updaterStore.update?.canInstall ?? false);
@@ -47,12 +50,12 @@
 	<div class="flex flex-col gap-4 py-2">
 		{#if updaterStore.status === "checking"}
 			<div class="flex flex-col items-center justify-center gap-3 py-6">
-				<Loader2 size={40} class="text-primary animate-spin" />
+				<Icon icon={Loading03Icon} size={40} class="text-primary animate-spin" />
 				<p class="text-sm font-medium">{m.updater_checking()}</p>
 			</div>
 		{:else if updaterStore.status === "up-to-date"}
 			<div class="flex flex-col items-center justify-center gap-3 py-6 text-center">
-				<CheckCircle2 size={48} class="text-success" />
+				<Icon icon={CircleCheckIcon} size={48} class="text-success" />
 				<h3 class="text-lg font-bold">{m.updater_uptodate_title()}</h3>
 				<p class="text-base-content/70 text-sm">
 					{m.updater_uptodate_desc()}
@@ -62,7 +65,7 @@
 			<div class="flex flex-col gap-4">
 				<div class="flex items-start gap-3">
 					<div class="bg-primary/10 text-primary shrink-0 rounded-xl p-3">
-						<ArrowDownToLine size={24} />
+						<Icon icon={ArrowDownToLineIcon} size={24} />
 					</div>
 					<div>
 						<h3 class="text-base font-bold">{m.updater_available_title()}</h3>
@@ -100,9 +103,13 @@
 											v{release.version}
 										</p>
 									{/if}
-									<p class="wrap-break-word whitespace-pre-wrap">
-										{release.body}
-									</p>
+									<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+									<div
+										class="prose prose-sm max-w-none wrap-break-word"
+										onclick={openProseLink}
+									>
+										{@html renderUntrustedMarkdown(release.body)}
+									</div>
 								</div>
 							{/each}
 						</div>
@@ -112,7 +119,7 @@
 		{:else if updaterStore.status === "downloading" || updaterStore.status === "installing"}
 			<div class="flex flex-col gap-4 py-4">
 				<div class="flex items-center gap-3">
-					<Loader2 size={24} class="text-primary animate-spin" />
+					<Icon icon={Loading03Icon} size={24} class="text-primary animate-spin" />
 					<div>
 						<h3 class="font-bold">
 							{updaterStore.status === "downloading"
@@ -164,7 +171,7 @@
 			</div>
 		{:else if updaterStore.status === "relaunching"}
 			<div class="flex flex-col items-center justify-center gap-3 py-8 text-center">
-				<RefreshCw size={40} class="text-primary animate-spin" />
+				<Icon icon={RefreshCwIcon} size={40} class="text-primary animate-spin" />
 				<h3 class="text-lg font-bold">{m.updater_relaunching_title()}</h3>
 				<p class="text-base-content/70 text-sm">
 					{m.updater_relaunching_desc()}
@@ -173,7 +180,7 @@
 		{:else if updaterStore.status === "error"}
 			<div class="flex flex-col gap-4">
 				<div class="text-error flex items-start gap-3">
-					<AlertTriangle size={24} class="mt-0.5 shrink-0" />
+					<Icon icon={Alert02Icon} size={24} class="mt-0.5 shrink-0" />
 					<div>
 						<h3 class="text-base font-bold">{m.updater_failed_title()}</h3>
 						<p class="text-base-content/60 text-sm">{m.updater_failed_desc()}</p>
@@ -210,7 +217,7 @@
 					{m.updater_btn_remind()}
 				</button>
 				<button class="btn btn-primary gap-2" onclick={() => updaterStore.startUpdate()}>
-					<ArrowDownToLine size={16} />
+					<Icon icon={ArrowDownToLineIcon} size={16} />
 					{m.updater_btn_update_now()}
 				</button>
 			{:else}
@@ -223,7 +230,7 @@
 				{m.common_close()}
 			</button>
 			<button class="btn btn-primary gap-2" disabled>
-				<Loader2 size={16} class="animate-spin" />
+				<Icon icon={Loading03Icon} size={16} class="animate-spin" />
 				{m.updater_btn_updating()}
 			</button>
 		{:else if updaterStore.status === "error"}

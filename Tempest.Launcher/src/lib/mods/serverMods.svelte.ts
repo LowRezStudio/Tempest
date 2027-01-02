@@ -128,6 +128,7 @@ async function changeMods(
 			steps.some((step) => step.action === "disable" || step.action === "update") &&
 			(!!other || installed.every((mod) => mod.Loader === "V3")),
 		otherName: other?.label,
+		gamePath: instance.path,
 	});
 	if (!chosen) return false;
 	if (!chosen.separate) return applySteps(instance.path, chosen.steps);

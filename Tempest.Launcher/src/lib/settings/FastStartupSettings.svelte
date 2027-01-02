@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { ChevronDown, RotateCcw, Zap } from "@lucide/svelte";
+	import { ChevronDownIcon, RotateCcwIcon, ZapIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import SwitchRow from "$lib/components/ui/SwitchRow.svelte";
 	import { FASTSTART_PATCHES, type FastStartPatch } from "$lib/core/faststart";
 	import { m } from "$lib/paraglide/messages";
@@ -54,7 +55,7 @@
 <div class="flex flex-col gap-3">
 	<SwitchRow
 		bind:checked={fastStartup.value}
-		icon={Zap}
+		icon={ZapIcon}
 		title={m.settings_fast_startup()}
 		hint={m.settings_fast_startup_hint()}
 	/>
@@ -68,7 +69,8 @@
 					>{m.settings_fast_startup_patches_off({ count: offCount })}</span
 				>
 			{/if}
-			<ChevronDown
+			<Icon
+				icon={ChevronDownIcon}
 				size={14}
 				class="ml-auto opacity-60 transition-transform group-open:rotate-180"
 			/>
@@ -88,7 +90,7 @@
 						fastStartupExperimental.value = [];
 					}}
 				>
-					<RotateCcw size={12} />
+					<Icon icon={RotateCcwIcon} size={12} />
 					{m.common_reset()}
 				</button>
 			</div>

@@ -1,15 +1,17 @@
 ﻿<script lang="ts">
 	import { goto } from "$app/navigation";
 	import {
-		Check,
-		ChevronDown,
-		CloudDownload,
-		Copy,
-		FolderOpen,
-		Info,
-		Plus,
-		Terminal,
-	} from "@lucide/svelte";
+		CheckIcon,
+		ChevronDownIcon,
+		CloudDownloadIcon,
+		CopyIcon,
+		FolderOpenIcon,
+		InfoIcon,
+		PlusIcon,
+		ServerIcon,
+		TerminalIcon,
+	} from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import Modal from "$lib/components/ui/Modal.svelte";
 	import versions from "$lib/data/versions.json";
 	import { m } from "$lib/paraglide/messages";
@@ -22,8 +24,9 @@
 		instanceAt,
 		preparedInstances,
 	} from "$lib/stores/instance.svelte";
+	import { DEFAULT_RIFT_SERVER_ID, loginServers } from "$lib/stores/login-servers.svelte";
 	import { defaultInstancePath } from "$lib/stores/settings.svelte";
-	import { instanceWizardTab } from "$lib/stores/ui.svelte";
+	import { instanceWizardPatch, instanceWizardTab } from "$lib/stores/ui.svelte";
 	import { gameFolderOf } from "$lib/utils/gameFolder";
 	import { downloadablePatches } from "$lib/utils/versions";
 	import { authFor, FolderImport, newInstance, type LoginMethod } from "./folder-import.svelte";
@@ -42,13 +45,13 @@
 	const modes = [
 		{
 			mode: "download",
-			Icon: CloudDownload,
+			Icon: CloudDownloadIcon,
 			title: m.library_download_patch,
 			hint: m.library_download_patch_hint,
 		},
 		{
 			mode: "folder",
-			Icon: FolderOpen,
+			Icon: FolderOpenIcon,
 			title: m.library_import_folder,
 			hint: m.library_import_folder_hint,
 		},
@@ -60,6 +63,7 @@
 	let installFolder = $state("");
 	let installTarget = $state<{ path: string; copy: boolean } | null>(null);
 	let loginMethod = $state<LoginMethod>();
+	let downloadServerId = $state<string | undefined>(DEFAULT_RIFT_SERVER_ID);
 	let copyStatus = $state<"idle" | "copied" | "failed">("idle");
 
 	const importer = new FolderImport(
@@ -82,8 +86,27 @@
 	);
 	const depotId = $derived(isPts ? 596351 : 444091);
 
-	// The import side asks for its own sign-in.
-	const needsLogin = $derived(mode === "download" && downloadPatch?.version === "8.1");
+	const riftServer = $derived(
+		loginServers.value.find((s) => s.id === DEFAULT_RIFT_SERVER_ID) ?? loginServers.value[0],
+	);
+
+	const showServerPicker = $derived(
+		mode === "download"
+			? downloadPatch?.version === "8.1"
+			: importer.patch?.version === "8.1" && !importer.again && !importer.bulk,
+	);
+	const activeServerId = $derived(
+		mode === "download" ? downloadServerId : importer.loginServerId,
+	);
+	function setActiveServerId(id: string | undefined) {
+		if (mode === "download") downloadServerId = id;
+		else importer.loginServerId = id;
+	}
+
+	// Only ask for Hi-Rez/Steam/Epic portal sign-in when Official is picked instead of Rift.
+	const needsLogin = $derived(
+		mode === "download" && downloadPatch?.version === "8.1" && !downloadServerId,
+	);
 
 	const ready = $derived(
 		mode === "download" ? !!downloadPatch && (!needsLogin || !!loginMethod) : importer.ready,
@@ -157,6 +180,7 @@
 						state: { type: "downloading" },
 					},
 					authFor(target.version, loginMethod),
+					target.version === "8.1" ? downloadServerId : undefined,
 				),
 			);
 			restoreQueue.add({
@@ -176,13 +200,21 @@
 	$effect(() => {
 		if (open) {
 			mode = instanceWizardTab.value;
+			if (instanceWizardPatch.value) {
+				const found = downloadablePatches.find(
+					(p) => p.version === instanceWizardPatch.value,
+				);
+				if (found) downloadId = found.id;
+			}
 		} else {
 			instanceWizardTab.value = "download";
+			instanceWizardPatch.value = undefined;
 			mode = "download";
 			name = "";
 			downloadId = "";
 			installFolder = "";
 			loginMethod = undefined;
+			downloadServerId = DEFAULT_RIFT_SERVER_ID;
 			importer.reset();
 		}
 	});
@@ -205,7 +237,7 @@
 <Modal
 	bind:open
 	title={m.wizard_title()}
-	icon={Plus}
+	icon={PlusIcon}
 	description={m.wizard_description()}
 	class="max-w-2xl"
 	onsubmit={handleCreate}
@@ -226,7 +258,8 @@
 					]}
 					onclick={() => (mode = o.mode)}
 				>
-					<o.Icon
+					<Icon
+						icon={o.Icon}
 						size={16}
 						class={[
 							"mt-0.5 shrink-0",
@@ -247,6 +280,67 @@
 			<PatchPicker patches={downloadablePatches} bind:value={downloadId} />
 		{:else}
 			<FolderImportPanel {importer} />
+		{/if}
+
+		{#if showServerPicker}
+			<div class="flex flex-col gap-1.5">
+				<span class="text-base-content/60 text-xs">{m.instance_login_server_title()}</span>
+				<div class="grid grid-cols-2 gap-2">
+					{#if riftServer}
+						<button
+							type="button"
+							class={[
+								"rounded-field flex cursor-pointer items-center gap-2.5 border p-2.5 text-left transition-colors",
+								activeServerId === riftServer.id
+									? "border-primary bg-primary/10"
+									: "border-base-300 bg-base-100 hover:border-primary/50",
+							]}
+							onclick={() => setActiveServerId(riftServer.id)}
+						>
+							{#if riftServer.rift?.iconUrl}
+								<img
+									src={riftServer.rift.iconUrl}
+									alt=""
+									class="size-6 shrink-0 rounded object-cover"
+								/>
+							{:else}
+								<Icon icon={ServerIcon} size={18} class="text-primary shrink-0" />
+							{/if}
+							<span class="min-w-0">
+								<span class="flex items-center gap-1.5 text-sm font-medium">
+									{riftServer.name}
+									<span class="badge badge-primary badge-xs"
+										>{m.rift_default_server_badge()}</span
+									>
+								</span>
+								<span class="text-base-content/60 block truncate text-xs"
+									>{riftServer.rift?.description || riftServer.baseUrl}</span
+								>
+							</span>
+						</button>
+					{/if}
+					<button
+						type="button"
+						class={[
+							"rounded-field flex cursor-pointer items-center gap-2.5 border p-2.5 text-left transition-colors",
+							!activeServerId
+								? "border-primary bg-primary/10"
+								: "border-base-300 bg-base-100 hover:border-primary/50",
+						]}
+						onclick={() => setActiveServerId(undefined)}
+					>
+						<Icon icon={ServerIcon} size={18} class="text-base-content/60 shrink-0" />
+						<span class="min-w-0">
+							<span class="block text-sm font-medium"
+								>{m.instance_login_server_hirez()}</span
+							>
+							<span class="text-base-content/60 block truncate text-xs"
+								>{m.instance_login_server_hirez_desc()}</span
+							>
+						</span>
+					</button>
+				</div>
+			</div>
 		{/if}
 
 		{#if needsLogin}
@@ -291,7 +385,7 @@
 							title={m.common_browse()}
 							onclick={browseInstallFolder}
 						>
-							<FolderOpen size={14} />
+							<Icon icon={FolderOpenIcon} size={14} />
 						</button>
 					</div>
 				</div>
@@ -316,9 +410,10 @@
 				<summary
 					class="text-base-content/70 hover:text-base-content flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm [&::-webkit-details-marker]:hidden"
 				>
-					<Terminal size={14} />
+					<Icon icon={TerminalIcon} size={14} />
 					{m.wizard_depot_downloader_command()}
-					<ChevronDown
+					<Icon
+						icon={ChevronDownIcon}
 						size={14}
 						class="ml-auto opacity-60 transition-transform group-open:rotate-180"
 					/>
@@ -334,10 +429,10 @@
 							onclick={handleCopyCommand}
 						>
 							{#if copyStatus === "copied"}
-								<Check size={12} />
+								<Icon icon={CheckIcon} size={12} />
 								{m.common_copied()}
 							{:else}
-								<Copy size={12} />
+								<Icon icon={CopyIcon} size={12} />
 								{copyStatus === "failed" ? m.common_copy_failed() : m.common_copy()}
 							{/if}
 						</button>
@@ -351,7 +446,7 @@
 		<p
 			class="text-base-content/55 mr-auto flex min-w-0 items-center gap-1.5 self-center text-xs"
 		>
-			<Info size={12} class="shrink-0" />
+			<Icon icon={InfoIcon} size={12} class="shrink-0" />
 			{mode === "download" ? m.wizard_download_footer() : m.wizard_import_footer()}
 		</p>
 		<button class="btn btn-ghost btn-sm" type="button" onclick={() => (open = false)}>
@@ -359,13 +454,13 @@
 		</button>
 		<button class="btn btn-primary btn-sm" type="submit" disabled={!ready}>
 			{#if mode === "download"}
-				<CloudDownload size={14} />
+				<Icon icon={CloudDownloadIcon} size={14} />
 				{m.wizard_download_and_create()}
 			{:else if importer.detecting}
 				<span class="loading loading-spinner loading-xs"></span>
 				{m.common_identifying()}
 			{:else}
-				<FolderOpen size={14} />
+				<Icon icon={FolderOpenIcon} size={14} />
 				{importer.bulk
 					? m.wizard_import_count({ count: importer.chosen.length })
 					: m.wizard_import_instance()}

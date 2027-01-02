@@ -1,3 +1,4 @@
+import { markInstancePathDismissed } from "$lib/core/auto-import.svelte";
 import { removeDuplicate } from "$lib/core/instance-duplicate";
 import { listMods, removeMod } from "$lib/core/mods";
 import { invoke } from "$lib/platform/api";
@@ -61,5 +62,11 @@ export async function deleteInstance(
 		}
 	}
 
+	const isLastForFolder = !!instance.path && instancesSharing(instance.path).length <= 1;
+
 	removeInstance(instance.id);
+
+	if (isLastForFolder && instance.path) {
+		void markInstancePathDismissed(instance.path);
+	}
 }

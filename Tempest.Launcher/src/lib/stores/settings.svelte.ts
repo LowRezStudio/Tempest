@@ -20,7 +20,6 @@ export const protonPath = persistedState<string | undefined>("protonPath", undef
 export const useSteamRuntime = persistedState<boolean>("useSteamRuntime", true);
 export const useGamescope = persistedState<boolean>("useGamescope", false);
 export const gamescopeArgs = persistedState<string>("gamescopeArgs", "-f --force-grab-cursor");
-export const modDeveloper = persistedState<boolean>("modDeveloper", false);
 export const autoInstallModUpdates = persistedState<boolean>("autoInstallModUpdates", true);
 export const openSslCapFix = persistedState<boolean>("openSslCapFix", true);
 /** Inject faststart, the startup fixes for the 8.1 Win64 client (`--no-fast-startup` when off). */
@@ -29,8 +28,6 @@ export const fastStartup = persistedState<boolean>("fastStartup", true);
 export const fastStartupDisabled = persistedState<string[]>("fastStartupDisabled", []);
 /** Experimental faststart patches switched on, by their `TEMPEST_FASTSTART_ENABLE` names. */
 export const fastStartupExperimental = persistedState<string[]>("fastStartupExperimental", []);
-/** Whether the mod cooker's first-run setup wizard (key + API key) was completed or dismissed. */
-export const cookerOnboarded = persistedState<boolean>("cookerOnboarded", false);
 
 const getDefaultInstancePath = (): Promise<string> => invoke("app:default-instance-path");
 

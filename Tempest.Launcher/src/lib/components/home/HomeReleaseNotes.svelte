@@ -1,10 +1,13 @@
 <script lang="ts">
-	import { ChevronLeft, ChevronRight } from "@lucide/svelte";
+	import { ChevronLeftIcon, ChevronRightIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import Section from "$lib/components/ui/Section.svelte";
+	import { openProseLink } from "$lib/mods/repoDetails";
 	import { m } from "$lib/paraglide/messages";
 	import { openUrl } from "$lib/platform/api";
 	import { createReleasesQuery } from "$lib/queries/release";
 	import { localeState } from "$lib/stores/locale.svelte";
+	import { renderUntrustedMarkdown } from "$lib/utils/markdown";
 
 	const releasesQuery = createReleasesQuery();
 	const releases = $derived(releasesQuery.data ?? []);
@@ -47,7 +50,7 @@
 							aria-label={m.home_releasenotes_older()}
 							onclick={() => index++}
 						>
-							<ChevronLeft size={14} />
+							<Icon icon={ChevronLeftIcon} size={14} />
 						</button>
 						<button
 							class="btn btn-ghost btn-xs btn-square"
@@ -56,7 +59,7 @@
 							aria-label={m.home_releasenotes_newer()}
 							onclick={() => index--}
 						>
-							<ChevronRight size={14} />
+							<Icon icon={ChevronRightIcon} size={14} />
 						</button>
 					</div>
 				{/if}
@@ -65,11 +68,13 @@
 			     taller than its neighbours; keyed so another release starts at the top -->
 			<div class="relative min-h-40 flex-1">
 				{#key release.version}
-					<p
-						class="text-base-content/80 absolute inset-0 overflow-y-auto text-sm leading-relaxed wrap-break-word whitespace-pre-wrap"
+					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+					<div
+						class="prose prose-sm absolute inset-0 max-w-none overflow-y-auto wrap-break-word"
+						onclick={openProseLink}
 					>
-						{release.body}
-					</p>
+						{@html renderUntrustedMarkdown(release.body)}
+					</div>
 				{/key}
 			</div>
 		{:else}

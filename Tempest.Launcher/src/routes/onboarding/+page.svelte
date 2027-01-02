@@ -1,5 +1,7 @@
 <script lang="ts">
-	import OnboardingPage from "$lib/components/onboarding/OnboardingPage.svelte";
-</script>
+	import { goto } from "$app/navigation";
 
-<OnboardingPage />
+	$effect(() => {
+		void goto("/", { replaceState: true });
+	});
+</script>

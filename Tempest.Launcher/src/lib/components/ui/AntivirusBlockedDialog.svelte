@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Check, Loader2, ShieldAlert } from "@lucide/svelte";
+	import { CheckIcon, Loading03Icon, ShieldAlertIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { antivirusDialog, closeAntivirusDialog } from "$lib/core/antivirus.svelte";
 	import { launchGame } from "$lib/core/launch";
 	import { m } from "$lib/paraglide/messages";
@@ -77,7 +78,7 @@
 >
 	<div class="space-y-4">
 		<div class="flex items-start gap-3">
-			<ShieldAlert size={24} class="text-warning mt-0.5 shrink-0" />
+			<Icon icon={ShieldAlertIcon} size={24} class="text-warning mt-0.5 shrink-0" />
 			<div class="space-y-2 text-sm">
 				<p>{m.antivirus_desc()}</p>
 				{#if instance}
@@ -121,9 +122,9 @@
 			onclick={addExclusions}
 		>
 			{#if adding}
-				<Loader2 size={16} class="animate-spin" />
+				<Icon icon={Loading03Icon} size={16} class="animate-spin" />
 			{:else if added}
-				<Check size={16} />
+				<Icon icon={CheckIcon} size={16} />
 			{/if}
 			{#if added}
 				{m.antivirus_added()}

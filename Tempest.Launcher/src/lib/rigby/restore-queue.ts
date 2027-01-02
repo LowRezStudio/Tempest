@@ -1,7 +1,6 @@
 import { createCommand } from "$lib/core/command";
 import { m } from "$lib/paraglide/messages";
 import { Command, invoke, type Child } from "$lib/platform/api";
-import { setupInstance } from "$lib/platforms/setup";
 import { instanceAt, instancesSharing, updateInstance } from "$lib/stores/instance.svelte";
 import { appendProcessLog, logCommandOutput } from "$lib/stores/processes.svelte";
 import { addToast } from "$lib/stores/ui.svelte";
@@ -358,7 +357,7 @@ export class RestoreQueue {
 								result: parsed,
 								progress: undefined,
 							});
-							this.setupOutDir(item.outDir);
+							this.updateInstanceState(item.outDir, "prepared");
 						}
 					} catch {
 						console.warn("Failed to parse JSON line:", line);
@@ -431,7 +430,7 @@ export class RestoreQueue {
 									result: parsed,
 									progress: undefined,
 								});
-								this.setupOutDir(item.outDir);
+								this.updateInstanceState(item.outDir, "prepared");
 								finish();
 								return;
 							}
@@ -491,21 +490,6 @@ export class RestoreQueue {
 		}
 	}
 
-	private setupOutDir(outDir: string): void {
-		for (const instance of instancesSharing(outDir)) {
-			void (async () => {
-				updateInstance(instance.id, { state: { type: "setup" } });
-				try {
-					await setupInstance(instance);
-				} catch (error) {
-					console.error("Instance setup failed:", error);
-				} finally {
-					updateInstance(instance.id, { state: { type: "prepared" } });
-				}
-			})();
-		}
-	}
-
 	private instanceName(outDir: string): string {
 		return instanceAt(outDir)?.label ?? outDir.split(/[/\\]/).pop() ?? outDir;
 	}
@@ -513,13 +497,7 @@ export class RestoreQueue {
 	private notifyStatusChange(item: QueueItem): void {
 		const name = this.instanceName(item.outDir);
 
-		if (item.status === "running") {
-			addToast({
-				title: m.toast_download_started_title(),
-				message: m.toast_download_started_message({ name }),
-				tone: "info",
-			});
-		} else if (item.status === "complete") {
+		if (item.status === "complete") {
 			addToast({
 				title: m.toast_download_finished_title(),
 				message: m.toast_download_finished_message({ name }),

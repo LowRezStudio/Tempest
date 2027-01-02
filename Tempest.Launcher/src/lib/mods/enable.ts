@@ -1,6 +1,7 @@
 import { disableMod, enableMod } from "$lib/core/mods";
 import { confirmReplaceMod } from "$lib/mods/ui.svelte";
-import type { ModInstallResult, PatchProgress } from "$lib/core/mods";
+import { getQueryClient } from "$lib/queries/client";
+import type { ModInstallResult, ModRecord, PatchProgress } from "$lib/core/mods";
 
 /** The player kept their mods as they were; nothing to report. */
 export class ModChangeCancelledError extends Error {
@@ -25,7 +26,15 @@ export async function enableModAsking(
 	const result = await enableMod(gamePath, modName, onProgress);
 	if (!result.Conflict || !result.ConflictingMods?.length) return result;
 	const others = result.ConflictingMods;
-	const choice = await confirmReplaceMod(modName, true, others, result.NewModName, true);
+	const enablingMod = getQueryClient()
+		?.getQueryData<ModRecord[]>(["mods", gamePath])
+		?.find((mod) => mod.Name === modName);
+	const choice = await confirmReplaceMod(modName, true, others, result.NewModName, true, false, {
+		gamePath,
+		newModId: enablingMod?.Id,
+		newModVersion: enablingMod?.Version,
+		newModAuthor: enablingMod?.Author,
+	});
 	if (choice !== "replace") throw new ModChangeCancelledError();
 	for (const other of others) {
 		const off = await disableMod(gamePath, other.ModName);

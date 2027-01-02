@@ -1,35 +1,58 @@
+<script lang="ts" module>
+	type InstanceTab = "content" | "presets";
+	const instanceViewState = new Map<string, { tab: InstanceTab; contentScrollTop: number }>();
+</script>
+
 <script lang="ts">
 	import { goto } from "$app/navigation";
 	import { page } from "$app/state";
-	import { CircleArrowUp, Download } from "@lucide/svelte";
+	import { CircleArrowUpIcon, DownloadIcon } from "@hugeicons/core-free-icons";
 	import { fade } from "svelte/transition";
 	import InstanceHeader from "$lib/components/library/InstanceHeader.svelte";
 	import InstancePresetsTab from "$lib/components/library/InstancePresetsTab.svelte";
 	import InstanceModActions from "$lib/components/mods/InstanceModActions.svelte";
 	import InstanceModList from "$lib/components/mods/InstanceModList.svelte";
-	import ModDetailsModal from "$lib/components/mods/ModDetailsModal.svelte";
 	import ModStorageMenu from "$lib/components/mods/ModStorageMenu.svelte";
-	import RepoBrowser from "$lib/components/mods/RepoBrowser.svelte";
-	import RepoModModal from "$lib/components/mods/RepoModModal.svelte";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { browseFilter } from "$lib/mods/browse.svelte";
 	import { isDraggingFiles } from "$lib/mods/drop.svelte";
+	import { isPendingModRemoval, queueModRemoval } from "$lib/mods/pendingRemovals.svelte";
 	import { openModUpdates } from "$lib/mods/updates.svelte";
 	import { useInstallMods } from "$lib/mods/useInstallMods";
 	import { m } from "$lib/paraglide/messages";
-	import { createModsQuery, createRemoveModMutation } from "$lib/queries/mods";
+	import { createModsQuery } from "$lib/queries/mods";
 	import { createRepoUpdatesQuery, prefetchRepoDiscover, updatableMods } from "$lib/queries/repo";
 	import { instanceMap } from "$lib/stores/instance.svelte";
 	import { processesList } from "$lib/stores/processes.svelte";
-	import { addToast } from "$lib/stores/ui.svelte";
 	import type { ModRecord } from "$lib/core/mods";
 
-	type Tab = "content" | "browse" | "presets";
-	let activeTab = $state<Tab>("content");
+	type Tab = InstanceTab;
+	const initialInstanceId = page.params.id!;
+	const initialUrlTab = page.url.searchParams.get("tab");
+	let activeTab = $state<Tab>(
+		initialUrlTab === "presets"
+			? "presets"
+			: (instanceViewState.get(initialInstanceId)?.tab ?? "content"),
+	);
 
-	// Deep-link support: /instance/<id>?tab=browse (or presets) opens directly there.
+	// Deep-link support: /instance/<id>?tab=presets overrides saved tab.
 	$effect(() => {
 		const tab = page.url.searchParams.get("tab");
-		activeTab = tab === "browse" || tab === "presets" ? tab : "content";
+		if (tab === "presets" || tab === "content") {
+			activeTab = tab;
+		}
+	});
+
+	// Persist active tab in memory so Back restores it without touching the URL or looping.
+	$effect(() => {
+		const id = page.params.id;
+		if (!id) return;
+		const prev = instanceViewState.get(id) ?? {
+			tab: "content" as Tab,
+			contentScrollTop: 0,
+		};
+		prev.tab = activeTab;
+		instanceViewState.set(id, prev);
 	});
 
 	const instance = $derived(instanceMap.value[page.params.id!]);
@@ -42,14 +65,37 @@
 	const { installMods: handleInstallMod } = useInstallMods(() => instance?.path);
 
 	const modsQuery = createModsQuery(() => instance?.path ?? "");
-	let modsList = $derived(modsQuery.data ?? []);
+	let modsList = $derived(
+		(modsQuery.data ?? []).filter((mod) => !isPendingModRemoval(instance?.path ?? "", mod.Id)),
+	);
 	let isInitialLoading = $derived(modsQuery.isPending);
 	// Only a manual refresh spins the button; background resyncs after edits stay silent.
 	let isRefreshingMods = $state(false);
 	let modSearch = $state("");
-	let browseScrollEl = $state<HTMLDivElement | null>(null);
+	let contentScrollEl = $state<HTMLDivElement | null>(null);
 
-	const removeModMutation = createRemoveModMutation();
+	function saveScrollState(id: string) {
+		const prev = instanceViewState.get(id) ?? {
+			tab: activeTab,
+			contentScrollTop: 0,
+		};
+		prev.tab = activeTab;
+		if (contentScrollEl) prev.contentScrollTop = contentScrollEl.scrollTop;
+		instanceViewState.set(id, prev);
+	}
+
+	let restoredContentFor = "";
+	$effect(() => {
+		const id = page.params.id;
+		if (!id || activeTab !== "content" || !contentScrollEl || restoredContentFor === id) return;
+		restoredContentFor = id;
+		const target = instanceViewState.get(id)?.contentScrollTop ?? 0;
+		if (target > 0) {
+			requestAnimationFrame(() => {
+				if (contentScrollEl) contentScrollEl.scrollTop = target;
+			});
+		}
+	});
 
 	const updatesQuery = createRepoUpdatesQuery(() => ({
 		patch: instance?.version ?? "",
@@ -58,25 +104,18 @@
 	const updates = $derived(new Map((updatesQuery.data ?? []).map((u) => [u.id, u])));
 	const updateCount = $derived([...updates.values()].filter((u) => u.updateAvailable).length);
 
-	// Mod details from the repository (readme, versions, downgrade), opened from the table or the Browse tab.
-	let repoModId = $state<string | null>(null);
-	let repoModOpen = $state(false);
-	let repoModTab = $state<"readme" | "versions" | "files">("readme");
-	function openRepoMod(modId: string, tab: "readme" | "versions" = "readme") {
-		repoModId = modId;
-		repoModTab = tab;
-		repoModOpen = true;
+	function openModPage(modId: string, tab: "readme" | "versions" = "readme") {
+		if (!instance) return;
+		saveScrollState(instance.id);
+		const params = new URLSearchParams({ instance: instance.id });
+		if (tab !== "readme") params.set("tab", tab);
+		void goto(`/browse/${encodeURIComponent(modId)}?${params}`);
 	}
 
 	function handleRemoveMod(modName: string) {
 		if (!instance) return;
-		removeModMutation.mutate(
-			{ gamePath: instance.path, modName },
-			{
-				onError: (error) =>
-					addToast({ message: `${modName}: ${error.message}`, tone: "error" }),
-			},
-		);
+		const mod = modsList.find((item) => item.Name === modName);
+		if (mod) queueModRemoval(instance.path, mod);
 	}
 
 	async function handleRefreshMods() {
@@ -90,18 +129,15 @@
 
 	$effect(() => {
 		if (!instance) {
-			goto("/library");
+			goto("/");
 		}
 	});
 
 	let isRunning = $derived(processesList.value.some((p) => p.instance?.id === instance?.id));
 	const takesDrops = $derived(activeTab === "content" && isReady);
 
-	let isFilesDialogOpen = $state(false);
-	let selectedModForFiles = $state<ModRecord | null>(null);
 	function handleOpenFiles(mod: ModRecord) {
-		selectedModForFiles = mod;
-		isFilesDialogOpen = true;
+		openModPage(mod.Id);
 	}
 </script>
 
@@ -112,7 +148,7 @@
 				class="text-primary flex cursor-pointer items-center gap-1 text-xs whitespace-nowrap hover:underline"
 				onclick={() => openModUpdates(instance.path)}
 			>
-				<CircleArrowUp size={12} />
+				<Icon icon={CircleArrowUpIcon} size={12} />
 				{m.home_updates({ count: updateCount })}
 			</button>
 		{/if}
@@ -133,7 +169,7 @@
 			<div
 				class="bg-primary/10 text-primary mb-1 flex size-14 items-center justify-center rounded-2xl"
 			>
-				<Download size={26} />
+				<Icon icon={DownloadIcon} size={26} />
 			</div>
 			<p class="text-lg font-semibold">{m.mods_drop_title()}</p>
 			<p class="text-base-content/60 text-sm">
@@ -145,11 +181,10 @@
 		<InstanceHeader
 			{instance}
 			tabs={[
-				{ name: m.instance_content(), value: "content", count: modsQuery.data?.length },
 				{
-					name: m.instance_browse(),
-					value: "browse",
-					onprefetch: () => prefetchRepoDiscover(browseFilter.sort),
+					name: m.instance_content(),
+					value: "content",
+					count: modsQuery.data ? modsList.length : undefined,
 				},
 				{ name: m.instance_presets(), value: "presets" },
 			]}
@@ -161,7 +196,10 @@
 	<!-- Content Area -->
 	<div class="flex min-h-0 flex-1 flex-col overflow-hidden">
 		{#if activeTab === "content"}
-			<div class="min-h-0 flex-1 [scrollbar-gutter:stable] overflow-x-hidden overflow-y-auto">
+			<div
+				bind:this={contentScrollEl}
+				class="min-h-0 flex-1 [scrollbar-gutter:stable] overflow-x-hidden overflow-y-auto"
+			>
 				<div class="px-4 pt-3 pb-6">
 					{#if isInitialLoading}
 						<div
@@ -184,30 +222,10 @@
 							onRefresh={handleRefreshMods}
 							onRemoveMod={handleRemoveMod}
 							onOpenFiles={handleOpenFiles}
-							onOpenRepo={openRepoMod}
+							onOpenRepo={openModPage}
 							onAddMod={handleInstallMod}
-							onDiscover={() => (activeTab = "browse")}
+							onDiscover={() => void goto("/browse")}
 						/>
-					{/if}
-				</div>
-			</div>
-		{:else if activeTab === "browse"}
-			<div
-				bind:this={browseScrollEl}
-				class="min-h-0 flex-1 [scrollbar-gutter:stable] overflow-x-hidden overflow-y-auto"
-			>
-				<div class="px-4 py-6">
-					{#if isReady && instance}
-						<RepoBrowser
-							gamePath={instance.path}
-							patch={instance.version}
-							installed={modsList}
-							{isRunning}
-							scrollElement={browseScrollEl}
-							onOpenDetails={openRepoMod}
-						/>
-					{:else}
-						<p class="text-base-content/60 text-sm">{m.common_loading()}</p>
 					{/if}
 				</div>
 			</div>
@@ -218,22 +236,3 @@
 		{/if}
 	</div>
 </div>
-
-<ModDetailsModal
-	mod={selectedModForFiles}
-	bind:open={isFilesDialogOpen}
-	instancePath={instance?.path}
-/>
-
-{#if instance}
-	<RepoModModal
-		bind:open={repoModOpen}
-		bind:tab={repoModTab}
-		bind:modId={repoModId}
-		gamePath={instance.path}
-		patch={instance.version}
-		installedVersion={modsList.find((mod) => mod.Id === repoModId)?.Version}
-		installedMod={modsList.find((mod) => mod.Id === repoModId)}
-		{isRunning}
-	/>
-{/if}

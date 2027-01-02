@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import type { SectionTracker } from "./sections.svelte";
 
@@ -13,7 +14,6 @@
 <nav aria-label={m.settings_sections()}>
 	<ol class="flex flex-col gap-0.5 text-sm">
 		{#each tracker.sections as s (s.id)}
-			{@const Icon = s.icon}
 			<li>
 				<button
 					type="button"
@@ -28,6 +28,7 @@
 					onclick={() => tracker.jump(s.id)}
 				>
 					<Icon
+						icon={s.icon}
 						size={14}
 						class={s.tone === "danger" ? "shrink-0" : "text-primary shrink-0"}
 					/>

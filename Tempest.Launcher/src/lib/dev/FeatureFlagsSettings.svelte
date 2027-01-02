@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { RotateCcw, Terminal, Trash } from "@lucide/svelte";
+	import { RotateCcwIcon, TerminalIcon, TrashIcon } from "@hugeicons/core-free-icons";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import { FEATURE_FLAGS, flags, isFlagEnabled, type FlagName } from "$lib/stores/flags.svelte";
 
@@ -88,7 +89,7 @@
 						aria-label={m.settings_feature_flags_remove()}
 						title={m.settings_feature_flags_remove()}
 					>
-						<Trash size={14} />
+						<Icon icon={TrashIcon} size={14} />
 					</button>
 				</li>
 			{/each}
@@ -97,7 +98,7 @@
 
 	<div class="flex items-start gap-3">
 		<p class="text-base-content/60 flex flex-1 items-start gap-2 text-xs">
-			<Terminal size={14} class="mt-px shrink-0" />
+			<Icon icon={TerminalIcon} size={14} class="mt-px shrink-0" />
 			{m.settings_feature_flags_console_hint()}
 		</p>
 		<button
@@ -106,7 +107,7 @@
 			onclick={resetAll}
 			disabled={!hasAnyFlag}
 		>
-			<RotateCcw size={12} />
+			<Icon icon={RotateCcwIcon} size={12} />
 			{m.settings_feature_flags_reset()}
 		</button>
 	</div>
