@@ -147,7 +147,9 @@ export async function autoImportInstances(
 					state: { type: "prepared" },
 				},
 				authFor(patch.version, loginOf(install.source)),
-				patch.version === "8.1" ? DEFAULT_RIFT_SERVER_ID : undefined,
+				patch.version === "8.1" && install.source !== "steam"
+					? DEFAULT_RIFT_SERVER_ID
+					: undefined,
 			);
 
 			addInstance(instance);

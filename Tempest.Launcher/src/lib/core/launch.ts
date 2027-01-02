@@ -20,6 +20,7 @@ import {
 	winePath,
 	wineRuntime,
 } from "$lib/stores/settings.svelte";
+import { addToast, removeToast } from "$lib/stores/ui.svelte";
 import { watchAntivirusBlocks } from "./antivirus.svelte";
 import { createCommand, processArgs } from "./command";
 import { checkForCrash, watchGameLogFolders } from "./crash.svelte";
@@ -111,6 +112,34 @@ const saveRunning = () => {
 	);
 };
 
+const STOP_GAME_LOGS_GRACE_MS = 1000;
+
+function gameLogId(instance: Instance, sessionNumber: number): string {
+	return `game:${instance.id}:${sessionNumber}`;
+}
+
+function gameLogLabel(instance: Instance, sessionNumber: number): string {
+	const name = instance.label ? instance.label : (instance.version ?? instance.id);
+	return sessionNumber > 1 ? `${name} #${sessionNumber}` : name;
+}
+
+function startGameLogTrace(
+	id: string,
+	folders: GameLogFolders,
+	label: string,
+	startedAt: number,
+): void {
+	invoke("game-logs:start", { id, folder: folders.logs, label, startedAt }).catch((error) => {
+		console.warn("[game-logs] could not start tailing:", error);
+	});
+}
+
+function stopGameLogTraceLater(id: string): void {
+	setTimeout(() => {
+		invoke("game-logs:stop", { id }).catch(() => {});
+	}, STOP_GAME_LOGS_GRACE_MS);
+}
+
 // A launch that never printed its log folders failed before the game started: not a crash.
 const watchForCrash = (
 	command: Command<string>,
@@ -162,9 +191,17 @@ export const restoreRunningGames = async () => {
 		if (!live.has(item.pid)) continue;
 		const instance = instanceMap.get()[item.instanceId];
 		const { command, child } = Command.attach(item.pid);
-		command.on("close", () => forgetProcess(item.pid));
+		const logId = gameLogId(instance, item.sessionNumber);
+		const logLabel = gameLogLabel(instance, item.sessionNumber);
+		command.on("close", () => {
+			forgetProcess(item.pid);
+			stopGameLogTraceLater(logId);
+		});
 		logCommandOutput(command, "launch");
-		if (item.logFolders) logFolders.set(command, item.logFolders);
+		if (item.logFolders) {
+			logFolders.set(command, item.logFolders);
+			startGameLogTrace(logId, item.logFolders, logLabel, item.startedAt);
+		}
 		watchForCrash(command, instance, item.startedAt, () => stopRequested.has(child));
 		restored.push({
 			status: "on",
@@ -249,6 +286,25 @@ const startGame = async (instance: Instance, noDlls: boolean, wait: () => Promis
 		} else if (loginServerSelected && loginServer?.rift) {
 			if (!(await prepareServerMods(instance, loginServer, playInstead)).ready) return;
 		} else if (!loginServerSelected && options.auth?.provider === "steam") {
+			if (!(await invoke("steam:is-running"))) {
+				appendProcessLog(m.steam_starting_message(), false, "launch");
+				const toastId = addToast({
+					title: m.steam_starting_title(),
+					message: m.steam_starting_message(),
+					tone: "info",
+					duration: 0,
+				});
+				const ready = await invoke("steam:launch-and-wait");
+				removeToast(toastId);
+				if (!ready) {
+					addToast({
+						title: m.steam_start_failed_title(),
+						message: m.steam_start_failed_message(),
+						tone: "error",
+					});
+					return;
+				}
+			}
 			authArgs = ["-steam"];
 		} else if (!loginServerSelected && options.auth?.provider === "epic") {
 			const epicArgs = await epicAuthArgs(options.auth.accountId);
@@ -318,11 +374,17 @@ const startGame = async (instance: Instance, noDlls: boolean, wait: () => Promis
 
 	logCommandOutput(command, "launch");
 
+	const sessionNumber = nextSessionNumber(instance.id);
+	const startedAt = Date.now();
+	const logId = gameLogId(instance, sessionNumber);
+	const logLabel = gameLogLabel(instance, sessionNumber);
+
 	const launchState = {
 		childPid: undefined as number | undefined,
 		closed: false,
 		blocked: false,
 		process: undefined as Process | undefined,
+		tracingLogs: false,
 	};
 	// Without its DLLs the game would run with mods silently missing, so the launch is stopped and
 	// the antivirus dialog offers to relaunch.
@@ -336,16 +398,19 @@ const startGame = async (instance: Instance, noDlls: boolean, wait: () => Promis
 	watchModsNotLoaded(command, () => launchState.blocked);
 	command.on("close", () => {
 		launchState.closed = true;
+		if (launchState.tracingLogs) stopGameLogTraceLater(logId);
 		if (launchState.childPid !== undefined) forgetProcess(launchState.childPid);
 	});
 	watchGameLogFolders(command, (folders) => {
 		logFolders.set(command, folders);
+		launchState.tracingLogs = true;
+		startGameLogTrace(logId, folders, logLabel, startedAt);
 		saveRunning();
 	});
 	watchForCrash(
 		command,
 		instance,
-		Date.now(),
+		startedAt,
 		() =>
 			launchState.blocked ||
 			(!!launchState.process && stopRequested.has(launchState.process.child)),
@@ -357,8 +422,8 @@ const startGame = async (instance: Instance, noDlls: boolean, wait: () => Promis
 
 	const process: Process = {
 		status: "on",
-		sessionNumber: nextSessionNumber(instance.id),
-		startedAt: Date.now(),
+		sessionNumber,
+		startedAt,
 		child,
 		command,
 		instance,

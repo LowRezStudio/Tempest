@@ -24,6 +24,7 @@ internal sealed class RigbyCommands
         bool noDownload = false,
         bool resume = false,
         bool server = false,
+        bool keepMods = false,
         CancellationToken cancellationToken = default)
     {
         if (manifests.Length == 0)
@@ -111,7 +112,7 @@ internal sealed class RigbyCommands
         }
 
         var stats = await RunRestoreAsync([.. tasks.Values], outRoot, source, resume, json, http, cancellationToken);
-        var deletedFiles = RigbyOutputLayout.DeleteUnexpectedFiles(outRoot, expectedFiles);
+        var deletedFiles = RigbyOutputLayout.DeleteUnexpectedFiles(outRoot, expectedFiles, keepMods);
 
         if (server)
             await ServerStrip.InPlaceAsync(ServerStrip.FindGameRoot(outRoot)

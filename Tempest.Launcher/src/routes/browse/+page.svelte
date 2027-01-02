@@ -2,7 +2,20 @@
 	import { goto } from "$app/navigation";
 	import RepoBrowser from "$lib/components/mods/RepoBrowser.svelte";
 	import { browseFilter, browsePageState } from "$lib/mods/browse.svelte";
+	import { createModsQuery } from "$lib/queries/mods";
 	import { prefetchRepoDiscover } from "$lib/queries/repo";
+	import { preparedInstances } from "$lib/stores/instance.svelte";
+	import { processesList } from "$lib/stores/processes.svelte";
+
+	const singleInstance = $derived(
+		preparedInstances.value.length === 1 ? preparedInstances.value[0] : undefined,
+	);
+	const modsQuery = createModsQuery(() => singleInstance?.path ?? "");
+	const isRunning = $derived(
+		singleInstance
+			? processesList.value.some((p) => p.instance?.id === singleInstance.id)
+			: false,
+	);
 
 	let scrollEl = $state<HTMLDivElement | null>(null);
 
@@ -30,7 +43,10 @@
 		if (scrollEl) {
 			browsePageState.scrollTop = scrollEl.scrollTop;
 		}
-		void goto(`/browse/${encodeURIComponent(modId)}`);
+		const suffix = singleInstance
+			? `?${new URLSearchParams({ instance: singleInstance.id })}`
+			: "";
+		void goto(`/browse/${encodeURIComponent(modId)}${suffix}`);
 	}
 </script>
 
@@ -43,6 +59,10 @@
 >
 	<div class="mx-auto w-full max-w-7xl px-6 py-6">
 		<RepoBrowser
+			gamePath={singleInstance?.path}
+			patch={singleInstance?.version}
+			installed={modsQuery.data ?? []}
+			{isRunning}
 			scrollElement={scrollEl}
 			bind:selectedPatch={browsePageState.selectedPatch}
 			onOpenDetails={openRepoMod}

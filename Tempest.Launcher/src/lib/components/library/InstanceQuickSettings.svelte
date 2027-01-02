@@ -19,7 +19,15 @@
 		type QuickSettingOption,
 	} from "./QuickSettingMenu.svelte";
 
-	let { instance, isRunning }: { instance: Instance; isRunning: boolean } = $props();
+	let {
+		instance,
+		isRunning,
+		showPlatformAndArgs = true,
+	}: {
+		instance: Instance;
+		isRunning: boolean;
+		showPlatformAndArgs?: boolean;
+	} = $props();
 
 	const OFFICIAL = "hirez";
 
@@ -212,62 +220,65 @@
 			}}
 		/>
 	{/if}
-	<QuickSettingMenu
-		label={m.instance_platform()}
-		text={platform}
-		value={platform}
-		options={platformOptions}
-		icon={platformIcon}
-		rigid
-		onselect={(value) => updateLaunchOptions(instance, { platform: value as InstancePlatform })}
-	/>
-	<!-- The chip turns into its own field -->
-	{#if draft === null}
-		<button
-			type="button"
-			class={["min-w-8 flex-1 overflow-hidden", chipClass]}
-			aria-label={m.instance_launch_arguments()}
-			title={argsTitle}
-			onclick={() => (draft = args)}
-		>
-			<Icon icon={TerminalIcon} size={14} class="shrink-0 opacity-80" />
-			{#if presetArgs || maskedArgs}
-				<span class="truncate font-mono">
-					{#if presetArgs}<span class="text-base-content/50">{presetArgs}</span>{/if}
-					{maskedArgs}
-				</span>
-			{:else}
-				<span class="text-base-content/60">{m.instance_chip_no_args()}</span>
-			{/if}
-		</button>
-	{:else}
-		<label
-			class="bg-base-100 ring-primary rounded-field flex h-7 min-w-24 flex-1 items-center gap-1.5 px-2 text-xs ring-2"
-		>
-			<Icon icon={TerminalIcon} size={14} class="shrink-0 opacity-80" />
-			{#if presetArgs}
-				<span
-					class="text-base-content/50 max-w-1/2 shrink-0 truncate font-mono"
-					title={argsTitle}>{presetArgs}</span
-				>
-			{/if}
-			<input
-				type="text"
-				class="min-w-0 flex-1 bg-transparent font-mono font-medium outline-none"
+	{#if showPlatformAndArgs}
+		<QuickSettingMenu
+			label={m.instance_platform()}
+			text={platform}
+			value={platform}
+			options={platformOptions}
+			icon={platformIcon}
+			rigid
+			onselect={(value) =>
+				updateLaunchOptions(instance, { platform: value as InstancePlatform })}
+		/>
+		<!-- The chip turns into its own field -->
+		{#if draft === null}
+			<button
+				type="button"
+				class={["min-w-8 flex-1 overflow-hidden", chipClass]}
 				aria-label={m.instance_launch_arguments()}
-				placeholder={m.instance_space_separated()}
-				spellcheck="false"
-				autocomplete="off"
-				bind:value={draft}
-				use:focusEnd
-				onblur={saveArgs}
-				onkeydown={(event) => {
-					if (event.isComposing) return;
-					if (event.key === "Enter") saveArgs();
-					else if (event.key === "Escape") draft = null;
-				}}
-			/>
-		</label>
+				title={argsTitle}
+				onclick={() => (draft = args)}
+			>
+				<Icon icon={TerminalIcon} size={14} class="shrink-0 opacity-80" />
+				{#if presetArgs || maskedArgs}
+					<span class="truncate font-mono">
+						{#if presetArgs}<span class="text-base-content/50">{presetArgs}</span>{/if}
+						{maskedArgs}
+					</span>
+				{:else}
+					<span class="text-base-content/60">{m.instance_chip_no_args()}</span>
+				{/if}
+			</button>
+		{:else}
+			<label
+				class="bg-base-100 ring-primary rounded-field flex h-7 min-w-24 flex-1 items-center gap-1.5 px-2 text-xs ring-2"
+			>
+				<Icon icon={TerminalIcon} size={14} class="shrink-0 opacity-80" />
+				{#if presetArgs}
+					<span
+						class="text-base-content/50 max-w-1/2 shrink-0 truncate font-mono"
+						title={argsTitle}>{presetArgs}</span
+					>
+				{/if}
+				<input
+					type="text"
+					class="min-w-0 flex-1 bg-transparent font-mono font-medium outline-none"
+					aria-label={m.instance_launch_arguments()}
+					placeholder={m.instance_space_separated()}
+					spellcheck="false"
+					autocomplete="off"
+					bind:value={draft}
+					use:focusEnd
+					onblur={saveArgs}
+					onkeydown={(event) => {
+						if (event.isComposing) return;
+						if (event.key === "Enter") saveArgs();
+						else if (event.key === "Escape") draft = null;
+					}}
+				/>
+			</label>
+		{/if}
 	{/if}
 	<div class="ml-auto flex min-w-0">
 		<InstanceFolderMenu {instance} {isRunning} />

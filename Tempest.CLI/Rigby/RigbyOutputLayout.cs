@@ -50,7 +50,7 @@ internal static class RigbyOutputLayout
             && !Path.IsPathRooted(relative);
     }
 
-    public static int DeleteUnexpectedFiles(string outRoot, HashSet<string> expectedFiles)
+    public static int DeleteUnexpectedFiles(string outRoot, HashSet<string> expectedFiles, bool keepMods = false)
     {
         if (!Directory.Exists(outRoot))
             return 0;
@@ -58,10 +58,12 @@ internal static class RigbyOutputLayout
         // A folder can be linked to from several places: each is gone through once, and a file is
         // expected whichever of its paths the manifest spells.
         var comparer = GetPathComparer();
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var rootFull = Path.GetFullPath(outRoot);
         var realDirectories = new Dictionary<string, string>(comparer);
         string RealDirectory(string dir)
         {
-            if (!IsPathWithinRoot(outRoot, dir) || Path.GetRelativePath(outRoot, dir) == ".") return dir;
+            if (!IsPathWithinRoot(rootFull, dir) || Path.GetRelativePath(rootFull, dir) == ".") return dir;
             if (realDirectories.TryGetValue(dir, out var known)) return known;
             var info = new DirectoryInfo(dir);
             var target = info.LinkTarget == null ? null : info.ResolveLinkTarget(true)?.FullName;
@@ -76,7 +78,7 @@ internal static class RigbyOutputLayout
 
         var directories = new List<string>();
         var seen = new HashSet<string>(comparer);
-        var pending = new Stack<string>([Path.GetFullPath(outRoot)]);
+        var pending = new Stack<string>([rootFull]);
         var deletedFiles = 0;
         while (pending.TryPop(out var dir))
         {
@@ -89,7 +91,14 @@ internal static class RigbyOutputLayout
                 File.Delete(path);
                 deletedFiles += 1;
             }
-            foreach (var child in Directory.GetDirectories(dir)) pending.Push(child);
+            foreach (var child in Directory.GetDirectories(dir))
+            {
+                if (keepMods
+                    && string.Equals(dir, rootFull, comparison)
+                    && string.Equals(Path.GetFileName(child), ".tempest", comparison))
+                    continue;
+                pending.Push(child);
+            }
         }
 
         // Parents come before what they contain. The root itself stays.

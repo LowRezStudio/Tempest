@@ -12,6 +12,7 @@
 	import RiftAccountDialog from "$lib/components/rift/RiftAccountDialog.svelte";
 	import { autoImportInstances } from "$lib/core/auto-import.svelte";
 	import { restoreRunningGames } from "$lib/core/launch";
+	import { initGameLogListener } from "$lib/core/logger.svelte";
 	import { checkForCoreUpdatesAndInstall } from "$lib/core/mods";
 	import { browseFilter } from "$lib/mods/browse.svelte";
 	import { startInstallQueue } from "$lib/mods/installQueue.svelte";
@@ -75,6 +76,7 @@
 	$effect(() => {
 		if (restored) return;
 		restored = true;
+		initGameLogListener();
 		// Queued mod installs wait for their game to close, so they start once the running
 		// games are known.
 		gamesRestored = restoreRunningGames().finally(startInstallQueue);

@@ -6,7 +6,7 @@
 <script lang="ts">
 	import { goto } from "$app/navigation";
 	import { page } from "$app/state";
-	import { CircleArrowUpIcon, DownloadIcon } from "@hugeicons/core-free-icons";
+	import { CircleArrowUpIcon, DownloadIcon, PlusIcon } from "@hugeicons/core-free-icons";
 	import { fade } from "svelte/transition";
 	import InstanceHeader from "$lib/components/library/InstanceHeader.svelte";
 	import InstancePresetsTab from "$lib/components/library/InstancePresetsTab.svelte";
@@ -14,6 +14,7 @@
 	import InstanceModList from "$lib/components/mods/InstanceModList.svelte";
 	import ModStorageMenu from "$lib/components/mods/ModStorageMenu.svelte";
 	import Icon from "$lib/components/ui/Icon.svelte";
+	import { launchPresets } from "$lib/core/presets";
 	import { browseFilter } from "$lib/mods/browse.svelte";
 	import { isDraggingFiles } from "$lib/mods/drop.svelte";
 	import { isPendingModRemoval, queueModRemoval } from "$lib/mods/pendingRemovals.svelte";
@@ -73,6 +74,7 @@
 	let isRefreshingMods = $state(false);
 	let modSearch = $state("");
 	let contentScrollEl = $state<HTMLDivElement | null>(null);
+	let presetsTab = $state<InstancePresetsTab | null>(null);
 
 	function saveScrollState(id: string) {
 		const prev = instanceViewState.get(id) ?? {
@@ -159,6 +161,15 @@
 	{/if}
 {/snippet}
 
+{#snippet presetActions()}
+	{#if launchPresets.value.length > 0}
+		<button type="button" class="btn btn-primary btn-sm" onclick={() => presetsTab?.add()}>
+			<Icon icon={PlusIcon} size={14} />
+			{m.instance_preset_add()}
+		</button>
+	{/if}
+{/snippet}
+
 <!-- On the Mods tab the whole page takes dropped mod files -->
 <div class="relative flex h-full flex-col" data-mod-drop={takesDrops ? "" : undefined}>
 	{#if takesDrops && isDraggingFiles.value}
@@ -186,10 +197,14 @@
 					value: "content",
 					count: modsQuery.data ? modsList.length : undefined,
 				},
-				{ name: m.instance_presets(), value: "presets" },
+				{
+					name: m.instance_presets(),
+					value: "presets",
+					count: launchPresets.value.length,
+				},
 			]}
 			bind:activeTab
-			actions={activeTab === "content" ? modActions : undefined}
+			actions={activeTab === "content" ? modActions : presetActions}
 		/>
 	{/if}
 
@@ -231,7 +246,7 @@
 			</div>
 		{:else if activeTab === "presets"}
 			{#if instance}
-				<InstancePresetsTab {instance} />
+				<InstancePresetsTab bind:this={presetsTab} {instance} />
 			{/if}
 		{/if}
 	</div>

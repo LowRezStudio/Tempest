@@ -1,15 +1,8 @@
 <script lang="ts">
-	import {
-		BellIcon,
-		Cancel01Icon,
-		CircleCheckIcon,
-		CircleXIcon,
-		InfoIcon,
-		TriangleAlertIcon,
-	} from "@hugeicons/core-free-icons";
+	import { Cancel01Icon } from "@hugeicons/core-free-icons";
 	import { flip } from "svelte/animate";
 	import { fly } from "svelte/transition";
-	import Icon, { type IconData } from "$lib/components/ui/Icon.svelte";
+	import Icon from "$lib/components/ui/Icon.svelte";
 	import { m } from "$lib/paraglide/messages";
 	import {
 		pauseToast,
@@ -22,32 +15,12 @@
 
 	const toastItems = $derived(toasts.value);
 
-	const toneStyles: Record<ToastTone, { icon: IconData; chip: string; bar: string }> = {
-		success: {
-			icon: CircleCheckIcon,
-			chip: "bg-success/15 text-success",
-			bar: "bg-success",
-		},
-		error: {
-			icon: CircleXIcon,
-			chip: "bg-error/15 text-error",
-			bar: "bg-error",
-		},
-		warning: {
-			icon: TriangleAlertIcon,
-			chip: "bg-warning/15 text-warning",
-			bar: "bg-warning",
-		},
-		info: {
-			icon: InfoIcon,
-			chip: "bg-info/15 text-info",
-			bar: "bg-info",
-		},
-		neutral: {
-			icon: BellIcon,
-			chip: "bg-base-content/10 text-base-content/70",
-			bar: "bg-primary",
-		},
+	const toneBars: Record<ToastTone, string> = {
+		success: "bg-success",
+		error: "bg-error",
+		warning: "bg-warning",
+		info: "bg-info",
+		neutral: "bg-primary",
 	};
 </script>
 
@@ -57,7 +30,7 @@
 	aria-relevant="additions text"
 >
 	{#each toastItems as toast (toast.id)}
-		{@const style = toneStyles[toast.tone]}
+		{@const barClass = toneBars[toast.tone]}
 		<div
 			animate:flip={{ duration: 200 }}
 			in:fly={{ y: 12, duration: 200 }}
@@ -72,16 +45,6 @@
 				onfocusin={() => pauseToast(toast.id)}
 				onfocusout={() => resumeToast(toast.id)}
 			>
-				<span
-					class={[
-						"flex size-8 shrink-0 items-center justify-center rounded-lg",
-						style.chip,
-					]}
-					aria-hidden="true"
-				>
-					<Icon icon={style.icon} size={17} />
-				</span>
-
 				<div class="min-w-0 flex-1">
 					{#if toast.title}
 						<div class="truncate text-sm leading-snug font-semibold">{toast.title}</div>
@@ -129,7 +92,7 @@
 						class="bg-base-content/8 pointer-events-none absolute inset-x-0 bottom-0 h-[2px]"
 					>
 						<div
-							class={["toast-progress h-full origin-left", style.bar]}
+							class={["toast-progress h-full origin-left", barClass]}
 							style:animation-duration={`${toast.duration}ms`}
 							style:animation-play-state={toast.paused ? "paused" : "running"}
 						></div>

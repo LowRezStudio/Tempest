@@ -15,6 +15,7 @@ import "./crash.js";
 import "./defender.js";
 import "./dialog.js";
 import "./epic.js";
+import { stopAllGameLogWatchers } from "./game-logs.js";
 import { handle } from "./ipc/handle.js";
 import "./instances.js";
 import "./legacy.js";
@@ -26,6 +27,7 @@ import "./repo.js";
 import "./login-servers.js";
 import { injectOs } from "./os.js";
 import { abortPendingRiftLogins } from "./rift-auth.js";
+import "./steam.js";
 import "./tray.js";
 import { activeChildren, killChild } from "./shell.js";
 import "./window.js";
@@ -273,6 +275,7 @@ app.on("activate", () => {
 });
 
 app.on("will-quit", () => {
+	stopAllGameLogWatchers();
 	abortPendingRiftLogins();
 	for (const [, child] of activeChildren) {
 		try {

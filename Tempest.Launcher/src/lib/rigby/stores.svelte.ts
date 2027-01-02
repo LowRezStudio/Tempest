@@ -38,6 +38,8 @@ export interface QueueItem {
 	noDownload?: boolean;
 	/** Checks an install already in the library rather than downloading a new one */
 	repair?: boolean;
+	/** Preserves the game folder's .tempest directory during cleanup */
+	keepMods?: boolean;
 	status: "pending" | "running" | "paused" | "complete" | "error";
 	/** Ran before, so the next run resumes from the files that run finished */
 	started?: boolean;

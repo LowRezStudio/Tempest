@@ -4,7 +4,7 @@ import { installModFiles } from "$lib/mods/installFile";
 import { m } from "$lib/paraglide/messages";
 import { invoke, listen, onDragDropEvent } from "$lib/platform/api";
 import { getQueryClient } from "$lib/queries/client";
-import { instanceMap, preparedInstances } from "$lib/stores/instance.svelte";
+import { allInstances, instanceMap, preparedInstances } from "$lib/stores/instance.svelte";
 import { addToast } from "$lib/stores/ui.svelte";
 import { registerSingletonEffect } from "$lib/utils/singleton-effect.svelte";
 
@@ -19,7 +19,13 @@ let droppedFilePaths = $state<string[]>([]);
 
 function startInstall(filePaths: string[], instance: any) {
 	if (!instance || filePaths.length === 0) return;
-	void goto(`/instance/${instance.id}`);
+	const onSingleInstanceHome =
+		page.url.pathname === "/" &&
+		allInstances.value.length === 1 &&
+		allInstances.value[0].id === instance.id;
+	if (!onSingleInstanceHome && page.url.pathname !== `/instance/${instance.id}`) {
+		void goto(`/instance/${instance.id}`);
+	}
 	installModFiles(instance.path, filePaths)
 		.then((installed) => {
 			if (installed > 0) {

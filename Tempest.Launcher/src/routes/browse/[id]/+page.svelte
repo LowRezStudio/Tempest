@@ -4,13 +4,19 @@
 	import RepoModContent from "$lib/components/mods/RepoModContent.svelte";
 	import { browseFilter, browsePageState } from "$lib/mods/browse.svelte";
 	import { createModsQuery } from "$lib/queries/mods";
-	import { instanceMap } from "$lib/stores/instance.svelte";
+	import { instanceMap, preparedInstances } from "$lib/stores/instance.svelte";
 	import { goBack } from "$lib/stores/navigation";
 	import { processesList } from "$lib/stores/processes.svelte";
 
 	const modId = $derived(page.params.id ?? null);
 	const instanceId = $derived(page.url.searchParams.get("instance"));
-	const instance = $derived(instanceId ? instanceMap.value[instanceId] : undefined);
+	const instance = $derived(
+		instanceId
+			? instanceMap.value[instanceId]
+			: preparedInstances.value.length === 1
+				? preparedInstances.value[0]
+				: undefined,
+	);
 	const modsQuery = createModsQuery(() => instance?.path ?? "");
 	const installedMod = $derived(
 		modId && instance ? modsQuery.data?.find((mod) => mod.Id === modId) : undefined,
@@ -47,7 +53,11 @@
 			return;
 		}
 		event.preventDefault();
-		goBack(instance ? `/instance/${encodeURIComponent(instance.id)}?tab=browse` : "/browse");
+		goBack(
+			instanceId && instance
+				? `/instance/${encodeURIComponent(instance.id)}?tab=browse`
+				: "/browse",
+		);
 	}
 </script>
 

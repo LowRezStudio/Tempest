@@ -28,7 +28,11 @@
 	import { installQueue } from "$lib/mods/installQueue.svelte";
 	import { kindHint, kindLabel } from "$lib/mods/listing";
 	import { pendingInstalls } from "$lib/mods/pendingInstalls.svelte";
-	import { flushPendingModRemovals, queueModRemoval } from "$lib/mods/pendingRemovals.svelte";
+	import {
+		flushPendingModRemovals,
+		isPendingModRemoval,
+		queueModRemoval,
+	} from "$lib/mods/pendingRemovals.svelte";
 	import { installFromRepo } from "$lib/mods/repoInstall";
 	import { pickCompatibleInstance } from "$lib/mods/ui.svelte";
 	import { m } from "$lib/paraglide/messages";
@@ -79,7 +83,13 @@
 	let scrollMargin = $state(0);
 
 	const catalog = $derived(catalogQuery.data ?? []);
-	const installedById = $derived(new Map(installed.map((mod) => [mod.Id, mod])));
+	const installedById = $derived(
+		new Map(
+			installed
+				.filter((mod) => !gamePath || !isPendingModRemoval(gamePath, mod.Id))
+				.map((mod) => [mod.Id, mod]),
+		),
+	);
 	const ctx = $derived({ patch: effectivePatch, installed: new Set(installedById.keys()) });
 	const shown = $derived(catalog.filter((mod) => matches(mod, effectiveFilter, ctx)));
 

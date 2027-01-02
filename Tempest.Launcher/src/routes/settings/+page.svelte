@@ -16,6 +16,7 @@
 		RefreshCwIcon,
 		RocketIcon,
 		ServerIcon,
+		SidebarLeftIcon,
 		SlidersHorizontalIcon,
 		SnowflakeIcon,
 		TerminalIcon,
@@ -48,6 +49,7 @@
 	import { openRiftLogin } from "$lib/stores/rift.svelte";
 	import {
 		autoInstallModUpdates,
+		classicSidebar,
 		customThemeCSS,
 		defaultInstancePath,
 		modRepositoryURL,
@@ -321,6 +323,12 @@
 					/>
 				</div>
 				<div class="mt-3 flex flex-col gap-3">
+					<SwitchRow
+						bind:checked={classicSidebar.value}
+						icon={SidebarLeftIcon}
+						title={m.settings_classic_sidebar()}
+						hint={m.settings_classic_sidebar_hint()}
+					/>
 					<SwitchRow
 						bind:checked={() => customTitlebar, (on) => void toggleCustomTitlebar(on)}
 						icon={AppWindowIcon}

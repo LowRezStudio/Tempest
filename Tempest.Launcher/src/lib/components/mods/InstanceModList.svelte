@@ -4,6 +4,7 @@
 		CpuIcon,
 		FileBoxIcon,
 		FileDownIcon,
+		InfoIcon,
 		LayersIcon,
 		PackageOpenIcon,
 		RefreshCwIcon,
@@ -11,6 +12,7 @@
 		SearchIcon,
 		SearchXIcon,
 	} from "@hugeicons/core-free-icons";
+	import { Tooltip } from "bits-ui";
 	import { SvelteSet } from "svelte/reactivity";
 	import { slide } from "svelte/transition";
 	import Icon from "$lib/components/ui/Icon.svelte";
@@ -370,24 +372,76 @@
 						<th>{m.common_version()}</th>
 						<th class="text-center">{m.common_enabled()}</th>
 						<th class="text-right">
-							<button
-								class="hover:text-primary inline-flex max-w-full cursor-pointer items-center gap-1 text-sm font-semibold tabular-nums transition-colors disabled:opacity-40"
-								onclick={onRefresh}
-								disabled={isLoading}
-								aria-busy={isLoading}
-							>
-								<span
-									class="flex size-3.5 shrink-0 items-center justify-center"
-									aria-hidden="true"
+							<div class="inline-flex items-center justify-end gap-2">
+								{#if isV3Mode || isReady}
+									<Tooltip.Root delayDuration={150}>
+										<Tooltip.Trigger
+											class="hover:text-primary inline-flex cursor-pointer items-center justify-center opacity-60 transition-opacity hover:opacity-100"
+											aria-label={m.mods_priority_hint()}
+										>
+											<Icon icon={InfoIcon} size={14} />
+										</Tooltip.Trigger>
+										<Tooltip.Portal>
+											<Tooltip.Content
+												class="bg-base-300 text-base-content border-base-content/12 popover-animate rounded-box z-50 w-72 space-y-2 border p-3 text-left text-xs font-normal shadow-xl"
+												align="end"
+												side="top"
+												sideOffset={6}
+											>
+												{#if isV3Mode}
+													<p class="leading-relaxed">
+														{m.mods_priority_hint()}
+													</p>
+													<p class="text-base-content/70 leading-relaxed">
+														{m.mods_downgrade_hint()}
+														{#if !sharesGameFolder(gamePath)}
+															<button
+																type="button"
+																class="link font-medium disabled:no-underline disabled:opacity-60"
+																title={m.mods_downgrade_tooltip()}
+																disabled={isMigrating || isRunning}
+																onclick={() => runMigration("v2")}
+															>
+																{m.mods_downgrade_action()}
+															</button>
+														{/if}
+													</p>
+												{/if}
+												{#if isReady}
+													<p
+														class="text-base-content/70 flex items-start gap-1.5 leading-relaxed"
+													>
+														<Icon
+															icon={FileDownIcon}
+															size={13}
+															class="mt-0.5 shrink-0 opacity-80"
+														/>
+														<span>{m.mods_drop_anywhere()}</span>
+													</p>
+												{/if}
+											</Tooltip.Content>
+										</Tooltip.Portal>
+									</Tooltip.Root>
+								{/if}
+								<button
+									class="hover:text-primary inline-flex max-w-full cursor-pointer items-center gap-1 text-sm font-semibold tabular-nums transition-colors disabled:opacity-40"
+									onclick={onRefresh}
+									disabled={isLoading}
+									aria-busy={isLoading}
 								>
-									{#if isLoading}
-										<span class="loading loading-spinner size-3.5"></span>
-									{:else}
-										<Icon icon={RefreshCwIcon} size={14} />
-									{/if}
-								</span>
-								{m.common_refresh()}
-							</button>
+									<span
+										class="flex size-3.5 shrink-0 items-center justify-center"
+										aria-hidden="true"
+									>
+										{#if isLoading}
+											<span class="loading loading-spinner size-3.5"></span>
+										{:else}
+											<Icon icon={RefreshCwIcon} size={14} />
+										{/if}
+									</span>
+									{m.common_refresh()}
+								</button>
+							</div>
 						</th>
 					</tr>
 				</thead>
@@ -448,30 +502,6 @@
 				</tbody>
 			</table>
 		</div>
-		{#if isV3Mode}
-			<p class="text-base-content/40 mt-2 text-center text-xs">
-				{m.mods_priority_hint()}
-			</p>
-			<p class="text-base-content/40 mt-2 text-center text-xs">
-				{m.mods_downgrade_hint()}
-				{#if !sharesGameFolder(gamePath)}
-					<button
-						class="link hover:text-base-content disabled:no-underline disabled:opacity-60"
-						title={m.mods_downgrade_tooltip()}
-						disabled={isMigrating || isRunning}
-						onclick={() => runMigration("v2")}
-					>
-						{m.mods_downgrade_action()}
-					</button>
-				{/if}
-			</p>
-		{/if}
-		{#if isReady}
-			<p class="text-base-content/40 mt-2 flex items-center justify-center gap-1.5 text-xs">
-				<Icon icon={FileDownIcon} size={13} />
-				{m.mods_drop_anywhere()}
-			</p>
-		{/if}
 	{/if}
 </div>
 

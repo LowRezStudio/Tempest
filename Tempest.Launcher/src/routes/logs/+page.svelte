@@ -6,6 +6,18 @@
 	import { m } from "$lib/paraglide/messages";
 	import { clearProcessLogs, processLogs } from "$lib/stores/processes.svelte";
 	import { plainLogText, rawLogText } from "$lib/utils/json-log";
+	import type { ProcessLog } from "$lib/types/process";
+
+	const plainTextCache = new WeakMap<ProcessLog, string>();
+
+	function searchableText(log: ProcessLog): string {
+		let text = plainTextCache.get(log);
+		if (text === undefined) {
+			text = plainLogText(log.line).toLowerCase();
+			plainTextCache.set(log, text);
+		}
+		return text;
+	}
 
 	let activeSource = $state("all");
 	let query = $state("");
@@ -28,20 +40,18 @@
 	}
 
 	const uniqueSources = $derived.by(() => {
-		const seen = new Set<string>();
-		const sources: string[] = [];
+		const seen = new Map<string, string | undefined>();
 		for (const log of processLogs.value) {
 			if (log.source && !seen.has(log.source)) {
-				seen.add(log.source);
-				sources.push(log.source);
+				seen.set(log.source, log.label);
 			}
 		}
-		return sources;
+		return [...seen.entries()].map(([value, label]) => ({ value, label }));
 	});
 
 	const tabs = $derived([
 		{ name: m.logs_filter_all(), value: "all" },
-		...uniqueSources.map((source) => ({ name: sourceName(source), value: source })),
+		...uniqueSources.map(({ value, label }) => ({ name: sourceName(value, label), value })),
 	]);
 
 	const sourceLogs = $derived(
@@ -52,18 +62,17 @@
 	const needle = $derived(query.trim().toLowerCase());
 	// Against the text as shown: escape codes can split a word in the raw line.
 	const filteredLogs = $derived(
-		needle
-			? sourceLogs.filter((log) => plainLogText(log.line).toLowerCase().includes(needle))
-			: sourceLogs,
+		needle ? sourceLogs.filter((log) => searchableText(log).includes(needle)) : sourceLogs,
 	);
 
 	$effect(() => {
-		if (activeSource !== "all" && !uniqueSources.includes(activeSource)) {
+		if (activeSource !== "all" && !uniqueSources.some((s) => s.value === activeSource)) {
 			activeSource = "all";
 		}
 	});
 
-	function sourceName(source: string): string {
+	function sourceName(source: string, label?: string): string {
+		if (label) return label;
 		switch (source) {
 			case "launch": {
 				return m.logs_filter_launch();
@@ -126,9 +135,12 @@
 		data-panel
 		class="bg-base-200 border-base-300 rounded-box min-h-0 flex-1 overflow-hidden border"
 	>
-		{#key `${activeSource}:${needle}`}
-			<StructuredLogView logs={filteredLogs} showPrefix={activeSource === "all"} />
-		{/key}
+		<StructuredLogView
+			logs={filteredLogs}
+			showPrefix={activeSource === "all"}
+			resetKey={`${activeSource}:${needle}`}
+			onclear={processLogs.value.length > 0 ? clearProcessLogs : undefined}
+		/>
 	</div>
 	<label class="input input-sm w-full shrink-0">
 		<Icon icon={SearchIcon} size={14} class="opacity-50" />

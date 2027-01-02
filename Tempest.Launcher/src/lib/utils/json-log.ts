@@ -16,8 +16,20 @@ export function plainLogText(line: string): string {
 		.join("");
 }
 
+export function formatLogTime(timestamp: number): string {
+	const d = new Date(timestamp);
+	const hh = String(d.getHours()).padStart(2, "0");
+	const mm = String(d.getMinutes()).padStart(2, "0");
+	const ss = String(d.getSeconds()).padStart(2, "0");
+	const ms = String(d.getMilliseconds()).padStart(3, "0");
+	return `${hh}:${mm}:${ss}.${ms}`;
+}
+
 export function rawLogText(log: ProcessLog, showPrefix: boolean): string {
-	return showPrefix && log.source ? `[${log.source}] ${log.line}` : log.line;
+	const time = `[${formatLogTime(log.timestamp)}]`;
+	const tag = log.label ?? log.source;
+	const prefix = showPrefix && tag ? ` [${tag}]` : "";
+	return `${time}${prefix} ${log.line}`;
 }
 
 function tryParseContainer(candidate: string): Record<string, unknown> | unknown[] | null {

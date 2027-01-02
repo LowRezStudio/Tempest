@@ -26,7 +26,11 @@
 		toneStrip,
 		trustOf,
 	} from "$lib/mods/listing";
-	import { queueModRemoval } from "$lib/mods/pendingRemovals.svelte";
+	import {
+		flushPendingModRemovals,
+		isPendingModRemoval,
+		queueModRemoval,
+	} from "$lib/mods/pendingRemovals.svelte";
 	import { deprecationOf, describeDeprecation, switchToReplacement } from "$lib/mods/replacement";
 	import { openProseLink } from "$lib/mods/repoDetails";
 	import { installFromRepo } from "$lib/mods/repoInstall";
@@ -100,6 +104,10 @@
 	let bannerLoaded = $state(false);
 
 	const repoMod = $derived(modId ? (modQuery.data ?? null) : null);
+	const isPendingRemoval = $derived(
+		!!gamePath && !!installedMod && isPendingModRemoval(gamePath, installedMod.Id),
+	);
+	const effectiveInstalledVersion = $derived(isPendingRemoval ? undefined : installedVersion);
 	const hasMod = $derived(!!repoMod || !!installedMod);
 	const modalTitle = $derived(
 		repoMod?.name ?? installedMod?.Name ?? modId ?? m.mod_details_title(),
@@ -306,8 +314,8 @@
 	}
 
 	function action(v: RepoVersion): "installed" | "update" | "downgrade" | "install" {
-		if (!installedVersion) return "install";
-		const d = compareVersions(v.version, installedVersion);
+		if (!effectiveInstalledVersion) return "install";
+		const d = compareVersions(v.version, effectiveInstalledVersion);
 		return d === 0 ? "installed" : d > 0 ? "update" : "downgrade";
 	}
 
@@ -321,13 +329,14 @@
 		}
 		installing = v.version;
 		try {
+			await flushPendingModRemovals(targetPath);
 			const going = !!gamePath && action(v) === "downgrade";
 			const outcome = await installFromRepo(
 				targetPath,
 				modId,
 				v.version,
 				repoMod?.name ?? modId,
-				{ replace: !!gamePath && !!installedVersion, sha256: v.sha256 },
+				{ replace: !!gamePath && !!effectiveInstalledVersion, sha256: v.sha256 },
 			);
 			if (going && (outcome.status === "installed" || outcome.status === "queued")) {
 				holdModVersion(targetPath, modId, v.version);
@@ -611,7 +620,7 @@
 						<button
 							type="button"
 							class="btn btn-sm btn-ghost border-base-300 bg-base-100/85 text-error/90 hover:bg-error/10 hover:text-error hover:border-error/30 shrink-0 border backdrop-blur"
-							disabled={isRunning}
+							disabled={isRunning || isPendingRemoval}
 							title={isRunning
 								? m.repo_close_game_first()
 								: installedMod.Version

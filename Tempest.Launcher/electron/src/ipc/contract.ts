@@ -430,6 +430,10 @@ export interface IpcContract {
 	// ---- Instances ----
 	"instance:delete-data": { args: { instancePath: string }; result: void };
 
+	// ---- Steam ----
+	"steam:is-running": { args: void; result: boolean };
+	"steam:launch-and-wait": { args: void; result: boolean };
+
 	// ---- Epic Games accounts (OAuth via the launcher client) ----
 	"epic:accounts": { args: void; result: EpicAccountList };
 	/** Exchanges a pasted authorization code from the Epic sign-in page for an account. */
@@ -531,6 +535,13 @@ export interface IpcContract {
 	// ---- Windows Defender (folders the CLI reported as blocked; prompts for UAC) ----
 	"defender:add-exclusions": { args: { paths: string[] }; result: DefenderExclusionResult };
 
+	// ---- Game log tailing ----
+	"game-logs:start": {
+		args: { id: string; folder: string; label: string; startedAt: number };
+		result: void;
+	};
+	"game-logs:stop": { args: { id: string }; result: void };
+
 	// ---- Game crash reports ----
 	/** Null when the session did not crash. */
 	"crash:inspect": {
@@ -573,6 +584,13 @@ export interface IpcEvents {
 	/** `total` is null when the server sends no Content-Length. */
 	"mods:download-progress": { id: string; received: number; total: number | null };
 	"platforms:found-paladins": { id: string; install: FoundInstallation };
+	"game-logs:lines": {
+		id: string;
+		label: string;
+		file: string;
+		lines: string[];
+		timestamp: number;
+	};
 	"window:state-changed": { maximized: boolean; fullscreen: boolean };
 }
 

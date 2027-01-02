@@ -1,36 +1,21 @@
+import { logStore, logger } from "$lib/core/logger.svelte";
 import { Command } from "$lib/platform/api";
-import type { Process, ProcessLog } from "$lib/types/process";
+import type { Process } from "$lib/types/process";
 
 export const processesList = $state({ value: [] as Process[] });
 
-const MAX_LOGS = 5000;
-let nextLogId = 0;
-
-// The array is replaced wholesale on every append, so keep it out of the deep
-// proxy: otherwise every log batch proxies thousands of entry objects.
-let logEntries = $state.raw<ProcessLog[]>([]);
-
-export const processLogs = {
-	get value(): ProcessLog[] {
-		return logEntries;
-	},
-	set value(next: ProcessLog[]) {
-		logEntries = next;
-	},
-};
+export const processLogs = logStore;
 
 export function appendProcessLog(line: string, error = false, source = ""): void {
-	appendProcessLogs([line], error, source);
+	logger.batch([line], error ? "error" : "info", { source });
 }
 
 export function appendProcessLogs(lines: string[], error = false, source = ""): void {
-	if (lines.length === 0) return;
-	const entries = lines.map((line) => ({ id: nextLogId++, line, error, source }));
-	processLogs.value = [...processLogs.value, ...entries].slice(-MAX_LOGS);
+	logger.batch(lines, error ? "error" : "info", { source });
 }
 
 export function clearProcessLogs(): void {
-	processLogs.value = [];
+	logger.clear();
 }
 
 function appendLines(buffer: string, data: string, source: string, error: boolean): string {

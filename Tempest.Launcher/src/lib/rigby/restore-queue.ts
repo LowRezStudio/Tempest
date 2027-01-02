@@ -296,6 +296,9 @@ export class RestoreQueue {
 		if (item.noDownload) {
 			args.push({ "--no-download": true });
 		}
+		if (item.keepMods) {
+			args.push({ "--keep-mods": true });
+		}
 		// `item` is from before processNext marked it started: set only when an earlier run was cut off.
 		if (item.started) {
 			args.push({ "--resume": true });

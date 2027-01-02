@@ -27,6 +27,7 @@ export function verifyFiles(instance: Instance): boolean {
 		outDir: gameFolderOf(instance.path),
 		baseUrl: RIGBY_BASE_URL,
 		repair: true,
+		keepMods: instance.modStorageFormat !== "v2",
 	});
 	for (const { id } of instancesSharing(instance.path)) {
 		updateInstance(id, { state: { type: "downloading" } });
